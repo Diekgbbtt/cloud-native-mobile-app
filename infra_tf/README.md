@@ -1,0 +1,260 @@
+# NoSQL Database Schema and Deployment Guide
+
+## 1. NoSQL Database Overview and Schema Design
+
+### 1.1 Brief Overview of NoSQL (DynamoDB)
+
+NoSQL databases differ from traditional relational databases in several ways:
+
+- **Schema flexibility**: data items do not need to follow a rigid schema.
+- **Horizontal scalability**: designed to scale across distributed infrastructure.
+- **Query-driven modeling**: data models are designed around access patterns rather than normalized entity relationships.
+- **Denormalization**: related information is often stored together to avoid joins.
+
+In **Amazon DynamoDB**, tables typically use a **composite primary key**:
+
+
+PK (Partition Key)
+SK (Sort Key)
+
+
+- **Partition Key (PK)** determines where data is stored.
+- **Sort Key (SK)** allows multiple related items to be stored under the same partition and queried efficiently.
+
+Example pattern:
+
+
+PK = USER#123
+SK = FRIEND#456
+
+
+This means *user 123 has a friendship relation with user 456*.
+
+---
+
+## 1.2 DynamoDB Tables
+
+The system is implemented using the following DynamoDB tables:
+
+
+Users
+SocialGraph
+Events
+Content
+Chat
+Notifications
+
+
+Each table stores **multiple entity types** using structured PK/SK prefixes.
+
+---
+
+# Users Table
+
+### Key Schema
+
+
+PK = USER#{user_id}
+SK = PROFILE
+
+
+### Example Item
+
+```json
+{
+  "PK": "USER#123",
+  "SK": "PROFILE",
+  "username": "alice",
+  "email": "alice@example.com",
+  "location_lat": 47.3769,
+  "location_lon": 8.5417,
+  "event_discovery_radius_km": 20,
+  "account_type": "USER",
+  "created_at": "2026-03-05T10:00:00Z"
+}
+SocialGraph Table
+Key Schema
+PK = USER#{user_id}
+SK = FRIEND#{friend_id}
+Example Item
+{
+  "PK": "USER#123",
+  "SK": "FRIEND#456",
+  "status": "ACCEPTED",
+  "is_close_friend": true,
+  "created_at": "2026-03-05T11:00:00Z"
+}
+Content Table
+
+Stores Daily Plans and Event Media.
+
+DailyPlan
+Key Schema
+PK = USER#{user_id}
+SK = DAILYPLAN#{date}
+Example
+{
+  "PK": "USER#123",
+  "SK": "DAILYPLAN#2026-03-05",
+  "type": "DAILY_PLAN",
+  "media_url": "s3://dailyplans/123/plan.jpg",
+  "text_content": "Working today then drinks tonight 🍻",
+  "created_at": "2026-03-05T08:00:00Z",
+  "expires_at": 1770000000
+}
+Event Media
+Key Schema
+PK = EVENT#{event_id}
+SK = MEDIA#{timestamp}
+Example
+{
+  "PK": "EVENT#987",
+  "SK": "MEDIA#1710001111",
+  "media_type": "IMAGE",
+  "uploader_id": "123",
+  "s3_url": "s3://event-media/987/photo1.jpg",
+  "thumbnail_url": "s3://event-media/987/thumb1.jpg",
+  "created_at": "2026-03-05T19:00:00Z"
+}
+Events Table
+Event Metadata
+Key Schema
+PK = EVENT#{event_id}
+SK = METADATA
+Example
+{
+  "PK": "EVENT#987",
+  "SK": "METADATA",
+  "creator_id": "123",
+  "event_scope": "PERSONAL",
+  "event_horizon": "DAILY_PLAN",
+  "title": "Drinks tonight",
+  "location_lat": 47.38,
+  "location_lon": 8.54,
+  "radius_km": 10,
+  "participant_limit": 8,
+  "start_time": "2026-03-05T20:00:00Z",
+  "created_at": "2026-03-05T17:00:00Z"
+}
+Event Participant
+Key Schema
+PK = EVENT#{event_id}
+SK = PARTICIPANT#{user_id}
+Example
+{
+  "PK": "EVENT#987",
+  "SK": "PARTICIPANT#456",
+  "status": "GOING",
+  "joined_at": "2026-03-05T18:00:00Z"
+}
+Chat Table
+Chat Metadata
+Key Schema
+PK = CHAT#{chat_id}
+SK = METADATA
+
+Example:
+
+{
+  "PK": "CHAT#321",
+  "SK": "METADATA",
+  "type": "EVENT",
+  "event_id": "987",
+  "anchor_user_id": "123",
+  "created_at": "2026-03-05T18:30:00Z"
+}
+Chat Participant
+PK = CHAT#{chat_id}
+SK = PARTICIPANT#{user_id}
+
+Example:
+
+{
+  "PK": "CHAT#321",
+  "SK": "PARTICIPANT#456",
+  "role": "MEMBER",
+  "joined_at": "2026-03-05T18:35:00Z"
+}
+Chat Message
+PK = CHAT#{chat_id}
+SK = MESSAGE#{timestamp}
+
+Example:
+
+{
+  "PK": "CHAT#321",
+  "SK": "MESSAGE#1710005555",
+  "sender_id": "456",
+  "ciphertext_payload": "encrypted_blob_here",
+  "created_at": "2026-03-05T19:00:00Z"
+}
+Notifications Table
+Key Schema
+PK = USER#{user_id}
+SK = NOTIF#{timestamp}
+Example
+{
+  "PK": "USER#123",
+  "SK": "NOTIF#1710009999",
+  "type": "EVENT_INVITE",
+  "reference_id": "EVENT#987",
+  "is_read": false,
+  "created_at": "2026-03-05T17:45:00Z"
+}
+
+## Deploying the Database (Local Development)
+
+The DynamoDB schema is provisioned using **Terraform** and deployed locally using **LocalStack**, which emulates AWS services.
+
+### Prerequisites
+
+Ensure the following tools are installed and running:
+
+- **Terraform**
+- **LocalStack** (running with DynamoDB enabled)
+- **AWS CLI**
+
+Start LocalStack if not already running:
+
+```bash
+docker run -d -p 4566:4566 -e SERVICES=dynamodb localstack/localstack
+Deployment Steps
+
+Clone the repository:
+
+git clone <repository-url>
+cd <repository-folder>
+
+Move to the infrastructure directory:
+
+cd infra
+
+Initialize Terraform:
+
+terraform init
+
+Preview the infrastructure changes:
+
+terraform plan
+
+Deploy the DynamoDB tables:
+
+terraform apply
+
+Confirm when prompted.
+
+Result
+
+Terraform will create the following DynamoDB tables inside the LocalStack environment:
+
+Users
+SocialGraph
+Events
+Content
+Chat
+Notifications
+
+These tables implement the NoSQL schema described in this document and provide the persistence layer for the social media platform.
+
+
+---
