@@ -1,0 +1,41 @@
+classDiagram
+    class User {
+        +String location
+    }
+    class Friendships {
+    }
+    class Chat {
+    }
+    class Group {
+    }
+    class Event {
+        <<Step 1>>
+    }
+    class Subscrip {
+    }
+
+    %% Social & Communication
+    User "1" -- "*" Friendships : sender
+    Friendships "*" -- "1" User : receiver
+    User "*" -- "*" Chat : participates
+    Group "1" -- "1" Chat : has_exclusive
+    
+    %% Core Associations
+    User -- Subscrip : holds
+    User -- Event : creates/joins
+    User -- Group : member of
+    Group -- Event : hosts
+    
+    %% Subscription Hierarchy
+    Subscrip <|-- PRV : Private
+    Subscrip <|-- BUS : Business
+
+    %% Event Hierarchy (Global Branch)
+    Event <|-- Global
+    Global <|-- Around_You : <<Step 2>>
+    Global <|-- Beyond_You
+
+    %% Event Hierarchy (Personal Branch)
+    Event <|-- Personal
+    Personal <|-- DailyPlanPost
+    Personal <|-- Spontaneous_Event
