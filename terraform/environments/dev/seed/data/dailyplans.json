@@ -1,0 +1,1 @@
+{"PK": {"S": "USER#123"}, "SK": {"S": "DAILYPLAN#2026-03-05"}, "type": {"S": "DAILY_PLAN"}, "media_url": {"S": "s3://dailyplans/123/plan.jpg"}, "text_content": {"S": "Working today then drinks tonight 🍻"}, "created_at": {"S": "2026-03-05T08:00:00Z"}, "expires_at": {"N": "1770000000"}}

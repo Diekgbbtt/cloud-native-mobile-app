@@ -13,20 +13,20 @@ NoSQL databases differ from traditional relational databases in several ways:
 
 In **Amazon DynamoDB**, tables typically use a **composite primary key**:
 
-
+```
 PK (Partition Key)
 SK (Sort Key)
-
+```
 
 - **Partition Key (PK)** determines where data is stored.
 - **Sort Key (SK)** allows multiple related items to be stored under the same partition and queried efficiently.
 
 Example pattern:
 
-
+```
 PK = USER#123
 SK = FRIEND#456
-
+```
 
 This means *user 123 has a friendship relation with user 456*.
 
@@ -36,29 +36,27 @@ This means *user 123 has a friendship relation with user 456*.
 
 The system is implemented using the following DynamoDB tables:
 
-
-Users
-SocialGraph
-Events
-Content
-Chat
-Notifications
-
+- Users
+- SocialGraph
+- Events
+- Content
+- Chat
+- Notifications
 
 Each table stores **multiple entity types** using structured PK/SK prefixes.
 
 ---
 
-# Users Table
+### Users Table
 
-### Key Schema
+#### Key Schema
 
-
+```
 PK = USER#{user_id}
 SK = PROFILE
+```
 
-
-### Example Item
+#### Example Item
 
 ```json
 {
@@ -72,11 +70,22 @@ SK = PROFILE
   "account_type": "USER",
   "created_at": "2026-03-05T10:00:00Z"
 }
-SocialGraph Table
-Key Schema
+```
+
+---
+
+### SocialGraph Table
+
+#### Key Schema
+
+```
 PK = USER#{user_id}
 SK = FRIEND#{friend_id}
-Example Item
+```
+
+#### Example Item
+
+```json
 {
   "PK": "USER#123",
   "SK": "FRIEND#456",
@@ -84,15 +93,26 @@ Example Item
   "is_close_friend": true,
   "created_at": "2026-03-05T11:00:00Z"
 }
-Content Table
+```
+
+---
+
+### Content Table
 
 Stores Daily Plans and Event Media.
 
-DailyPlan
-Key Schema
+#### DailyPlan
+
+##### Key Schema
+
+```
 PK = USER#{user_id}
 SK = DAILYPLAN#{date}
-Example
+```
+
+##### Example
+
+```json
 {
   "PK": "USER#123",
   "SK": "DAILYPLAN#2026-03-05",
@@ -102,11 +122,20 @@ Example
   "created_at": "2026-03-05T08:00:00Z",
   "expires_at": 1770000000
 }
-Event Media
-Key Schema
+```
+
+#### Event Media
+
+##### Key Schema
+
+```
 PK = EVENT#{event_id}
 SK = MEDIA#{timestamp}
-Example
+```
+
+##### Example
+
+```json
 {
   "PK": "EVENT#987",
   "SK": "MEDIA#1710001111",
@@ -116,12 +145,24 @@ Example
   "thumbnail_url": "s3://event-media/987/thumb1.jpg",
   "created_at": "2026-03-05T19:00:00Z"
 }
-Events Table
-Event Metadata
-Key Schema
+```
+
+---
+
+### Events Table
+
+#### Event Metadata
+
+##### Key Schema
+
+```
 PK = EVENT#{event_id}
 SK = METADATA
-Example
+```
+
+##### Example
+
+```json
 {
   "PK": "EVENT#987",
   "SK": "METADATA",
@@ -136,25 +177,44 @@ Example
   "start_time": "2026-03-05T20:00:00Z",
   "created_at": "2026-03-05T17:00:00Z"
 }
-Event Participant
-Key Schema
+```
+
+#### Event Participant
+
+##### Key Schema
+
+```
 PK = EVENT#{event_id}
 SK = PARTICIPANT#{user_id}
-Example
+```
+
+##### Example
+
+```json
 {
   "PK": "EVENT#987",
   "SK": "PARTICIPANT#456",
   "status": "GOING",
   "joined_at": "2026-03-05T18:00:00Z"
 }
-Chat Table
-Chat Metadata
-Key Schema
+```
+
+---
+
+### Chat Table
+
+#### Chat Metadata
+
+##### Key Schema
+
+```
 PK = CHAT#{chat_id}
 SK = METADATA
+```
 
-Example:
+##### Example
 
+```json
 {
   "PK": "CHAT#321",
   "SK": "METADATA",
@@ -163,24 +223,40 @@ Example:
   "anchor_user_id": "123",
   "created_at": "2026-03-05T18:30:00Z"
 }
-Chat Participant
+```
+
+#### Chat Participant
+
+##### Key Schema
+
+```
 PK = CHAT#{chat_id}
 SK = PARTICIPANT#{user_id}
+```
 
-Example:
+##### Example
 
+```json
 {
   "PK": "CHAT#321",
   "SK": "PARTICIPANT#456",
   "role": "MEMBER",
   "joined_at": "2026-03-05T18:35:00Z"
 }
-Chat Message
+```
+
+#### Chat Message
+
+##### Key Schema
+
+```
 PK = CHAT#{chat_id}
 SK = MESSAGE#{timestamp}
+```
 
-Example:
+##### Example
 
+```json
 {
   "PK": "CHAT#321",
   "SK": "MESSAGE#1710005555",
@@ -188,11 +264,22 @@ Example:
   "ciphertext_payload": "encrypted_blob_here",
   "created_at": "2026-03-05T19:00:00Z"
 }
-Notifications Table
-Key Schema
+```
+
+---
+
+### Notifications Table
+
+#### Key Schema
+
+```
 PK = USER#{user_id}
 SK = NOTIF#{timestamp}
-Example
+```
+
+#### Example
+
+```json
 {
   "PK": "USER#123",
   "SK": "NOTIF#1710009999",
@@ -201,8 +288,11 @@ Example
   "is_read": false,
   "created_at": "2026-03-05T17:45:00Z"
 }
+```
 
-## Deploying the Database (Local Development)
+---
+
+## 2. Deploying the Database (Local Development)
 
 The DynamoDB schema is provisioned using **Terraform** and deployed locally using **LocalStack**, which emulates AWS services.
 
@@ -218,41 +308,36 @@ Start LocalStack if not already running:
 
 ```bash
 docker run -d -p 4566:4566 -e SERVICES=dynamodb localstack/localstack
-Deployment Steps
+```
+
+### Deployment Steps
 
 Clone the repository:
-
+```bash
 git clone <repository-url>
 cd <repository-folder>
+```
 
-Move to the infrastructure directory:
+from the infra directory:
 
-cd infra
+Initialize, preview and apply Terraform defined infrastructure:
 
-Initialize Terraform:
-
+```bash
 terraform init
-
-Preview the infrastructure changes:
-
 terraform plan
-
-Deploy the DynamoDB tables:
-
 terraform apply
+```
 
-Confirm when prompted.
-
-Result
+### Result
 
 Terraform will create the following DynamoDB tables inside the LocalStack environment:
 
-Users
-SocialGraph
-Events
-Content
-Chat
-Notifications
+- Users
+- SocialGraph
+- Events
+- Content
+- Chat
+- Notifications
 
 These tables implement the NoSQL schema described in this document and provide the persistence layer for the social media platform.
 
