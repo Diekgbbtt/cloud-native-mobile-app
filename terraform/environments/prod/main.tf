@@ -19,3 +19,7 @@ provider "aws" {
     dynamodb = "http://localhost:4566"
   }
 }
+
+module "dynamodb" {
+  source = "../../modules/dynamodb"
+}
