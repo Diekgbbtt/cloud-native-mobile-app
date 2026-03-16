@@ -9,11 +9,21 @@ output "root_resource_id" {
 }
 
 output "api_gateway_url" {
-  description = "The invoke URL of the API Gateway"
-  value       = aws_api_gateway_stage.dev.invoke_url
+  description = "LocalStack API Gateway invoke URL"
+  value       = "http://localhost:4566/rest"
 }
 
 output "dev_stage_name" {
-  description = "The name of the dev stage"
-  value       = aws_api_gateway_stage.dev.stage_name
+  description = "The configured API Gateway stage name"
+  value       = aws_api_gateway_stage.default.stage_name
+}
+
+output "localstack_base_url" {
+  description = "Fixed LocalStack edge endpoint base URL"
+  value       = "http://localhost:4566"
+}
+
+output "cognito_authorizer_id" {
+  description = "The ID of the Cognito authorizer attached to API Gateway"
+  value       = aws_api_gateway_authorizer.cognito_authorizer.id
 }

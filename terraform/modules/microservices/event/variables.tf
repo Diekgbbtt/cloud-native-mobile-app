@@ -33,3 +33,8 @@ variable "environment" {
   type        = map(string)
   default     = {}
 }
+variable "service_registry_arn" {
+  description = "Optional Cloud Map service registry ARN for ECS service discovery."
+  type        = string
+  default     = null
+}
