@@ -1,0 +1,48 @@
+[
+  {
+    "type": "feedHeader",
+    "data": {
+      "title": "Feed",
+      "subtitle": "Latest updates from\nyour friends"
+    }
+  },
+  {
+    "type": "post",
+    "data": {
+      "id": "p1",
+      "author": "Emma",
+      "avatar": "https://i.pravatar.cc/150?img=5",
+      "time": "2 hours ago",
+      "image": "https://images.unsplash.com/photo-1493770348161-369560ae357d?w=800",
+      "caption": "First hike of the season!\nThe wildflowers are stunning."
+    }
+  },
+  {
+    "type": "post",
+    "data": {
+      "id": "p2",
+      "author": "Marcus",
+      "avatar": "https://i.pravatar.cc/150?img=11",
+      "time": "4 hours ago",
+      "image": "https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=800",
+      "caption": "Sunday brunch crew assembled 🥞"
+    }
+  },
+  {
+    "type": "post",
+    "data": {
+      "id": "p3",
+      "author": "Sophia",
+      "avatar": "https://i.pravatar.cc/150?img=9",
+      "time": "15 hours ago",
+      "image": "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=800",
+      "caption": "Trying the new Italian\nplace downtown. Chef's kiss! 👨‍🍳"
+    }
+  },
+  {
+    "type": "loadMore",
+    "data": {
+      "text": "Load More Posts"
+    }
+  }
+]

@@ -1,0 +1,82 @@
+[
+  {
+    "type": "header",
+    "data": {
+      "title": "The Morning Recap",
+      "date": "Tuesday, March 2, 2026",
+      "subtitle": "Your Bubble"
+    }
+  },
+  {
+    "type": "actions",
+    "data": {
+      "sectionTitle": "Actions from friends",
+      "sectionSubtitle": "Respond to spontaneous plans",
+      "items": [
+        {
+          "id": "1",
+          "name": "Archie",
+          "avatar": "https://i.pravatar.cc/150?img=11",
+          "message": "Going to Bru tonight, wanna join?",
+          "time": "30 min ago"
+        },
+        {
+          "id": "2",
+          "name": "Marcus",
+          "avatar": "https://i.pravatar.cc/150?img=12",
+          "message": "Planning a beach day tomorrow. You in?",
+          "time": "1 hour ago"
+        },
+        {
+          "id": "3",
+          "name": "Nick",
+          "avatar": "https://i.pravatar.cc/150?img=13",
+          "message": "I don't know maybe a beer",
+          "time": "1 hour ago"
+        }
+      ]
+    }
+  },
+  {
+    "type": "newsletter",
+    "data": {
+      "sectionTitle": "YESTERDAY'S HIGHLIGHTS",
+      "sectionSubtitle": "10 Moments From Your Inner Circle",
+      "image": "https://images.unsplash.com/photo-1493770348161-369560ae357d?w=800",
+      "title": "First hike of the season! The wildflowers are stunning.",
+      "author": "Emma",
+      "authorAvatar": "https://i.pravatar.cc/150?img=5",
+      "time": "2 hours ago",
+      "body": "In a moment captured yesterday, Emma shared this glimpse into their day. The authenticity of these connections reminds us why we cherish these spontaneous outdoor adventures. The weather was perfectly crisp, carrying the promise of spring."
+    }
+  },
+  {
+    "type": "archive",
+    "data": {
+      "sectionTitle": "EVENT ARCHIVES",
+      "image": "https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=800",
+      "title": "Wine & Paint Night",
+      "description": "A gathering of 5 friends who came together for an evening of creativity and connection. These moments represent the heart of our community—intentional, present, and deeply human.",
+      "attendees": "Emma, Marcus, Olivia, Alex, Sarah"
+    }
+  },
+  {
+    "type": "newsletter",
+    "data": {
+      "sectionTitle": "YESTERDAY'S HIGHLIGHTS",
+      "sectionSubtitle": "10 Moments From Your Inner Circle",
+      "image": "https://images.unsplash.com/photo-1493770348161-369560ae357d?w=800",
+      "title": "First hike of the season! The wildflowers are stunning.",
+      "author": "Emma",
+      "authorAvatar": "https://i.pravatar.cc/150?img=5",
+      "time": "2 hours ago",
+      "body": "In a moment captured yesterday, Emma shared this glimpse into their day. The authenticity of these connections reminds us why we cherish these spontaneous outdoor adventures. The weather was perfectly crisp, carrying the promise of spring."
+    }
+  },
+  {
+    "type": "footer",
+    "data": {
+      "text": "This digest is delivered daily at 8:30 AM • All moments authentic and unfiltered"
+    }
+  }
+]

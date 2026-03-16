@@ -1,0 +1,9 @@
+{
+  "isAuthenticated": true,
+  "profile": {
+    "id": "u1",
+    "name": "Emma",
+    "email": "emma@example.com",
+    "avatar": "https://i.pravatar.cc/150?img=5"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "header": {
+    "title": "Discover"
+  },
+  "aroundYou": [
+    {
+      "type": "mapPlaceholder",
+      "data": {
+        "badge": "3 events nearby",
+        "markers": 3
+      }
+    },
+    {
+      "type": "event",
+      "data": {
+        "id": "e1",
+        "image": "https://images.unsplash.com/photo-1497935586351-b67a49e012bf?w=800",
+        "title": "Coffee at Blue Bottle",
+        "distance": "1.2 km",
+        "time": "8:00 AM",
+        "date": "Today",
+        "description": "Quick morning coffee before work"
+      }
+    }
+  ],
+  "beyondYou": [
+    {
+      "type": "mapPlaceholder",
+      "data": {
+        "badge": "2 events in other areas",
+        "markers": 2
+      }
+    },
+    {
+      "type": "event",
+      "data": {
+        "id": "e2",
+        "image": "https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=800",
+        "title": "Dance & Painting Workshop",
+        "distance": "15.2 km",
+        "time": "7:00 PM",
+        "date": "Today",
+        "description": "Creative expression through art and movement"
+      }
+    }
+  ]
+}

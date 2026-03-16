@@ -1,0 +1,83 @@
+{
+  "header": {
+    "title": "Chats",
+    "subtitle": "Event conversations"
+  },
+  "chatList": [
+    {
+      "id": "c1",
+      "title": "Coffee at Blue Bottle",
+      "image": "https://images.unsplash.com/photo-1497935586351-b67a49e012bf?w=400",
+      "time": "2m ago",
+      "members": 3,
+      "unread": 1,
+      "latestSender": "Emma",
+      "latestMessage": "Looking forward to it 😊"
+    },
+    {
+      "id": "c2",
+      "title": "Sunset Yoga in the Park",
+      "image": "https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?w=400",
+      "time": "5h ago",
+      "members": 4,
+      "unread": 2,
+      "latestSender": "Olivia",
+      "latestMessage": "See you there!"
+    },
+    {
+      "id": "c3",
+      "title": "Board Game Night",
+      "image": "https://images.unsplash.com/photo-1610890716171-6b1bb98ffaed?w=400",
+      "time": "3h ago",
+      "members": 2,
+      "unread": 0,
+      "latestSender": "Marcus",
+      "latestMessage": "Looking forward to it 😊"
+    }
+  ],
+  "chatDetails": {
+    "c1": {
+      "title": "Coffee at Blue Bottle",
+      "status": "Starting soon",
+      "eventInfo": {
+        "image": "https://images.unsplash.com/photo-1497935586351-b67a49e012bf?w=400",
+        "location": "Blue Bottle Coffee, Hayes Valley",
+        "time": "8:00 AM",
+        "going": 3,
+        "rsvpStatus": "You're going!"
+      },
+      "messages": [
+        {
+          "id": "m1",
+          "type": "user",
+          "sender": "Emma",
+          "avatar": "https://i.pravatar.cc/150?img=5",
+          "time": "10:15 AM",
+          "text": "I'm definitely in! What time should we meet?"
+        },
+        {
+          "id": "m2",
+          "type": "user",
+          "sender": "Marcus",
+          "avatar": "https://i.pravatar.cc/150?img=11",
+          "time": "10:18 AM",
+          "text": "I can be there around 6:45. Should I bring anything?"
+        },
+        {
+          "id": "m3",
+          "type": "system",
+          "text": "Diego had to cancel their RSVP",
+          "time": "10:30 AM"
+        },
+        {
+          "id": "m4",
+          "type": "user",
+          "sender": "Sarah",
+          "avatar": "https://i.pravatar.cc/150?img=9",
+          "time": "10:45 AM",
+          "text": "Great! Let's meet at the main entrance. Just bring yourselves 😊"
+        }
+      ]
+    }
+  }
+}
