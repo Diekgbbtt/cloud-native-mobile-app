@@ -20,6 +20,8 @@ provider "aws" {
     apigateway            = "http://localhost:4566"
     cognitoidentity       = "http://localhost:4566"
     cognitoidentityprovider = "http://localhost:4566"
+    ecs                   = "http://localhost:4566"
+    ec2                   = "http://localhost:4566"
   }
 }
 
@@ -27,22 +29,262 @@ provider "aws" {
 # MODULE ORCHESTRATION
 # =====================================================
 
+locals {
+  # Simple dev defaults to keep all service wiring consistent in one place.
+  microservice_network = {
+    vpc_cidr        = "10.20.0.0/16"
+    subnet_a_cidr   = "10.20.1.0/24"
+    subnet_b_cidr   = "10.20.2.0/24"
+  }
+
+  microservices = {
+    user = {
+      service_name = "user"
+      image        = "user:dev"
+      port         = 3001
+    }
+    feed = {
+      service_name = "feed"
+      image        = "feed:dev"
+      port         = 3002
+    }
+    newsletter = {
+      service_name = "newsletter"
+      image        = "newsletter:dev"
+      port         = 3003
+    }
+    event = {
+      service_name = "event"
+      image        = "event:dev"
+      port         = 3004
+    }
+    chat = {
+      service_name = "chat"
+      image        = "chat:dev"
+      port         = 3005
+    }
+  }
+}
+
+resource "null_resource" "build_microservice_images" {
+  triggers = {
+    user_hash = sha1(join("", [
+      filemd5("${path.root}/../../../microservices/user/main.py"),
+      filemd5("${path.root}/../../../microservices/user/dynamo.py"),
+      filemd5("${path.root}/../../../microservices/user/Dockerfile"),
+      filemd5("${path.root}/../../../microservices/user/requirements.txt")
+    ]))
+    feed_hash = sha1(join("", [
+      filemd5("${path.root}/../../../microservices/feed/main.py"),
+      filemd5("${path.root}/../../../microservices/feed/dynamo.py"),
+      filemd5("${path.root}/../../../microservices/feed/Dockerfile"),
+      filemd5("${path.root}/../../../microservices/feed/requirements.txt")
+    ]))
+    newsletter_hash = sha1(join("", [
+      filemd5("${path.root}/../../../microservices/newsletter/main.py"),
+      filemd5("${path.root}/../../../microservices/newsletter/dynamo.py"),
+      filemd5("${path.root}/../../../microservices/newsletter/Dockerfile"),
+      filemd5("${path.root}/../../../microservices/newsletter/requirements.txt")
+    ]))
+    event_hash = sha1(join("", [
+      filemd5("${path.root}/../../../microservices/event/main.py"),
+      filemd5("${path.root}/../../../microservices/event/dynamo.py"),
+      filemd5("${path.root}/../../../microservices/event/Dockerfile"),
+      filemd5("${path.root}/../../../microservices/event/requirements.txt")
+    ]))
+    chat_hash = sha1(join("", [
+      filemd5("${path.root}/../../../microservices/chat/main.py"),
+      filemd5("${path.root}/../../../microservices/chat/dynamo.py"),
+      filemd5("${path.root}/../../../microservices/chat/Dockerfile"),
+      filemd5("${path.root}/../../../microservices/chat/requirements.txt")
+    ]))
+  }
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      set -e
+      export DOCKER_BUILDKIT=0
+      docker build -t user:dev "${path.root}/../../../microservices/user"
+      docker build -t feed:dev "${path.root}/../../../microservices/feed"
+      docker build -t newsletter:dev "${path.root}/../../../microservices/newsletter"
+      docker build -t event:dev "${path.root}/../../../microservices/event"
+      docker build -t chat:dev "${path.root}/../../../microservices/chat"
+    EOT
+  }
+}
+
 module "dynamodb" {
   source = "../../modules/dynamodb"
 }
 
-module "apigateway" {
-  source = "../../modules/apigateway"
-}
-
 module "cognito" {
   source = "../../modules/cognito"
+}
 
-  # Pass API Gateway details to Cognito
-  api_gateway_rest_api_id    = module.apigateway.rest_api_id
-  api_gateway_root_resource_id = module.apigateway.root_resource_id
+module "apigateway" {
+  source = "../../modules/apigateway"
 
-  depends_on = [module.apigateway]
+  cognito_user_pool_arn = module.cognito.cognito_user_pool_arn
+
+  # API Gateway executes inside the LocalStack container, so target host-published
+  # ECS task ports via host.docker.internal.
+  service_integration_base_urls = {
+    user       = "http://host.docker.internal:${local.microservices.user.port}"
+    feed       = "http://host.docker.internal:${local.microservices.feed.port}"
+    newsletter = "http://host.docker.internal:${local.microservices.newsletter.port}"
+    event      = "http://host.docker.internal:${local.microservices.event.port}"
+    chat       = "http://host.docker.internal:${local.microservices.chat.port}"
+  }
+}
+
+resource "aws_ecs_cluster" "dev" {
+  name = "dev-local-cluster"
+}
+
+resource "aws_vpc" "dev" {
+  cidr_block = local.microservice_network.vpc_cidr
+}
+
+resource "aws_subnet" "dev_a" {
+  vpc_id            = aws_vpc.dev.id
+  cidr_block        = local.microservice_network.subnet_a_cidr
+  availability_zone = "eu-west-3a"
+}
+
+resource "aws_subnet" "dev_b" {
+  vpc_id            = aws_vpc.dev.id
+  cidr_block        = local.microservice_network.subnet_b_cidr
+  availability_zone = "eu-west-3b"
+}
+
+resource "aws_security_group" "microservices" {
+  name   = "dev-microservices"
+  vpc_id = aws_vpc.dev.id
+
+  ingress {
+    from_port   = 0
+    to_port     = 65535
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+module "microservice_user" {
+  source = "../../modules/microservices/user"
+  depends_on = [null_resource.build_microservice_images]
+
+  service_name    = local.microservices.user.service_name
+  image           = local.microservices.user.image
+  port            = local.microservices.user.port
+  cluster_id      = aws_ecs_cluster.dev.name
+  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
+  security_groups = [aws_security_group.microservices.id]
+  environment = {
+    SERVICE_NAME      = local.microservices.user.service_name
+    SERVICE_PORT      = tostring(local.microservices.user.port)
+    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
+    AWS_REGION        = "eu-west-3"
+    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
+    USERS_TABLE       = "Users"
+    CHAT_TABLE        = "Chat"
+  }
+}
+
+module "microservice_feed" {
+  source = "../../modules/microservices/feed"
+  depends_on = [null_resource.build_microservice_images]
+
+  service_name    = local.microservices.feed.service_name
+  image           = local.microservices.feed.image
+  port            = local.microservices.feed.port
+  cluster_id      = aws_ecs_cluster.dev.name
+  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
+  security_groups = [aws_security_group.microservices.id]
+  environment = {
+    SERVICE_NAME      = local.microservices.feed.service_name
+    SERVICE_PORT      = tostring(local.microservices.feed.port)
+    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
+    AWS_REGION        = "eu-west-3"
+    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
+    USERS_TABLE       = "Users"
+    CONTENT_TABLE     = "Content"
+  }
+}
+
+module "microservice_newsletter" {
+  source = "../../modules/microservices/newsletter"
+  depends_on = [null_resource.build_microservice_images]
+
+  service_name    = local.microservices.newsletter.service_name
+  image           = local.microservices.newsletter.image
+  port            = local.microservices.newsletter.port
+  cluster_id      = aws_ecs_cluster.dev.name
+  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
+  security_groups = [aws_security_group.microservices.id]
+  environment = {
+    SERVICE_NAME      = local.microservices.newsletter.service_name
+    SERVICE_PORT      = tostring(local.microservices.newsletter.port)
+    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
+    AWS_REGION        = "eu-west-3"
+    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
+    USERS_TABLE       = "Users"
+    SOCIAL_GRAPH_TABLE = "SocialGraph"
+  }
+}
+
+module "microservice_event" {
+  source = "../../modules/microservices/event"
+  depends_on = [null_resource.build_microservice_images]
+
+  service_name    = local.microservices.event.service_name
+  image           = local.microservices.event.image
+  port            = local.microservices.event.port
+  cluster_id      = aws_ecs_cluster.dev.name
+  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
+  security_groups = [aws_security_group.microservices.id]
+  environment = {
+    SERVICE_NAME      = local.microservices.event.service_name
+    SERVICE_PORT      = tostring(local.microservices.event.port)
+    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
+    AWS_REGION        = "eu-west-3"
+    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
+    USERS_TABLE       = "Users"
+    SOCIAL_GRAPH_TABLE = "SocialGraph"
+    EVENTS_TABLE      = "Events"
+  }
+}
+
+module "microservice_chat" {
+  source = "../../modules/microservices/chat"
+  depends_on = [null_resource.build_microservice_images]
+
+  service_name    = local.microservices.chat.service_name
+  image           = local.microservices.chat.image
+  port            = local.microservices.chat.port
+  cluster_id      = aws_ecs_cluster.dev.name
+  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
+  security_groups = [aws_security_group.microservices.id]
+  environment = {
+    SERVICE_NAME      = local.microservices.chat.service_name
+    SERVICE_PORT      = tostring(local.microservices.chat.port)
+    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
+    AWS_REGION        = "eu-west-3"
+    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
+    USERS_TABLE       = "Users"
+    CHAT_TABLE        = "Chat"
+  }
 }
 
 # =====================================================
@@ -71,5 +313,5 @@ output "cognito_domain" {
 
 output "cognito_authorizer_id" {
   description = "Cognito Authorizer ID for API Gateway"
-  value       = module.cognito.cognito_authorizer_id
+  value       = module.apigateway.cognito_authorizer_id
 }

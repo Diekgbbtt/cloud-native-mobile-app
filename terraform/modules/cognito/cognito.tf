@@ -152,16 +152,4 @@ resource "aws_cognito_user_pool_domain" "main" {
   user_pool_id = aws_cognito_user_pool.users_pool.id
 }
 
-# =====================================================
-# API GATEWAY COGNITO AUTHORIZER
-# =====================================================
-
-resource "aws_api_gateway_authorizer" "cognito_authorizer" {
-  name            = "cognito-authorizer"
-  type            = "COGNITO_USER_POOLS"
-  rest_api_id     = var.api_gateway_rest_api_id
-  provider_arns   = [aws_cognito_user_pool.users_pool.arn]
-  identity_source = "method.request.header.Authorization"
-}
-
 

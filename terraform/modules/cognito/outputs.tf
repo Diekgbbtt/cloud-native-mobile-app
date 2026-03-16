@@ -18,11 +18,6 @@ output "cognito_domain" {
   value       = aws_cognito_user_pool_domain.main.domain
 }
 
-output "cognito_authorizer_id" {
-  description = "The ID of the Cognito authorizer for API Gateway"
-  value       = aws_api_gateway_authorizer.cognito_authorizer.id
-}
-
 output "cognito_hosted_ui_url" {
   description = "The Cognito hosted UI URL"
   value       = "https://${aws_cognito_user_pool_domain.main.domain}.auth.000000000000.amazoncognito.com/login?client_id=${aws_cognito_user_pool_client.users_client.id}&response_type=code&redirect_uri=http://localhost:3000/callback"
