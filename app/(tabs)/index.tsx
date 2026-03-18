@@ -223,10 +223,33 @@ const styles = StyleSheet.create({
 
   // Modern Apple-style Buttons
   actionButtons: { flexDirection: 'row', gap: 12 },
-  primaryBtn: { flex: 1, backgroundColor: '#FFF', paddingVertical: 14, borderRadius: 16, alignItems: 'center' },
-  primaryBtnText: { color: '#000', fontWeight: '700', fontSize: 15 },
-  secondaryBtn: { flex: 1, backgroundColor: 'rgba(255,255,255,0.1)', paddingVertical: 14, borderRadius: 16, alignItems: 'center' },
-  secondaryBtnText: { color: '#FFF', fontWeight: '600', fontSize: 15 },
+    primaryBtn: {
+      flex: 1,
+      backgroundColor: '#22c55e', // ✅ green
+      paddingVertical: 14,
+      borderRadius: 16,
+      alignItems: 'center'
+    },
+
+    primaryBtnText: {
+      color: '#fff', // keep white text
+      fontWeight: '700',
+      fontSize: 15
+    },
+
+    secondaryBtn: {
+      flex: 1,
+      backgroundColor: '#ef4444', // ✅ red
+      paddingVertical: 14,
+      borderRadius: 16,
+      alignItems: 'center'
+    },
+
+    secondaryBtnText: {
+      color: '#fff',
+      fontWeight: '600',
+      fontSize: 15
+    },
 
   // Large Card Images
   largeImage: { width: '100%', height: 280 },
