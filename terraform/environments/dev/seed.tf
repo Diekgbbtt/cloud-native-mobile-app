@@ -5,7 +5,7 @@ resource "null_resource" "seed_database" {
   }
 
   provisioner "local-exec" {
-    command = "docker cp seed/. localstack:/seed && docker exec localstack bash /seed/seed.sh"
+    command = "docker cp seed/. localstack-main:/seed && docker exec localstack-main bash /seed/seed.sh"
   }
 
   depends_on = [
