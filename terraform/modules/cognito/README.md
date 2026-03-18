@@ -4,6 +4,13 @@ This document describes the current authentication design as implemented by Terr
 
 ## 1) Core Components
 
+### Identity stability and environment consistency
+
+- Current project choice: use one shared global Cognito identity plane for all deployments.
+- `user_pool_id` and `client_id` are resolved once from the shared Cognito stack and reused everywhere.
+- This module enables `prevent_destroy` on user pool, app client, and domain to avoid accidental replacement and ID churn.
+- If the architecture later changes to strict environment isolation, move back to per-environment Cognito IDs.
+
 ### Cognito (Identity Provider)
 
 - Resource: `aws_cognito_user_pool.users_pool`
@@ -196,4 +203,9 @@ sequenceDiagram
 		C->>COG: Refresh flow with refresh token
 		COG-->>C: New ID/Access tokens
 ```
+
+## Related Application README References
+
+- Frontend application: `../../../../README.md`
+- Microservices platform: `../../../../microservices/README.md`
 

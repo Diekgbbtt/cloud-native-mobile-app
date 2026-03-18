@@ -210,7 +210,7 @@ resource "aws_api_gateway_deployment" "api_deploy" {
     redeployment = sha1(jsonencode({
       methods = [
         for key, method in aws_api_gateway_method.endpoint_method :
-        "${key}:${method.resource_id}:${method.http_method}:${method.authorization}:${method.authorizer_id}"
+        "${key}:${method.resource_id}:${method.http_method}:${method.authorization}:${coalesce(method.authorizer_id, "none")}"
       ]
       integrations = [
         for key, integration in aws_api_gateway_integration.endpoint_integration :

@@ -200,6 +200,144 @@ sequenceDiagram
 		FE->>FE: Aggregate successful responses\nRender All Events page
 ```
 
+### 4.3 E2E Login Flow for an Already Registered User (Get JWT + Call Protected API)
+
+Use this exact sequence when frontend needs Cognito JWTs for an existing user.
+
+#### Step 0: Resolve runtime values once
+
+- Cognito auth endpoint (LocalStack AWS JSON API): `POST http://localhost:4566`
+- Protected API base URL: `http://localhost:4566/rest`
+- Required Cognito client ID: one shared global value for all deployments (current simplified model)
+
+Important consistency rule (simplified global setup):
+
+- Use one shared `cognito_client_id` across all deployments.
+- Keep Cognito provisioned from a single source of truth (current repo: `terraform/environments/dev`).
+- Other deployment targets should reuse this same ID rather than resolving their own.
+- Keep Terraform protection (`prevent_destroy`) on Cognito resources to avoid accidental ID changes.
+
+Example:
+
+```bash
+# Resolve once from the shared Cognito stack
+GLOBAL_COGNITO_CLIENT_ID=$(cd terraform/environments/dev && terraform output -raw cognito_client_id)
+
+# Reuse across deployments
+CLIENT_ID="$GLOBAL_COGNITO_CLIENT_ID"
+API_BASE="http://localhost:4566/rest"
+```
+
+Tradeoff:
+
+- This removes per-environment lookup overhead but tightly couples environments to one shared Cognito identity plane.
+
+#### Step 1: Exchange username/password for Cognito tokens
+
+- HTTP endpoint: `POST http://localhost:4566`
+- Required headers:
+	- `Content-Type: application/x-amz-json-1.1`
+	- `X-Amz-Target: AWSCognitoIdentityProviderService.InitiateAuth`
+- Required body:
+	- `AuthFlow`: `USER_PASSWORD_AUTH`
+	- `ClientId`: `<cognito_client_id>`
+	- `AuthParameters.USERNAME`: existing username (typically email)
+	- `AuthParameters.PASSWORD`: existing user password
+
+Request example:
+
+```bash
+curl -sS -X POST http://localhost:4566 \
+  -H "Content-Type: application/x-amz-json-1.1" \
+  -H "X-Amz-Target: AWSCognitoIdentityProviderService.InitiateAuth" \
+  -d "{\"AuthFlow\":\"USER_PASSWORD_AUTH\",\"ClientId\":\"${CLIENT_ID}\",\"AuthParameters\":{\"USERNAME\":\"test.user@example.com\",\"PASSWORD\":\"TestPass123A\"}}"
+```
+
+Expected success response (HTTP 200) includes:
+
+- `AuthenticationResult.AccessToken`
+- `AuthenticationResult.IdToken`
+- `AuthenticationResult.RefreshToken`
+- `AuthenticationResult.ExpiresIn`
+- `AuthenticationResult.TokenType` (`Bearer`)
+
+Token extraction example:
+
+```bash
+AUTH_JSON=$(curl -sS -X POST http://localhost:4566 \
+  -H "Content-Type: application/x-amz-json-1.1" \
+  -H "X-Amz-Target: AWSCognitoIdentityProviderService.InitiateAuth" \
+  -d "{\"AuthFlow\":\"USER_PASSWORD_AUTH\",\"ClientId\":\"${CLIENT_ID}\",\"AuthParameters\":{\"USERNAME\":\"test.user@example.com\",\"PASSWORD\":\"TestPass123A\"}}")
+
+ACCESS_TOKEN=$(echo "$AUTH_JSON" | jq -r '.AuthenticationResult.AccessToken')
+ID_TOKEN=$(echo "$AUTH_JSON" | jq -r '.AuthenticationResult.IdToken')
+REFRESH_TOKEN=$(echo "$AUTH_JSON" | jq -r '.AuthenticationResult.RefreshToken')
+```
+
+#### Step 2: Call protected API Gateway endpoint with bearer JWT
+
+- HTTP endpoint example: `GET http://localhost:4566/rest/feed/main?user_id=u1`
+- Required header: `Authorization: Bearer <token>`
+- Recommended token for this contract: `AccessToken`
+
+Request example:
+
+```bash
+curl -sS -i \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "${API_BASE}/feed/main?user_id=u1"
+```
+
+#### Step 3: Refresh tokens without asking password again
+
+- HTTP endpoint: `POST http://localhost:4566`
+- Required headers:
+	- `Content-Type: application/x-amz-json-1.1`
+	- `X-Amz-Target: AWSCognitoIdentityProviderService.InitiateAuth`
+- Required body:
+	- `AuthFlow`: `REFRESH_TOKEN_AUTH`
+	- `ClientId`: `<cognito_client_id>`
+	- `AuthParameters.REFRESH_TOKEN`: `<RefreshToken from Step 1>`
+
+Request example:
+
+```bash
+curl -sS -X POST http://localhost:4566 \
+  -H "Content-Type: application/x-amz-json-1.1" \
+  -H "X-Amz-Target: AWSCognitoIdentityProviderService.InitiateAuth" \
+  -d "{\"AuthFlow\":\"REFRESH_TOKEN_AUTH\",\"ClientId\":\"${CLIENT_ID}\",\"AuthParameters\":{\"REFRESH_TOKEN\":\"${REFRESH_TOKEN}\"}}"
+```
+
+#### Step 4: Failure modes to handle in frontend
+
+- `400 NotAuthorizedException`: wrong password, invalid refresh token, or disabled user.
+- `400 UserNotFoundException`: username does not exist.
+- `400 UserNotConfirmedException`: user created but not confirmed.
+- `401/403` from API Gateway protected route: missing/expired/invalid bearer token.
+
+```mermaid
+sequenceDiagram
+		autonumber
+		participant FE as Frontend Login Screen
+		participant COG as Cognito User Pool (http://localhost:4566)
+		participant AGW as API Gateway (http://localhost:4566/rest)
+		participant SVC as Protected Service (example: /feed/main)
+
+		FE->>COG: POST / (InitiateAuth USER_PASSWORD_AUTH)\nHeaders: Content-Type, X-Amz-Target\nBody: {AuthFlow, ClientId, AuthParameters:{USERNAME,PASSWORD}}
+		COG-->>FE: 200 AuthenticationResult\n{AccessToken, IdToken, RefreshToken, ExpiresIn, TokenType}
+		FE->>FE: Persist tokens in secure app session
+
+		FE->>AGW: GET /rest/feed/main?user_id=u1\nHeaders: Authorization: Bearer <AccessToken>
+		AGW->>COG: Validate JWT via Cognito authorizer
+		COG-->>AGW: Allow
+		AGW->>SVC: Proxy request to feed service
+		SVC-->>AGW: 200 JSON payload
+		AGW-->>FE: 200 JSON payload
+
+		FE->>COG: POST / (InitiateAuth REFRESH_TOKEN_AUTH)\nHeaders: Content-Type, X-Amz-Target\nBody: {AuthFlow, ClientId, AuthParameters:{REFRESH_TOKEN}}
+		COG-->>FE: 200 AuthenticationResult\n{AccessToken, IdToken, ExpiresIn, TokenType}
+```
+
 ### Headers and parameters checklist for frontend integration
 
 - Protected endpoints require:
@@ -211,3 +349,8 @@ sequenceDiagram
 	- `username` (`/feed/search`)
 	- `event_id` (`/event/details`)
 	- `chat_id` (`/chat/history`)
+
+## Related Application README References
+
+- Frontend application: `../../../../README.md`
+- Microservices platform: `../../../../microservices/README.md`

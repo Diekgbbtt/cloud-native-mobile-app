@@ -5,6 +5,11 @@
 resource "aws_cognito_user_pool" "users_pool" {
   name = "mvp-users-pool"
 
+  # Keep user pool ID stable across applies unless explicitly tainted/replaced.
+  lifecycle {
+    prevent_destroy = true
+  }
+
   password_policy {
     minimum_length    = 8
     require_uppercase = true
@@ -54,6 +59,11 @@ resource "aws_cognito_user_pool_client" "users_client" {
   name                                 = "mvp-users-client"
   user_pool_id                         = aws_cognito_user_pool.users_pool.id
   generate_secret                      = false
+
+  # Keep app client ID stable across applies unless explicitly tainted/replaced.
+  lifecycle {
+    prevent_destroy = true
+  }
   
   # Authentication flows
   explicit_auth_flows = [
@@ -106,8 +116,8 @@ resource "aws_cognito_identity_provider" "google" {
   provider_type = "Google"
 
   provider_details = {
-    client_id     = "YOUR_GOOGLE_CLIENT_ID"        # Replace with actual Google client ID
-    client_secret = "YOUR_GOOGLE_CLIENT_SECRET"    # Replace with actual Google client secret
+    client_id     = "***REDACTED***"        # Replace with actual Google client ID
+    client_secret = "***REDACTED***"    # Replace with actual Google client secret
     authorize_scopes = "openid email profile"
   }
 
@@ -121,35 +131,18 @@ resource "aws_cognito_identity_provider" "google" {
   }
 }
 
-# Apple OAuth Provider
-resource "aws_cognito_identity_provider" "apple" {
-  user_pool_id  = aws_cognito_user_pool.users_pool.id
-  provider_name = "SignInWithApple"
-  provider_type = "SignInWithApple"
-
-  provider_details = {
-    client_id     = "YOUR_APPLE_CLIENT_ID"        # Replace with actual Apple client ID
-    team_id       = "YOUR_APPLE_TEAM_ID"          # Replace with Apple team ID
-    key_id        = "YOUR_APPLE_KEY_ID"           # Replace with Apple key ID
-    private_key   = "YOUR_APPLE_PRIVATE_KEY"      # Replace with Apple private key
-    authorize_scopes = "openid email name"
-  }
-
-  attribute_mapping = {
-    email      = "email"
-    name       = "name"
-    given_name = "given_name"
-    family_name = "family_name"
-  }
-}
-
 # =====================================================
 # COGNITO USER POOL DOMAIN (for OAuth hosted UI)
 # =====================================================
 
 resource "aws_cognito_user_pool_domain" "main" {
-  domain       = "mvp-users-000000000000"
+  domain       = "simpleauth-asesocialmedia-users-000000000000"
   user_pool_id = aws_cognito_user_pool.users_pool.id
+
+  # Keep hosted domain stable to avoid auth callback drift.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 
