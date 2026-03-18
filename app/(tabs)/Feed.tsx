@@ -38,9 +38,6 @@ const PostTemplate = ({ data }: { data: any }) => (
                     <Text style={styles.authorName}>{data.author}</Text>
                     <Text style={styles.postTime}>{data.time}</Text>
                 </View>
-                <TouchableOpacity style={styles.moreIcon}>
-                    <Ionicons name="ellipsis-horizontal" size={20} color="#888" />
-                </TouchableOpacity>
             </View>
 
             {/* Post Image */}
@@ -54,9 +51,6 @@ const PostTemplate = ({ data }: { data: any }) => (
                     </TouchableOpacity>
                     <TouchableOpacity style={styles.actionIcon}>
                         <Ionicons name="chatbubble-outline" size={24} color="#FFF" />
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.actionIcon, { marginLeft: 'auto' }]}>
-                        <Ionicons name="bookmark-outline" size={24} color="#FFF" />
                     </TouchableOpacity>
                 </View>
 
