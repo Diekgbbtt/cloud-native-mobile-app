@@ -50,37 +50,6 @@ def search(username: str):
     return resp.get("Item")
 
 
-@router.post("/like")
-def like(req: LikeRequest):
-    """
-    Like content.
-    PK = CONTENT#<content_id>
-    SK = LIKE#<user_id>
-    """
-    item = {
-        "PK": f"CONTENT#{req.content_id}",
-        "SK": f"LIKE#{req.user_id}",
-    }
-    content_table.put_item(Item=item)
-    return item
-
-
-@router.post("/comment")
-def comment(req: CommentRequest):
-    """
-    Comment on content.
-    PK = CONTENT#<content_id>
-    SK = COMMENT#<user_id>
-    """
-    item = {
-        "PK": f"CONTENT#{req.content_id}",
-        "SK": f"COMMENT#{req.user_id}",
-        "text": req.text,
-    }
-    content_table.put_item(Item=item)
-    return item
-
-
 # ---------------------------------------------------------
 # FastAPI App
 # ---------------------------------------------------------

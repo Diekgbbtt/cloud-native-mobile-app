@@ -7,6 +7,39 @@ export AWS_SECRET_ACCESS_KEY=test
 
 echo "Seeding DynamoDB tables in dev environment..."
 
+# Seed empty placeholder objects so seeded URLs resolve with HTTP 200.
+aws s3api put-object \
+  --endpoint-url $ENDPOINT \
+  --bucket user-media \
+  --key 100/photo1.jpg \
+  --body /dev/null \
+  --content-type image/jpeg \
+  --region eu-west-3 >/dev/null
+
+aws s3api put-object \
+  --endpoint-url $ENDPOINT \
+  --bucket user-media \
+  --key 200/photo2.jpg \
+  --body /dev/null \
+  --content-type image/jpeg \
+  --region eu-west-3 >/dev/null
+
+aws s3api put-object \
+  --endpoint-url $ENDPOINT \
+  --bucket event-media \
+  --key 987/photo1.jpg \
+  --body /dev/null \
+  --content-type image/jpeg \
+  --region eu-west-3 >/dev/null
+
+aws s3api put-object \
+  --endpoint-url $ENDPOINT \
+  --bucket event-media \
+  --key 987/thumb1.jpg \
+  --body /dev/null \
+  --content-type image/jpeg \
+  --region eu-west-3 >/dev/null
+
 seed_table () {
   TABLE=$1
   FILE=$2

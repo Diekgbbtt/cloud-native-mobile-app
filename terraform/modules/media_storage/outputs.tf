@@ -1,0 +1,14 @@
+output "user_media_bucket" {
+  description = "Bucket name for user media"
+  value       = aws_s3_bucket.user_media.bucket
+}
+
+output "event_media_bucket" {
+  description = "Bucket name for event media"
+  value       = aws_s3_bucket.event_media.bucket
+}
+
+output "media_public_base_url" {
+  description = "Fixed base URL for direct media access"
+  value       = var.media_public_base_url
+}
