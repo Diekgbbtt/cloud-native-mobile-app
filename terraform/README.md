@@ -10,7 +10,7 @@ All environments run against [LocalStack](https://localstack.cloud/), a local AW
 
 ### 1.1 Starting the Container
 
-The container **must** be named `localstack` — the seeding scripts rely on this name to copy files into the container and execute commands inside it.
+The container **must** be named `localstack-main` — the seeding scripts rely on this name to copy files into the container and execute commands inside it.
 
 ```bash
 docker network create localstack-net >/dev/null 2>&1 || true
@@ -24,7 +24,7 @@ docker run --rm -it \
   -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
   -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
   -e MAIN_DOCKER_NETWORK=localstack-net \
-  --name localstack \
+  --name localstack-main \
   -v /var/run/docker.sock:/var/run/docker.sock \
   localstack/localstack-pro
 ```

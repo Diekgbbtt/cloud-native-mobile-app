@@ -11,6 +11,18 @@ locals {
           path    = "register"
           methods = ["POST"]
         }
+        search = {
+          path    = "search"
+          methods = ["GET"]
+        }
+        social = {
+          path    = "social"
+          methods = ["POST"]
+        }
+        media_profile_upload_url = {
+          path    = "media/profile-upload-url"
+          methods = ["POST"]
+        }
         profile = {
           path    = "profile"
           methods = ["GET"]
@@ -62,6 +74,10 @@ locals {
           path    = "create"
           methods = ["POST"]
         }
+        media_upload_url = {
+          path    = "media/upload-url"
+          methods = ["POST"]
+        }
         detail = {
           path    = "details"
           methods = ["GET"]
@@ -102,7 +118,8 @@ locals {
 
   # Endpoints that must remain public in dev/test bootstrap flows.
   public_method_keys = toset([
-    "user/register/POST"
+    "user/register/POST",
+    "user/media_profile_upload_url/POST"
   ])
 
   integration_base_urls = merge(

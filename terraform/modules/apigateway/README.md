@@ -15,6 +15,7 @@ This document describes the current backend runtime in LocalStack for:
 - API style: API Gateway REST API v1 with `HTTP_PROXY` integrations
 - Auth model:
 	- Public route: `POST /user/register`
+	- Public route: `POST /user/media/profile-upload-url`
 	- Cognito protected routes: all other routes (header `Authorization: Bearer <access_token>`)
 - Service runtime: ECS services in LocalStack, one service per domain
 - Data runtime: DynamoDB tables in LocalStack
@@ -96,8 +97,11 @@ All paths below are relative to `http://localhost:4566/rest`.
 
 | Method | Path | Auth | Required Headers | Required Params/Body | Proxied Service URI |
 |---|---|---|---|---|---|
-| POST | `/user/register` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "location": string }` | `http://host.docker.internal:3001/user/register` |
+| POST | `/user/register` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "username": string, "email": string, "location_lat": number, "location_lon": number, "event_discovery_radius_km": number, "account_type": string, "profile_picture_url": string, "phone": string, "created_at"?: string }` | `http://host.docker.internal:3001/user/register` |
+| POST | `/user/media/profile-upload-url` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "file_name": string, "content_type"?: string }` | `http://host.docker.internal:3001/user/media/profile-upload-url` |
 | GET | `/user/profile` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3001/user/profile` |
+| GET | `/user/search` | Cognito | `Authorization: Bearer <token>` | Query: any user profile attributes (`user_id`, `username`, `email`, `account_type`, etc.); optional `limit` | `http://host.docker.internal:3001/user/search` |
+| POST | `/user/social` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "action": "create"|"delete"|"update_close_friend", "user_id": string, "friend_id": string, "status"?: string, "is_close_friend"?: boolean }` | `http://host.docker.internal:3001/user/social` |
 | GET | `/feed/main` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3002/feed/main` |
 | GET | `/feed/search` | Cognito | `Authorization: Bearer <token>` | Query: `username` | `http://host.docker.internal:3002/feed/search` |
 | POST | `/feed/like` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "content_id": string, "user_id": string }` | `http://host.docker.internal:3002/feed/like` |
@@ -119,6 +123,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 - Method parity: API Gateway method and integration method are identical (`GET` -> `GET`, `POST` -> `POST`)
 - Auth enforcement:
 	- `POST /user/register`: `NONE`
+	- `POST /user/media/profile-upload-url`: `NONE`
 	- all others: `COGNITO_USER_POOLS` via header `Authorization`
 - Request payload behavior: pass-through JSON for POST routes
 - Response behavior: pass-through service response/status
@@ -345,7 +350,8 @@ sequenceDiagram
 - POST endpoints require:
 	- `Content-Type: application/json`
 - Common required query parameters:
-	- `user_id` (`/user/profile`, `/feed/main`, `/newsletter/daily`, `/newsletter/settings`)
+	- `user_id` (`/user/profile`, `/feed/main`, `/newsletter/daily`, `/newsletter/settings`, optional for `/user/search`)
+	- profile filters (`/user/search`: `username`, `email`, `account_type`, `phone`, `location_lat`, `location_lon`, `event_discovery_radius_km`)
 	- `username` (`/feed/search`)
 	- `event_id` (`/event/details`)
 	- `chat_id` (`/chat/history`)

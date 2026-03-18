@@ -76,6 +76,7 @@ resource "aws_cognito_user_pool_client" "users_client" {
   allowed_oauth_flows          = ["code", "implicit"]
   allowed_oauth_scopes         = ["openid", "email", "profile"]
   allowed_oauth_flows_user_pool_client = true
+  supported_identity_providers = ["COGNITO", "Google"]
   
   # Callback URLs for OAuth flow
   callback_urls = [

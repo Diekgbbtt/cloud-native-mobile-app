@@ -20,5 +20,5 @@ output "cognito_domain" {
 
 output "cognito_hosted_ui_url" {
   description = "The Cognito hosted UI URL"
-  value       = "https://${aws_cognito_user_pool_domain.main.domain}.auth.000000000000.amazoncognito.com/login?client_id=${aws_cognito_user_pool_client.users_client.id}&response_type=code&redirect_uri=http://localhost:3000/callback"
+  value       = "https://${aws_cognito_user_pool_domain.main.domain}.auth.eu-west-3.amazoncognito.com/login?client_id=${aws_cognito_user_pool_client.users_client.id}&response_type=code&redirect_uri=http://localhost:3000/callback"
 }

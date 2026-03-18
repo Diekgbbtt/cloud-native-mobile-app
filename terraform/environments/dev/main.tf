@@ -14,6 +14,7 @@ provider "aws" {
   skip_credentials_validation = true
   skip_metadata_api_check     = true
   skip_requesting_account_id  = true
+  s3_use_path_style           = true
 
   endpoints {
     dynamodb              = "http://localhost:4566"
@@ -22,6 +23,7 @@ provider "aws" {
     cognitoidentityprovider = "http://localhost:4566"
     ecs                   = "http://localhost:4566"
     ec2                   = "http://localhost:4566"
+    s3                    = "http://localhost:4566"
   }
 }
 
@@ -117,6 +119,13 @@ module "dynamodb" {
   source = "../../modules/dynamodb"
 }
 
+module "media_storage" {
+  source = "../../modules/media_storage"
+
+  user_media_bucket  = "user-media"
+  event_media_bucket = "event-media"
+}
+
 module "cognito" {
   source = "../../modules/cognito"
 }
@@ -190,11 +199,15 @@ module "microservice_user" {
     SERVICE_NAME      = local.microservices.user.service_name
     SERVICE_PORT      = tostring(local.microservices.user.port)
     DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
+    S3_ENDPOINT       = "http://host.docker.internal:4566"
     AWS_REGION        = "eu-west-3"
     AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     USERS_TABLE       = "Users"
+    SOCIAL_GRAPH_TABLE = "SocialGraph"
     CHAT_TABLE        = "Chat"
+    USER_MEDIA_BUCKET = module.media_storage.user_media_bucket
+    MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
   }
 }
 
@@ -256,12 +269,15 @@ module "microservice_event" {
     SERVICE_NAME      = local.microservices.event.service_name
     SERVICE_PORT      = tostring(local.microservices.event.port)
     DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
+    S3_ENDPOINT       = "http://host.docker.internal:4566"
     AWS_REGION        = "eu-west-3"
     AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     USERS_TABLE       = "Users"
     SOCIAL_GRAPH_TABLE = "SocialGraph"
     EVENTS_TABLE      = "Events"
+    EVENT_MEDIA_BUCKET = module.media_storage.event_media_bucket
+    MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
   }
 }
 
@@ -314,4 +330,29 @@ output "cognito_domain" {
 output "cognito_authorizer_id" {
   description = "Cognito Authorizer ID for API Gateway"
   value       = module.apigateway.cognito_authorizer_id
+}
+
+output "media_public_base_url" {
+  description = "Fixed LocalStack media base URL to hardcode in frontend"
+  value       = module.media_storage.media_public_base_url
+}
+
+output "user_media_bucket" {
+  description = "S3 bucket name for user profile images"
+  value       = module.media_storage.user_media_bucket
+}
+
+output "event_media_bucket" {
+  description = "S3 bucket name for event media images"
+  value       = module.media_storage.event_media_bucket
+}
+
+output "user_media_url_pattern" {
+  description = "User media URL pattern: <base>/<bucket>/<user_id>/<filename>"
+  value       = "${module.media_storage.media_public_base_url}/${module.media_storage.user_media_bucket}/{user_id}/{filename}"
+}
+
+output "event_media_url_pattern" {
+  description = "Event media URL pattern: <base>/<bucket>/<event_id>/<filename>"
+  value       = "${module.media_storage.media_public_base_url}/${module.media_storage.event_media_bucket}/{event_id}/{filename}"
 }
