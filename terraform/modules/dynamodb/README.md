@@ -343,3 +343,8 @@ These tables implement the NoSQL schema described in this document and provide t
 
 
 ---
+
+## Related Application README References
+
+- Frontend application: `../../../../README.md`
+- Microservices platform: `../../../../microservices/README.md`
