@@ -3,9 +3,11 @@ import { View, Text, StyleSheet, TouchableOpacity, TextInput, KeyboardAvoidingVi
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '@/app/context/AuthContext';
+import { useRouter } from 'expo-router';
 
 export default function LoginScreen() {
     const { signIn } = useAuth();
+    const router = useRouter();
 
     return (
         <View style={styles.container}>
@@ -39,6 +41,12 @@ export default function LoginScreen() {
                     <Text style={styles.buttonText}>Sign In</Text>
                 </TouchableOpacity>
 
+                <TouchableOpacity onPress={() => router.push('/signup')} style={styles.signupLink}>
+                    <Text style={styles.signupText}>
+                        Don’t have an account? <Text style={styles.signupHighlight}>Sign Up</Text>
+                    </Text>
+                </TouchableOpacity>
+
             </KeyboardAvoidingView>
         </View>
     );
@@ -54,5 +62,8 @@ const styles = StyleSheet.create({
     input: { height: 60, paddingHorizontal: 20, color: '#FFF', fontSize: 16 },
     divider: { height: 1, backgroundColor: 'rgba(255,255,255,0.1)' },
     button: { backgroundColor: '#FFF', paddingVertical: 18, borderRadius: 20, alignItems: 'center' },
-    buttonText: { color: '#000', fontSize: 16, fontWeight: '700' }
+    buttonText: { color: '#000', fontSize: 16, fontWeight: '700' },
+    signupLink: {marginTop: 20,alignItems: 'center'},
+    signupText: {color: 'rgba(255,255,255,0.6)'},
+    signupHighlight: {color: '#FFF',fontWeight: '700'}
 });
