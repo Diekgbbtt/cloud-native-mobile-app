@@ -25,7 +25,7 @@ export default function ProfileScreen() {
                     <Ionicons name="close" size={28} color="#FFF" />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Profile</Text>
-                <View style={{ width: 28 }} /> {/* Spacer to keep title centered */}
+                <View style={{ width: 28 }} />
             </View>
 
             <View style={styles.content}>
