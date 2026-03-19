@@ -1,8 +1,11 @@
-import React from 'react';
+
 import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
+import React, { useState } from 'react';
+import { RefreshControl } from 'react-native';
 
 // 1. IMPORT YOUR DYNAMIC JSON PAYLOAD
 import postsPayload from '@/data/posts.json'; // Make sure this matches your filename!
@@ -11,59 +14,84 @@ import postsPayload from '@/data/posts.json'; // Make sure this matches your fil
 // TEMPLATE PLACEHOLDERS
 // ==========================================
 
-const FeedHeaderTemplate = ({ data }: { data: any }) => (
+class FeedHeaderTemplate extends React.Component<{ data: any, router: any }> { // <-- 2. Added router to types
+  render() {
+    let { data, router } = this.props; // <-- 3. Destructure router from props
+    return (
     <View style={styles.headerContainer}>
         <View style={styles.headerTextContainer}>
             <Text style={styles.mainTitle}>{data.title}</Text>
             <Text style={styles.subtitleText}>{data.subtitle}</Text>
         </View>
         <View style={styles.headerActions}>
-            <TouchableOpacity style={styles.profileIcon}>
-                <Ionicons name="sync-outline" size={20} color="#FFF" />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.profileIcon}>
+            <TouchableOpacity
+                style={styles.profileIcon}
+                onPress={() => router.push('/profile')} // 👈 this line
+            >
                 <Ionicons name="person" size={18} color="#FFF" />
             </TouchableOpacity>
         </View>
     </View>
-);
+    );
+  }
+}
 
-const PostTemplate = ({ data }: { data: any }) => (
-    <View style={styles.postWrapper}>
-        <BlurView intensity={20} tint="dark" style={styles.glassCardLarge}>
-            {/* Post Header */}
-            <View style={styles.postHeader}>
-                <Image source={{ uri: data.avatar }} style={styles.avatar} />
-                <View>
-                    <Text style={styles.authorName}>{data.author}</Text>
-                    <Text style={styles.postTime}>{data.time}</Text>
-                </View>
-            </View>
 
-            {/* Post Image */}
-            <Image source={{ uri: data.image }} style={styles.postImage} />
+const PostTemplate = ({ data }: { data: any }) => {
 
-            {/* Post Actions & Caption inside Glass Content area */}
-            <View style={styles.glassContent}>
-                <View style={styles.postActions}>
-                    <TouchableOpacity style={styles.actionIcon}>
-                        <Ionicons name="heart-outline" size={26} color="#FFF" />
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.actionIcon}>
-                        <Ionicons name="chatbubble-outline" size={24} color="#FFF" />
-                    </TouchableOpacity>
+    const [liked, setLiked] = useState(false);
+
+    return (
+        <View style={styles.postWrapper}>
+            <BlurView intensity={20} tint="dark" style={styles.glassCardLarge}>
+
+                {/* Header */}
+                <View style={styles.postHeader}>
+                    <Image source={{ uri: data.avatar }} style={styles.avatar} />
+                    <View>
+                        <Text style={styles.authorName}>{data.author}</Text>
+                        <Text style={styles.postTime}>{data.time}</Text>
+                    </View>
                 </View>
 
-                <View style={styles.postCaptionContainer}>
-                    <Text style={styles.captionText}>
-                        <Text style={styles.captionAuthor}>{data.author} </Text>
-                        {data.caption}
-                    </Text>
+                {/* Image */}
+                <Image source={{ uri: data.image }} style={styles.postImage} />
+
+                {/* Actions */}
+                <View style={styles.glassContent}>
+                    <View style={styles.postActions}>
+
+                        {/* ❤️ LIKE BUTTON */}
+                        <TouchableOpacity
+                            style={styles.actionIcon}
+                            onPress={() => setLiked(!liked)}
+                        >
+                            <Ionicons
+                                name={liked ? "heart" : "heart-outline"}
+                                size={26}
+                                color={liked ? "#ef4444" : "#FFF"} // red when liked
+                            />
+                        </TouchableOpacity>
+
+                        <TouchableOpacity style={styles.actionIcon}>
+                            <Ionicons name="chatbubble-outline" size={24} color="#FFF" />
+                        </TouchableOpacity>
+
+                    </View>
+
+                    {/* Caption */}
+                    <View style={styles.postCaptionContainer}>
+                        <Text style={styles.captionText}>
+                            <Text style={styles.captionAuthor}>{data.author} </Text>
+                            {data.caption}
+                        </Text>
+                    </View>
+
                 </View>
-            </View>
-        </BlurView>
-    </View>
-);
+            </BlurView>
+        </View>
+    );
+};
 
 const LoadMoreTemplate = ({ data }: { data: any }) => (
     <View style={styles.loadMoreContainer}>
@@ -79,10 +107,23 @@ const LoadMoreTemplate = ({ data }: { data: any }) => (
 // MAIN FEED SCREEN
 // ==========================================
 export default function Feed() {
+    const router = useRouter();
+
+    const [refreshing, setRefreshing] = useState(false);
+
+    const onRefresh = () => {
+        setRefreshing(true);
+
+        // simulate API reload
+        setTimeout(() => {
+            setRefreshing(false);
+        }, 1500);
+    };
+
     const renderBlock = (block: any, index: number) => {
         switch (block.type) {
             case 'feedHeader':
-                return <FeedHeaderTemplate key={index} data={block.data} />;
+                return <FeedHeaderTemplate key={index} data={block.data} router={router} />;
             case 'post':
                 return <PostTemplate key={index} data={block.data} />;
             case 'loadMore':
@@ -94,7 +135,7 @@ export default function Feed() {
 
     return (
         <View style={styles.container}>
-            {/* Background Gradient for Glass Effect */}
+
             <LinearGradient
                 colors={['#0f172a', '#000000']}
                 style={StyleSheet.absoluteFillObject}
@@ -103,8 +144,19 @@ export default function Feed() {
             <ScrollView
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}
+
+                // 👇 THIS IS THE KEY PART
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        tintColor="#fff" // spinner color (iOS)
+                    />
+                }
             >
-                {postsPayload.map((block: any, index: any) => renderBlock(block, index))}
+                {postsPayload.map((block: any, index: any) =>
+                    renderBlock(block, index)
+                )}
             </ScrollView>
         </View>
     );

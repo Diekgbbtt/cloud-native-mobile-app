@@ -3,6 +3,7 @@ import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity } from 'rea
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
 
 // IMPORT DYNAMIC JSON PAYLOAD
 import discoverPayload from '@/data/discover.json';
@@ -70,6 +71,7 @@ const EventTemplate = ({ data }: { data: any }) => (
 // MAIN DISCOVER SCREEN
 // ==========================================
 export default function Discover() {
+    const router = useRouter();
     // State to toggle between the two tabs
     const [activeTab, setActiveTab] = useState<'aroundYou' | 'beyondYou'>('aroundYou');
 
@@ -98,7 +100,7 @@ export default function Discover() {
             <View style={styles.header}>
                 <View style={styles.titleRow}>
                     <Text style={styles.mainTitle}>{discoverPayload.header.title}</Text>
-                    <TouchableOpacity style={styles.profileIcon}>
+                    <TouchableOpacity style={styles.profileIcon} onPress={() => router.push('/profile')}>
                         <Ionicons name="person" size={18} color="#FFF" />
                     </TouchableOpacity>
                 </View>
