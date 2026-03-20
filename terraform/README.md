@@ -12,6 +12,7 @@ All environments run against [LocalStack](https://localstack.cloud/), a local AW
 
 The container **must** be named `localstack-main` — the seeding scripts rely on this name to copy files into the container and execute commands inside it.
 
+Linux & MacOS:
 ```bash
 docker network create localstack-net >/dev/null 2>&1 || true
 
@@ -26,6 +27,24 @@ docker run --rm -it \
   -e MAIN_DOCKER_NETWORK=localstack-net \
   --name localstack-main \
   -v /var/run/docker.sock:/var/run/docker.sock \
+  localstack/localstack-pro
+```
+
+Windows Powershell:
+```bash
+docker network create localstack-net 2>$null
+
+docker run --rm -it `
+  --network localstack-net `
+  -p 127.0.0.1:4566:4566 `
+  -p 127.0.0.1:4510-4559:4510-4559 `
+  -p 127.0.0.1:443:443 `
+  -e LOCALSTACK_AUTH_TOKEN=<your-localstack-auth-token> `
+  -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED `
+  -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED `
+  -e MAIN_DOCKER_NETWORK=localstack-net `
+  --name localstack-main `
+  -v //var/run/docker.sock:/var/run/docker.sock `
   localstack/localstack-pro
 ```
 
@@ -56,7 +75,7 @@ Reusable infrastructure components live under `modules/`:
 | `dynamodb/` | DynamoDB table definitions (Users, SocialGraph, Events, Content, Chat) |
 | `apigateway/` | REST API Gateway, resources, methods, and integrations |
 | `cognito/` | User Pool, App Client, and API Gateway authorizer |
-| `microservices/` | Microservice infrastructure (in progress) |
+| `microservices/` | Microservice infrastructure |
 
 ---
 
