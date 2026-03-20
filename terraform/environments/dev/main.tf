@@ -27,6 +27,10 @@ provider "aws" {
   }
 }
 
+# Prevent parallel provisioners from stepping on the state file
+resource "null_resource" "serialization_barrier" {}
+
+
 # =====================================================
 # MODULE ORCHESTRATION
 # =====================================================
@@ -69,6 +73,8 @@ locals {
 }
 
 resource "null_resource" "build_microservice_images" {
+  depends_on = [null_resource.serialization_barrier]
+  
   triggers = {
     user_hash = sha1(join("", [
       filemd5("${path.root}/../../../microservices/user/main.py"),
@@ -104,13 +110,7 @@ resource "null_resource" "build_microservice_images" {
 
   provisioner "local-exec" {
     command = <<-EOT
-      set -e
-      export DOCKER_BUILDKIT=0
-      docker build -t user:dev "${path.root}/../../../microservices/user"
-      docker build -t feed:dev "${path.root}/../../../microservices/feed"
-      docker build -t newsletter:dev "${path.root}/../../../microservices/newsletter"
-      docker build -t event:dev "${path.root}/../../../microservices/event"
-      docker build -t chat:dev "${path.root}/../../../microservices/chat"
+      bash -c 'set -e; export DOCKER_BUILDKIT=0; docker build -t user:dev ${path.root}/../../../microservices/user; docker build -t feed:dev ${path.root}/../../../microservices/feed; docker build -t newsletter:dev ${path.root}/../../../microservices/newsletter; docker build -t event:dev ${path.root}/../../../microservices/event; docker build -t chat:dev ${path.root}/../../../microservices/chat'
     EOT
   }
 }
