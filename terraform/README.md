@@ -12,7 +12,6 @@ All environments run against [LocalStack](https://localstack.cloud/), a local AW
 
 The container **must** be named `localstack-main` — the seeding scripts rely on this name to copy files into the container and execute commands inside it.
 
-Linux & MacOS:
 ```bash
 docker network create localstack-net >/dev/null 2>&1 || true
 
@@ -27,24 +26,6 @@ docker run --rm -it \
   -e MAIN_DOCKER_NETWORK=localstack-net \
   --name localstack-main \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  localstack/localstack-pro
-```
-
-Windows Powershell:
-```bash
-docker network create localstack-net 2>$null
-
-docker run --rm -it `
-  --network localstack-net `
-  -p 127.0.0.1:4566:4566 `
-  -p 127.0.0.1:4510-4559:4510-4559 `
-  -p 127.0.0.1:443:443 `
-  -e LOCALSTACK_AUTH_TOKEN=<your-localstack-auth-token> `
-  -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED `
-  -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED `
-  -e MAIN_DOCKER_NETWORK=localstack-net `
-  --name localstack-main `
-  -v //var/run/docker.sock:/var/run/docker.sock `
   localstack/localstack-pro
 ```
 
@@ -75,7 +56,7 @@ Reusable infrastructure components live under `modules/`:
 | `dynamodb/` | DynamoDB table definitions (Users, SocialGraph, Events, Content, Chat) |
 | `apigateway/` | REST API Gateway, resources, methods, and integrations |
 | `cognito/` | User Pool, App Client, and API Gateway authorizer |
-| `microservices/` | Microservice infrastructure |
+| `microservices/` | Microservice infrastructure (in progress) |
 
 ---
 
@@ -134,7 +115,7 @@ The seeding runs automatically on every `terraform apply` — the `null_resource
 
 ### 5.2 Deploying Each Environment
 
-Ensure LocalStack is running before executing Terraform commands. Navigate to the environment directory and run the standard sequence:
+Ensure LocalStack is running before executing Terraform commands. Use bash. Navigate to the environment directory and run the standard sequence:
 
 **Development**
 ```bash
@@ -153,3 +134,11 @@ terraform apply
 ``` 
 
 > **Reminder:** mock data is seeded on **every `terraform apply`** due to the `timestamp()` trigger on the seed resource. This ensures the DynamoDB tables are always populated with fresh fixture data after any infrastructure change.
+
+**Windows error handling**
+You have to use bash console eg. Git Bash to run terraform apply.
+In case you run into "C:/Program Files/Git/seed/seed.sh: No such file or directory" error, then run these 2 lines in **Powershell** (from terraform/environments/dev)
+```bash
+docker exec -it localstack-main bash -lc "sed -i 's/\r$//' /seed/seed.sh"
+docker exec -it localstack-main bash /seed/seed.sh
+``` 

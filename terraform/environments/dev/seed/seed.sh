@@ -1,5 +1,8 @@
 #!/bin/bash
 
+EMPTY_FILE="/tmp/empty"
+touch "$EMPTY_FILE"
+
 ENDPOINT="http://localhost:4566"
 
 export AWS_ACCESS_KEY_ID=test
@@ -12,7 +15,7 @@ aws s3api put-object \
   --endpoint-url $ENDPOINT \
   --bucket user-media \
   --key 100/photo1.jpg \
-  --body /dev/null \
+  --body "$EMPTY_FILE" \
   --content-type image/jpeg \
   --region eu-west-3 >/dev/null
 
@@ -20,7 +23,7 @@ aws s3api put-object \
   --endpoint-url $ENDPOINT \
   --bucket user-media \
   --key 200/photo2.jpg \
-  --body /dev/null \
+  --body "$EMPTY_FILE" \
   --content-type image/jpeg \
   --region eu-west-3 >/dev/null
 
@@ -28,7 +31,7 @@ aws s3api put-object \
   --endpoint-url $ENDPOINT \
   --bucket event-media \
   --key 987/photo1.jpg \
-  --body /dev/null \
+  --body "$EMPTY_FILE" \
   --content-type image/jpeg \
   --region eu-west-3 >/dev/null
 
@@ -36,7 +39,7 @@ aws s3api put-object \
   --endpoint-url $ENDPOINT \
   --bucket event-media \
   --key 987/thumb1.jpg \
-  --body /dev/null \
+  --body "$EMPTY_FILE" \
   --content-type image/jpeg \
   --region eu-west-3 >/dev/null
 
