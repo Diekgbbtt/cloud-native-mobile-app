@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { View, StyleSheet, Text, Animated } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+// 1. IMPORT useRootNavigationState
+import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 
-import { AuthProvider, useAuth } from '@/app/context/AuthContext'; // Check your path!
+import { AuthProvider, useAuth } from '@/app/context/AuthContext';
 
 // ==========================================
 // 1. THE BOUNCER (Handles Navigation & Loading)
@@ -13,62 +14,74 @@ function RootLayoutNav() {
     const segments = useSegments();
     const router = useRouter();
 
-    // Setup the pulsing animation value
+    // 2. INITIALIZE THE NAVIGATION STATE HOOK
+    const navigationState = useRootNavigationState();
+
     const pulseAnim = useRef(new Animated.Value(1)).current;
 
     useEffect(() => {
-        // Start the pulse animation if we are loading
         if (isLoading) {
             Animated.loop(
                 Animated.sequence([
                     Animated.timing(pulseAnim, {
-                        toValue: 0.4, // Fade out slightly
+                        toValue: 0.4,
                         duration: 800,
                         useNativeDriver: true,
                     }),
                     Animated.timing(pulseAnim, {
-                        toValue: 1, // Fade back in
+                        toValue: 1,
                         duration: 800,
                         useNativeDriver: true,
                     })
                 ])
             ).start();
-            return; // Don't run routing logic while loading
+            return;
         }
 
-        const inAuthGroup = segments[0] === 'login';
+        // 3. Stop right here if Expo Router isn't ready yet!
+        if (!navigationState?.key) return;
 
-        if (!user && !inAuthGroup) {
-            router.replace('/login');
-        } else if (user && inAuthGroup) {
-            router.replace('/(tabs)');
-        }
-    }, [user, isLoading]);
+        const inAuthGroup = segments[0] === 'login' || segments[0] === 'signup';
+
+        // 4. THE FIX: Wrap the routing in a setTimeout.
+        // This defers the navigation to the very next tick, guaranteeing
+        // that the Stack has physically mounted on the screen before moving.
+        setTimeout(() => {
+            if (!user && !inAuthGroup) {
+                router.replace('/login');
+            } else if (user && inAuthGroup) {
+                router.replace('/(tabs)');
+            }
+        }, 0); // 0 milliseconds = next available tick
+
+    }, [user, isLoading, segments, navigationState?.key]);
 
     // ==========================================
-    // BRANDED LOGO LOADING SCREEN
+    // RENDER: Stack + Conditional Loading Overlay
     // ==========================================
-    if (isLoading) {
-        return (
-            <View style={styles.loadingContainer}>
-                <LinearGradient colors={['#0f172a', '#000000']} style={StyleSheet.absoluteFillObject} />
-
-                {/* Animated Logo */}
-                <Animated.View style={{ opacity: pulseAnim, alignItems: 'center' }}>
-                    <Text style={styles.logoText}>Bubble</Text>
-                    <Text style={styles.logoSubtext}>YOUR INNER CIRCLE</Text>
-                </Animated.View>
-            </View>
-        );
-    }
-
     return (
-        <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="(tabs)" />
-            <Stack.Screen name="login" options={{ presentation: 'fullScreenModal' }} />
-            <Stack.Screen name="create" options={{ presentation: 'modal' }} />
-            <Stack.Screen name="profile" options={{ presentation: 'modal' }} />
-        </Stack>
+        <View style={{ flex: 1 }}>
+            {/* ALWAYS render the Stack so Expo Router mounts it instantly! */}
+            <Stack screenOptions={{ headerShown: false }}>
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="login" options={{ presentation: 'fullScreenModal' }} />
+                <Stack.Screen name="signup" options={{ presentation: 'fullScreenModal' }} />
+                <Stack.Screen name="create" options={{ presentation: 'modal' }} />
+                <Stack.Screen name="profile" options={{ presentation: 'modal' }} />
+            </Stack>
+
+            {/* Overlay the branded loading screen ON TOP of the Stack */}
+            {isLoading && (
+                <View style={[styles.loadingContainer, StyleSheet.absoluteFillObject]}>
+                    <LinearGradient colors={['#0f172a', '#000000']} style={StyleSheet.absoluteFillObject} />
+
+                    <Animated.View style={{ opacity: pulseAnim, alignItems: 'center' }}>
+                        <Text style={styles.logoText}>Bubble</Text>
+                        <Text style={styles.logoSubtext}>YOUR INNER CIRCLE</Text>
+                    </Animated.View>
+                </View>
+            )}
+        </View>
     );
 }
 
@@ -88,11 +101,11 @@ const styles = StyleSheet.create({
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
-        backgroundColor: '#000'
+        backgroundColor: '#000',
+        zIndex: 999,
     },
-    // Logo Styles
     logoText: {
-        fontFamily: 'serif', // Matches your newspaper/elegant aesthetic
+        fontFamily: 'serif',
         fontSize: 48,
         fontWeight: 'bold',
         color: '#FFFFFF',
