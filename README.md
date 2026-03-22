@@ -1,50 +1,48 @@
-# Welcome to your Expo app 👋
+# Instructions on how to run the setup:
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Make sure these are installed:
+Docker
+Terraform
+npm
 
-## Get started
+# LocalStack and Project Setup Guide
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Start LocalStack Container
 
 ```bash
-npm run reset-project
+docker run --rm -it \
+  --network localstack-net \
+  -p 127.0.0.1:4566:4566 \
+  -p 127.0.0.1:4510-4559:4510-4559 \
+  -p 127.0.0.1:443:443 \
+  -e LOCALSTACK_AUTH_TOKEN=<YOUR_LOCALSTACK_AUTH_TOKEN> \
+  -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
+  -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
+  -e MAIN_DOCKER_NETWORK=localstack-net \
+  -e DISABLE_CORS_CHECKS=1 \
+  --name localstack-main \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  localstack/localstack-pro
+
+
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+## Clone the repository and run Terraform.
 
-## Learn more
+```
+git clone https://github.com/asefs26/team-2.git
+cd team-2/terraform/environments/dev
 
-To learn more about developing your project with Expo, look at the following resources:
+terraform init
+terraform apply --auto-approve
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```
+## Run the frontend
 
-## Join the community
 
-Join our community of developers creating universal apps.
+```
+//From the root directory /team-2
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+npm install
+npm start --clear
+

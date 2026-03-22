@@ -28,9 +28,8 @@ export default function SignUpScreen() {
     const hasUpper = /[A-Z]/.test(password);
     const hasLower = /[a-z]/.test(password);
     const hasNumber = /[0-9]/.test(password);
-    const hasSpecial = /[!@#$%^&*(),.?":{}|<>]/.test(password);
 
-    const isPasswordValid = hasLength && hasUpper && hasLower && hasNumber && hasSpecial;
+    const isPasswordValid = hasLength && hasUpper && hasLower && hasNumber;
     const passwordsMatch = password !== '' && password === confirmPassword;
 
     const handleSignUp = async () => {
@@ -100,7 +99,6 @@ export default function SignUpScreen() {
                     </View>
                     <View style={styles.requirementsColumn}>
                         <Requirement label="1 number" isValid={hasNumber} />
-                        <Requirement label="1 special char" isValid={hasSpecial} />
                     </View>
                 </View>
 
