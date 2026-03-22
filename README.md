@@ -7,25 +7,28 @@ npm
 
 # LocalStack and Project Setup Guide
 
-## Start LocalStack Container
+### 1.1 Starting the Container
+
+The container **must** be named `localstack-main` — the seeding scripts rely on this name to copy files into the container and execute commands inside it.
 
 ```bash
+docker network create localstack-net >/dev/null 2>&1 || true
+
 docker run --rm -it \
   --network localstack-net \
   -p 127.0.0.1:4566:4566 \
   -p 127.0.0.1:4510-4559:4510-4559 \
   -p 127.0.0.1:443:443 \
-  -e LOCALSTACK_AUTH_TOKEN=<YOUR_LOCALSTACK_AUTH_TOKEN> \
+  -e LOCALSTACK_AUTH_TOKEN=<your-localstack-auth-token> \
   -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
   -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
   -e MAIN_DOCKER_NETWORK=localstack-net \
-  -e DISABLE_CORS_CHECKS=1 \
   --name localstack-main \
   -v /var/run/docker.sock:/var/run/docker.sock \
   localstack/localstack-pro
-
-
 ```
+
+> **Note:** `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are stale placeholder values — LocalStack does not enforce real credentials. `LOCALSTACK_AUTH_TOKEN` is required to activate the Pro features. The `--platform` flag is not needed and should be omitted unless cross-platform emulation is explicitly required.
 
 ## Clone the repository and run Terraform.
 
