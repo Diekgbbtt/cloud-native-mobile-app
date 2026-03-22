@@ -17,13 +17,13 @@ provider "aws" {
   s3_use_path_style           = true
 
   endpoints {
-    dynamodb              = "http://localhost:4566"
-    apigateway            = "http://localhost:4566"
-    cognitoidentity       = "http://localhost:4566"
+    dynamodb                = "http://localhost:4566"
+    apigateway              = "http://localhost:4566"
+    cognitoidentity         = "http://localhost:4566"
     cognitoidentityprovider = "http://localhost:4566"
-    ecs                   = "http://localhost:4566"
-    ec2                   = "http://localhost:4566"
-    s3                    = "http://localhost:4566"
+    ecs                     = "http://localhost:4566"
+    ec2                     = "http://localhost:4566"
+    s3                      = "http://localhost:4566"
   }
 }
 
@@ -38,9 +38,9 @@ resource "null_resource" "serialization_barrier" {}
 locals {
   # Simple dev defaults to keep all service wiring consistent in one place.
   microservice_network = {
-    vpc_cidr        = "10.20.0.0/16"
-    subnet_a_cidr   = "10.20.1.0/24"
-    subnet_b_cidr   = "10.20.2.0/24"
+    vpc_cidr      = "10.20.0.0/16"
+    subnet_a_cidr = "10.20.1.0/24"
+    subnet_b_cidr = "10.20.2.0/24"
   }
 
   microservices = {
@@ -72,10 +72,29 @@ locals {
   }
 }
 
+# Detects whether the microservice Docker images are present on the host daemon.
+# Returns a combined fingerprint that changes whenever any image is absent,
+# which forces null_resource.build_microservice_images to re-run.
+data "external" "microservice_image_presence" {
+  program = ["bash", "-c", <<-EOT
+    set -e
+    images="user:dev feed:dev newsletter:dev event:dev chat:dev"
+    fingerprint=""
+    for img in $images; do
+      id=$(docker images -q "$img" 2>/dev/null)
+      if [ -z "$id" ]; then id="MISSING"; fi
+      fingerprint="$${fingerprint}$${img}=$${id};"
+    done
+    echo "{\"fingerprint\": \"$fingerprint\"}"
+  EOT
+  ]
+}
+
 resource "null_resource" "build_microservice_images" {
   depends_on = [null_resource.serialization_barrier]
-  
+
   triggers = {
+    # Re-run when source files change.
     user_hash = sha1(join("", [
       filemd5("${path.root}/../../../microservices/user/main.py"),
       filemd5("${path.root}/../../../microservices/user/dynamo.py"),
@@ -106,11 +125,22 @@ resource "null_resource" "build_microservice_images" {
       filemd5("${path.root}/../../../microservices/chat/Dockerfile"),
       filemd5("${path.root}/../../../microservices/chat/requirements.txt")
     ]))
+    # Re-run when any image is absent from the host Docker daemon (e.g. after docker system prune).
+    image_presence = data.external.microservice_image_presence.result.fingerprint
   }
 
   provisioner "local-exec" {
+    # Build all images unconditionally. This ensures images are always present
+    # on the host Docker daemon (which LocalStack ECS uses via the mounted socket).
+    # Without this, a docker system prune between applies leaves stale Terraform
+    # state that skips the build, causing ECS tasks to fail with CannotPullContainerError.
     command = <<-EOT
-      bash -c 'set -e; export DOCKER_BUILDKIT=0; docker build -t user:dev ${path.root}/../../../microservices/user; docker build -t feed:dev ${path.root}/../../../microservices/feed; docker build -t newsletter:dev ${path.root}/../../../microservices/newsletter; docker build -t event:dev ${path.root}/../../../microservices/event; docker build -t chat:dev ${path.root}/../../../microservices/chat'
+      bash -c 'set -e; export DOCKER_BUILDKIT=0; \
+        docker build -t user:dev ${path.root}/../../../microservices/user; \
+        docker build -t feed:dev ${path.root}/../../../microservices/feed; \
+        docker build -t newsletter:dev ${path.root}/../../../microservices/newsletter; \
+        docker build -t event:dev ${path.root}/../../../microservices/event; \
+        docker build -t chat:dev ${path.root}/../../../microservices/chat'
     EOT
   }
 }
@@ -186,7 +216,7 @@ resource "aws_security_group" "microservices" {
 }
 
 module "microservice_user" {
-  source = "../../modules/microservices/user"
+  source     = "../../modules/microservices/user"
   depends_on = [null_resource.build_microservice_images]
 
   service_name    = local.microservices.user.service_name
@@ -196,23 +226,23 @@ module "microservice_user" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME      = local.microservices.user.service_name
-    SERVICE_PORT      = tostring(local.microservices.user.port)
-    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
-    S3_ENDPOINT       = "http://host.docker.internal:4566"
-    AWS_REGION        = "eu-west-3"
-    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    SERVICE_NAME          = local.microservices.user.service_name
+    SERVICE_PORT          = tostring(local.microservices.user.port)
+    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    S3_ENDPOINT           = "http://host.docker.internal:4566"
+    AWS_REGION            = "eu-west-3"
+    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE       = "Users"
-    SOCIAL_GRAPH_TABLE = "SocialGraph"
-    CHAT_TABLE        = "Chat"
-    USER_MEDIA_BUCKET = module.media_storage.user_media_bucket
+    USERS_TABLE           = "Users"
+    SOCIAL_GRAPH_TABLE    = "SocialGraph"
+    CHAT_TABLE            = "Chat"
+    USER_MEDIA_BUCKET     = module.media_storage.user_media_bucket
     MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
   }
 }
 
 module "microservice_feed" {
-  source = "../../modules/microservices/feed"
+  source     = "../../modules/microservices/feed"
   depends_on = [null_resource.build_microservice_images]
 
   service_name    = local.microservices.feed.service_name
@@ -222,19 +252,19 @@ module "microservice_feed" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME      = local.microservices.feed.service_name
-    SERVICE_PORT      = tostring(local.microservices.feed.port)
-    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
-    AWS_REGION        = "eu-west-3"
-    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    SERVICE_NAME          = local.microservices.feed.service_name
+    SERVICE_PORT          = tostring(local.microservices.feed.port)
+    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    AWS_REGION            = "eu-west-3"
+    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE       = "Users"
-    CONTENT_TABLE     = "Content"
+    USERS_TABLE           = "Users"
+    CONTENT_TABLE         = "Content"
   }
 }
 
 module "microservice_newsletter" {
-  source = "../../modules/microservices/newsletter"
+  source     = "../../modules/microservices/newsletter"
   depends_on = [null_resource.build_microservice_images]
 
   service_name    = local.microservices.newsletter.service_name
@@ -244,19 +274,19 @@ module "microservice_newsletter" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME      = local.microservices.newsletter.service_name
-    SERVICE_PORT      = tostring(local.microservices.newsletter.port)
-    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
-    AWS_REGION        = "eu-west-3"
-    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    SERVICE_NAME          = local.microservices.newsletter.service_name
+    SERVICE_PORT          = tostring(local.microservices.newsletter.port)
+    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    AWS_REGION            = "eu-west-3"
+    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE       = "Users"
-    SOCIAL_GRAPH_TABLE = "SocialGraph"
+    USERS_TABLE           = "Users"
+    SOCIAL_GRAPH_TABLE    = "SocialGraph"
   }
 }
 
 module "microservice_event" {
-  source = "../../modules/microservices/event"
+  source     = "../../modules/microservices/event"
   depends_on = [null_resource.build_microservice_images]
 
   service_name    = local.microservices.event.service_name
@@ -266,23 +296,23 @@ module "microservice_event" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME      = local.microservices.event.service_name
-    SERVICE_PORT      = tostring(local.microservices.event.port)
-    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
-    S3_ENDPOINT       = "http://host.docker.internal:4566"
-    AWS_REGION        = "eu-west-3"
-    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    SERVICE_NAME          = local.microservices.event.service_name
+    SERVICE_PORT          = tostring(local.microservices.event.port)
+    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    S3_ENDPOINT           = "http://host.docker.internal:4566"
+    AWS_REGION            = "eu-west-3"
+    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE       = "Users"
-    SOCIAL_GRAPH_TABLE = "SocialGraph"
-    EVENTS_TABLE      = "Events"
-    EVENT_MEDIA_BUCKET = module.media_storage.event_media_bucket
+    USERS_TABLE           = "Users"
+    SOCIAL_GRAPH_TABLE    = "SocialGraph"
+    EVENTS_TABLE          = "Events"
+    EVENT_MEDIA_BUCKET    = module.media_storage.event_media_bucket
     MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
   }
 }
 
 module "microservice_chat" {
-  source = "../../modules/microservices/chat"
+  source     = "../../modules/microservices/chat"
   depends_on = [null_resource.build_microservice_images]
 
   service_name    = local.microservices.chat.service_name
@@ -292,14 +322,14 @@ module "microservice_chat" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME      = local.microservices.chat.service_name
-    SERVICE_PORT      = tostring(local.microservices.chat.port)
-    DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
-    AWS_REGION        = "eu-west-3"
-    AWS_ACCESS_KEY_ID = "NO_CREDENTIALS_REQUIRED"
+    SERVICE_NAME          = local.microservices.chat.service_name
+    SERVICE_PORT          = tostring(local.microservices.chat.port)
+    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    AWS_REGION            = "eu-west-3"
+    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE       = "Users"
-    CHAT_TABLE        = "Chat"
+    USERS_TABLE           = "Users"
+    CHAT_TABLE            = "Chat"
   }
 }
 

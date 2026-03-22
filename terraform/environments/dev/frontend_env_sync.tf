@@ -8,7 +8,7 @@ resource "null_resource" "sync_frontend_env" {
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
-    command = "${path.root}/../../../scripts/sync-frontend-env.sh"
+    command     = "${path.root}/../../../scripts/sync-frontend-env.sh"
   }
 
   depends_on = [

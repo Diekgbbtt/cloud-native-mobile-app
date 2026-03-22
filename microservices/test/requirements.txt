@@ -1,0 +1,8 @@
+pytest==8.3.4
+httpx==0.28.1
+moto[dynamodb,s3]==5.1.2
+fastapi==0.115.12
+uvicorn[standard]==0.30.6
+boto3==1.37.11
+pydantic==2.11.1
+python-dotenv==1.0.1
