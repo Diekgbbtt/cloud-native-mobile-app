@@ -6,7 +6,7 @@ These instructions are mandatory and must be followed strictly on every executio
 
 Before writing or editing any code, always gather sufficient codebase knowledge.
 
-- Read the relevant files end-to-end, not only snippets.
+- Read relevant README files for the changes end-to-end, not only snippets: one README per backend module and one terraform operational instructions, under terraform directory.
 - Identify current behavior, contracts, and side effects.
 - Validate assumptions against existing code and docs.
 - Do not code until the affected flow is fully understood.
@@ -68,5 +68,6 @@ Before finalizing any task, verify all checks below are true.
 - [ ] Unit tests were added/updated and executed.
 - [ ] E2E testing was run in Terraform dev environment.
 - [ ] Any failures were debugged and resolved, or clearly documented.
+- [ ] Finally, any change to backend components must be reflected in the respective README.md, if it impacts any of the details written
 
 Non-compliance with any checklist item means the task is not complete.

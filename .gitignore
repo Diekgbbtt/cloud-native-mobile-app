@@ -43,4 +43,19 @@ app-example
 /android
 node_modules
 
+# Claude / agents config (local tooling)
+.agents/
+.claude/
+
+# Python cache
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+
+# Terraform state
+terraform.tfstate
+terraform.tfstate.backup
+.terraform/
+.terraform.lock.hcl
+
 
