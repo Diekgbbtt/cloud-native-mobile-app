@@ -49,3 +49,11 @@ terraform apply --auto-approve
 npm install
 npm start --clear
 
+# You can login into the app with following details: 
+username : test.user@example.com
+password : TestPass123A
+   
+```
+
+
+
