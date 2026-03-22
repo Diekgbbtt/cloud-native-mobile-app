@@ -134,13 +134,18 @@ resource "null_resource" "build_microservice_images" {
     # on the host Docker daemon (which LocalStack ECS uses via the mounted socket).
     # Without this, a docker system prune between applies leaves stale Terraform
     # state that skips the build, causing ECS tasks to fail with CannotPullContainerError.
+    
+    interpreter = ["bash", "-c"]
+
     command = <<-EOT
-      bash -c 'set -e; export DOCKER_BUILDKIT=0; \
-        docker build -t user:dev ${path.root}/../../../microservices/user; \
-        docker build -t feed:dev ${path.root}/../../../microservices/feed; \
-        docker build -t newsletter:dev ${path.root}/../../../microservices/newsletter; \
-        docker build -t event:dev ${path.root}/../../../microservices/event; \
-        docker build -t chat:dev ${path.root}/../../../microservices/chat'
+      set -e
+      export DOCKER_BUILDKIT=0
+
+      docker build -t user:dev ${path.root}/../../../microservices/user
+      docker build -t feed:dev ${path.root}/../../../microservices/feed
+      docker build -t newsletter:dev ${path.root}/../../../microservices/newsletter
+      docker build -t event:dev ${path.root}/../../../microservices/event
+      docker build -t chat:dev ${path.root}/../../../microservices/chat
     EOT
   }
 }
