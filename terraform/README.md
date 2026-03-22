@@ -135,6 +135,57 @@ terraform apply
 
 > **Reminder:** mock data is seeded on **every `terraform apply`** due to the `timestamp()` trigger on the seed resource. This ensures the DynamoDB tables are always populated with fresh fixture data after any infrastructure change.
 
+---
+
+## 6. Testing
+
+### 6.1 Integration Test Suite (requires LocalStack running)
+
+The full integration test suite provisions the dev environment and asserts deployed resource properties, outputs, and cross-component integration.
+
+```bash
+bash terraform/environments/dev/tests/run_tests.sh
+```
+
+The script runs `terraform apply` automatically, then executes 15 assertion sections:
+
+| Section | Covers |
+|---|---|
+| A | DynamoDB tables: existence, key schema, GSI |
+| B | DynamoDB seed data integrity |
+| C | S3 buckets: existence, CORS, public-read policies, seeded objects |
+| D | Cognito: user pool, app client, auth flows, token TTLs, test user |
+| E | ECS cluster and services: desired count, CPU/memory (256/512) |
+| F | ECS task env var alignment (table names, bucket names, endpoints) |
+| G | API Gateway: REST API, stage, Cognito authorizer, route count |
+| H | Cognito token acquisition (USER_PASSWORD_AUTH + REFRESH_TOKEN_AUTH) |
+| I | Auth guard: all 14 protected routes return 401 without token |
+| J | Public routes bypass auth gate |
+| K | API Gateway → microservice HTTP integration (all 5 services, authenticated) |
+| L | E2E media upload flow (presigned PUT URL → public GET) |
+| M | E2E Cognito → API Gateway → DynamoDB |
+| N | Frontend `.env.local` sync validation |
+| O | Direct microservice health checks (ports 3001–3005) |
+
+**Prerequisites**: LocalStack Pro container named `localstack-main` must be running. See section 1.1.
+
+> **Note on AWS CLI**: All AWS resource inspection in the test script uses `docker exec localstack-main awslocal <command>`. The host machine does not need the AWS CLI installed.
+
+### 6.2 Module Config Tests (no LocalStack required)
+
+Each module has a `.tftest.hcl` file asserting plan-time configuration contracts. Requires Terraform 1.6+.
+
+```bash
+cd terraform/modules/dynamodb   && terraform test
+cd terraform/modules/cognito    && terraform test
+cd terraform/modules/media_storage && terraform test
+cd terraform/modules/apigateway && terraform test
+cd terraform/modules/microservices/user && terraform test
+cd terraform/environments/dev   && terraform test -filter=tests/config_validation.tftest.hcl
+```
+
+---
+
 **Windows error handling**
 You have to use bash console eg. Git Bash to run terraform apply.
 In case you run into "C:/Program Files/Git/seed/seed.sh: No such file or directory" error, then run these 2 lines in **Powershell** (from terraform/environments/dev)

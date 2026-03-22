@@ -313,3 +313,16 @@ curl -I http://localhost:4566/event-media/987/photo1.jpg
 - Metadata records keep direct HTTP media URLs.
 - Frontend reads media directly from fixed media host.
 - This module is the infrastructure foundation that makes this contract work in LocalStack dev.
+
+---
+
+## Testing
+
+Config tests are in `tests/media_storage_config.tftest.hcl`. They run at plan time — no LocalStack required. Requires Terraform 1.6+.
+
+```bash
+cd terraform/modules/media_storage
+terraform test
+```
+
+**Covered assertions**: both bucket names match input variables, all 4 `block_public_*` ACL flags are `false`, CORS allows `GET`/`PUT`/`HEAD` from `*` origin and exposes `ETag`, bucket policies grant `s3:GetObject` to `Principal="*"`, outputs propagate bucket names correctly.
