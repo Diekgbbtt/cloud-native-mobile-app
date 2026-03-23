@@ -1,50 +1,51 @@
-# Welcome to your Expo app 👋
+# Instructions on how to run the setup:
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Make sure these are installed:
+Docker
+Terraform
+npm
 
-## Get started
+# LocalStack and Project Setup Guide
 
-1. Install dependencies
+### 1.1 Starting the Container
 
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+The container **must** be named `localstack-main` — the seeding scripts rely on this name to copy files into the container and execute commands inside it.
 
 ```bash
-npm run reset-project
+docker network create localstack-net >/dev/null 2>&1 || true
+
+docker run --rm -it \
+  --network localstack-net \
+  -p 127.0.0.1:4566:4566 \
+  -p 127.0.0.1:4510-4559:4510-4559 \
+  -p 127.0.0.1:443:443 \
+  -e LOCALSTACK_AUTH_TOKEN=<your-localstack-auth-token> \
+  -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
+  -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
+  -e MAIN_DOCKER_NETWORK=localstack-net \
+  --name localstack-main \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  localstack/localstack-pro
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+> **Note:** `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are stale placeholder values — LocalStack does not enforce real credentials. `LOCALSTACK_AUTH_TOKEN` is required to activate the Pro features. The `--platform` flag is not needed and should be omitted unless cross-platform emulation is explicitly required.
 
-## Learn more
+## Clone the repository and run Terraform.
 
-To learn more about developing your project with Expo, look at the following resources:
+```
+git clone https://github.com/asefs26/team-2.git
+cd team-2/terraform/environments/dev
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+terraform init
+terraform apply --auto-approve
 
-## Join the community
+```
+## Run the frontend
 
-Join our community of developers creating universal apps.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+```
+//From the root directory /team-2
+
+npm install
+npm start --clear
+

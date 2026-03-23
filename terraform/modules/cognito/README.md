@@ -209,3 +209,16 @@ sequenceDiagram
 - Frontend application: `../../../../README.md`
 - Microservices platform: `../../../../microservices/README.md`
 
+
+---
+
+## Testing
+
+Config tests are in `tests/cognito_config.tftest.hcl`. They run at plan time — no LocalStack required. Requires Terraform 1.6+.
+
+```bash
+cd terraform/modules/cognito
+terraform test
+```
+
+**Covered assertions**: user pool name, MFA=OPTIONAL, email auto-verified, password policy (min length 8, upper/lower/numbers), app client name, no client secret, all 3 auth flows (`USER_PASSWORD_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`, `ALLOW_USER_SRP_AUTH`), OAuth scopes (openid/email/profile), access token TTL=1h, refresh token TTL=30d, all 4 outputs declared.

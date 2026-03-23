@@ -348,3 +348,15 @@ These tables implement the NoSQL schema described in this document and provide t
 
 - Frontend application: `../../../../README.md`
 - Microservices platform: `../../../../microservices/README.md`
+---
+
+## Testing
+
+Config tests are in `tests/dynamodb_config.tftest.hcl`. They run at plan time — no LocalStack required. Requires Terraform 1.6+.
+
+```bash
+cd terraform/modules/dynamodb
+terraform test
+```
+
+**Covered assertions**: all 6 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `Notifications`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on the Events table with `event_scope`/`start_time` keys and `ALL` projection, no GSI on any other table.

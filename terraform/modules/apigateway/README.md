@@ -360,3 +360,21 @@ sequenceDiagram
 
 - Frontend application: `../../../../README.md`
 - Microservices platform: `../../../../microservices/README.md`
+
+---
+
+## Testing
+
+Config tests are in `tests/apigateway_config.tftest.hcl`. They run at plan time — no LocalStack required. Requires Terraform 1.6+.
+
+```bash
+cd terraform/modules/apigateway
+terraform test
+```
+
+**Covered assertions**: REST API named `mvp-api`, stage defaults to `api`, Cognito authorizer type `COGNITO_USER_POOLS` with `Authorization` identity source, public routes (`user/register/POST` and `user/media_profile_upload_url/POST`) have `authorization=NONE` and no authorizer_id, all other routes use `COGNITO_USER_POOLS`, all integrations are `HTTP_PROXY`, integration URIs per service target the correct `host.docker.internal` port, all 6 outputs declared.
+
+### Operational Notes
+
+- API Gateway runs **inside the LocalStack container**. HTTP_PROXY integrations target microservices via `http://host.docker.internal:<port>`. On macOS/Docker Desktop, `host.docker.internal` resolves correctly from within the container to the host machine where microservice containers publish their ports.
+- The integration base URL default (`http://localhost:4566`) is overridden at the environment level via `var.service_integration_base_urls` in `terraform/environments/dev/main.tf`. Never rely on the module default for actual routing.

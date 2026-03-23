@@ -1,4 +1,4 @@
-resource "null_resource" "seed_database" {  
+resource "null_resource" "seed_database" {
   triggers = {
     force_run = timestamp()
   }
@@ -6,8 +6,8 @@ resource "null_resource" "seed_database" {
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     working_dir = path.module
-    command = "docker cp seed/. localstack-main:/seed && docker exec localstack-main bash /seed/seed.sh"
-}
+    command     = "docker cp seed/. localstack-main:/seed && docker exec localstack-main bash /seed/seed.sh"
+  }
 
   depends_on = [
     null_resource.serialization_barrier,
@@ -24,7 +24,7 @@ resource "null_resource" "seed_cognito_test_user" {
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
-    command = <<-EOT
+    command     = <<-EOT
   docker exec localstack-main bash -lc '
     set -euo pipefail
 
