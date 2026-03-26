@@ -1,221 +1,242 @@
-
-import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { RefreshControl } from 'react-native';
+import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, Platform, RefreshControl } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 
-// 1. IMPORT YOUR DYNAMIC JSON PAYLOAD
-import postsPayload from '@/data/posts.json'; // Make sure this matches your filename!
+import postsPayload from '@/data/posts.json';
 
 // ==========================================
-// TEMPLATE PLACEHOLDERS
+// BUBBLE ELECTRIC BRAND PALETTE
+// ==========================================
+const COLORS = {
+    background: '#000000',
+    cardDark: '#111111',
+    purple: '#8B2CFF',
+    white: '#FFFFFF',
+    greyText: '#444444',
+    lightText: '#A0A0A0',
+    borderColor: '#333333',
+    red: '#E53935',
+    offWhite: '#F4F4F4',
+    black: '#000000',
+};
+
+// ==========================================
+// FEED COMPONENTS
 // ==========================================
 
-class FeedHeaderTemplate extends React.Component<{ data: any, router: any }> { // <-- 2. Added router to types
-  render() {
-    let { data, router } = this.props; // <-- 3. Destructure router from props
+const FeedHeader = ({ toggleTest }: { toggleTest: () => void }) => {
+    const today = new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase();
     return (
-    <View style={styles.headerContainer}>
-        <View style={styles.headerTextContainer}>
-            <Text style={styles.mainTitle}>{data.title}</Text>
-            <Text style={styles.subtitleText}>{data.subtitle}</Text>
-        </View>
-        <View style={styles.headerActions}>
-            <TouchableOpacity
-                style={styles.profileIcon}
-                onPress={() => router.push('/profile')} // 👈 this line
-            >
-                <Ionicons name="person" size={18} color="#FFF" />
-            </TouchableOpacity>
-        </View>
-    </View>
-    );
-  }
-}
-
-
-const PostTemplate = ({ data }: { data: any }) => {
-
-    const [liked, setLiked] = useState(false);
-
-    return (
-        <View style={styles.postWrapper}>
-            <BlurView intensity={20} tint="dark" style={styles.glassCardLarge}>
-
-                {/* Header */}
-                <View style={styles.postHeader}>
-                    <Image source={{ uri: data.avatar }} style={styles.avatar} />
-                    <View>
-                        <Text style={styles.authorName}>{data.author}</Text>
-                        <Text style={styles.postTime}>{data.time}</Text>
-                    </View>
-                </View>
-
-                {/* Image */}
-                <Image source={{ uri: data.image }} style={styles.postImage} />
-
-                {/* Actions */}
-                <View style={styles.glassContent}>
-                    <View style={styles.postActions}>
-
-                        {/* ❤️ LIKE BUTTON */}
-                        <TouchableOpacity
-                            style={styles.actionIcon}
-                            onPress={() => setLiked(!liked)}
-                        >
-                            <Ionicons
-                                name={liked ? "heart" : "heart-outline"}
-                                size={26}
-                                color={liked ? "#ef4444" : "#FFF"} // red when liked
-                            />
-                        </TouchableOpacity>
-
-                        <TouchableOpacity style={styles.actionIcon}>
-                            <Ionicons name="chatbubble-outline" size={24} color="#FFF" />
-                        </TouchableOpacity>
-
-                    </View>
-
-                    {/* Caption */}
-                    <View style={styles.postCaptionContainer}>
-                        <Text style={styles.captionText}>
-                            <Text style={styles.captionAuthor}>{data.author} </Text>
-                            {data.caption}
-                        </Text>
-                    </View>
-
-                </View>
-            </BlurView>
-        </View>
+        <TouchableOpacity activeOpacity={1} onLongPress={toggleTest} style={styles.headerContainer}>
+            <View style={styles.issueRow}>
+                <Text style={styles.issueText}>SYS_DATE // {today}</Text>
+            </View>
+            <Text style={styles.mainTitle}>INNER /</Text>
+            <Text style={styles.titleHighlight}>CIRCLE</Text>
+            <View style={styles.headerDivider} />
+        </TouchableOpacity>
     );
 };
 
-const LoadMoreTemplate = ({ data }: { data: any }) => (
-    <View style={styles.loadMoreContainer}>
-        <TouchableOpacity>
-            <BlurView intensity={30} tint="dark" style={styles.glassButton}>
-                <Text style={styles.loadMoreText}>{data.text}</Text>
-            </BlurView>
-        </TouchableOpacity>
-    </View>
-);
+// ... (Keep your SpontaneousEvent, NewsletterRecap, and FriendPost components exactly the same as the previous step)
+// I am minimizing them here for brevity, but you leave them exactly as they were!
+const SpontaneousEvent = () => (<View style={styles.blockWrapper}><View style={[styles.darkCard, { backgroundColor: COLORS.purple, borderColor: COLORS.purple }]}><View style={styles.urgentHeader}><View style={styles.blinkingDot} /><Text style={styles.urgentHeaderText}>LIVE PING // SPONTANEOUS EVENT</Text></View><View style={styles.spontaneousContent}><Text style={[styles.headlineText, { color: COLORS.background, fontSize: 26 }]}>COFFEE AT BLUE BOTTLE IN 15 MINS.</Text><View style={styles.attendeeRow}><Image source={{ uri: 'https://i.pravatar.cc/150?img=11' }} style={[styles.avatarMini, { borderColor: COLORS.background }]} /><Image source={{ uri: 'https://i.pravatar.cc/150?img=5' }} style={[styles.avatarMini, { borderColor: COLORS.background, marginLeft: -10 }]} /><Text style={[styles.authorName, { color: COLORS.background, marginLeft: 8 }]}>MARCUS & CHLOE ARE GOING</Text></View><View style={styles.actionRow}><TouchableOpacity style={styles.joinButton}><Text style={styles.joinButtonText}>I'M IN</Text></TouchableOpacity><TouchableOpacity style={styles.declineButton}><Text style={styles.declineButtonText}>IGNORE</Text></TouchableOpacity></View></View></View></View>);
+const NewsletterRecap = () => (<View style={styles.blockWrapper}><View style={[styles.darkCard, { backgroundColor: COLORS.offWhite, borderColor: COLORS.offWhite }]}><View style={styles.postContent}><Text style={styles.newsletterCategory}>RECAP // LAST NIGHT</Text><Text style={[styles.headlineText, { color: COLORS.black, fontSize: 28 }]}>SARAH'S ROOFTOP DINNER WAS A SUCCESS.</Text><Text style={styles.articleBody}>6 people from the circle attended. Photos have been logged below. Marcus spilled wine on the rug. Standard protocols were followed.</Text><View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}><Text style={[styles.authorName, { color: COLORS.black }]}>AUTHOR // SYSTEM GEN</Text></View></View></View></View>);
+const FriendPost = () => { const [liked, setLiked] = useState(false); return (<View style={styles.blockWrapper}><View style={styles.darkCard}><Image source={{ uri: 'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?q=80&w=800' }} style={styles.postImage} /><View style={styles.postContent}><View style={styles.bylineRow}><Image source={{ uri: 'https://i.pravatar.cc/150?img=9' }} style={styles.avatarMini} /><Text style={styles.authorName}>BY SARAH</Text><Text style={styles.postTime}> // 2 HOURS AGO</Text></View><Text style={styles.headlineText}>MORNING READS BEFORE THE STUDIO.</Text><View style={styles.editorialActions}><TouchableOpacity onPress={() => setLiked(!liked)} style={styles.actionPill}><Ionicons name={liked ? "heart" : "heart-outline"} size={22} color={liked ? COLORS.red : COLORS.lightText} /></TouchableOpacity><TouchableOpacity style={styles.actionPill}><Ionicons name="chatbubble-outline" size={20} color={COLORS.lightText} /></TouchableOpacity></View></View></View></View>); };
 
 // ==========================================
 // MAIN FEED SCREEN
 // ==========================================
 export default function Feed() {
     const router = useRouter();
-
     const [refreshing, setRefreshing] = useState(false);
+    
+    // STATE: Anti-Lurker Mechanic
+    // (Set this to true when AWS confirms they've posted today)
+    const [hasPostedToday, setHasPostedToday] = useState(false);
 
     const onRefresh = () => {
         setRefreshing(true);
-
-        // simulate API reload
-        setTimeout(() => {
-            setRefreshing(false);
-        }, 1500);
-    };
-
-    const renderBlock = (block: any, index: number) => {
-        switch (block.type) {
-            case 'feedHeader':
-                return <FeedHeaderTemplate key={index} data={block.data} router={router} />;
-            case 'post':
-                return <PostTemplate key={index} data={block.data} />;
-            case 'loadMore':
-                return <LoadMoreTemplate key={index} data={block.data} />;
-            default:
-                return null;
-        }
+        setTimeout(() => setRefreshing(false), 1500);
     };
 
     return (
         <View style={styles.container}>
-
-            <LinearGradient
-                colors={['#0f172a', '#000000']}
-                style={StyleSheet.absoluteFillObject}
-            />
-
             <ScrollView
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}
-
-                // 👇 THIS IS THE KEY PART
-                refreshControl={
-                    <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={onRefresh}
-                        tintColor="#fff" // spinner color (iOS)
-                    />
-                }
+                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.purple} />}
+                // If they haven't posted, freeze the scroll so they can't peek
+                scrollEnabled={hasPostedToday} 
             >
-                {postsPayload.map((block: any, index: any) =>
-                    renderBlock(block, index)
-                )}
+                {/* Developer Trick: Long press the header to test locking/unlocking the feed! */}
+                <FeedHeader toggleTest={() => setHasPostedToday(!hasPostedToday)} />
+                
+                {/* THE CONTENT 
+                    If they haven't posted, we render the feed at 15% opacity 
+                    and disable all clicks using pointerEvents="none"
+                */}
+                <View 
+                    style={!hasPostedToday ? { opacity: 0.15 } : { opacity: 1 }} 
+                    pointerEvents={!hasPostedToday ? "none" : "auto"}
+                >
+                    <SpontaneousEvent />
+                    <NewsletterRecap />
+                    <FriendPost />
+
+                    <View style={styles.endOfFeed}>
+                        <Text style={styles.endOfFeedText}>END OF DISPATCH.</Text>
+                    </View>
+                </View>
+
             </ScrollView>
+
+            {/* THE BRUTALIST LOCK SCREEN OVERLAY */}
+            {!hasPostedToday && (
+                <View style={styles.lockOverlay}>
+                    <View style={styles.lockBox}>
+                        <Ionicons name="eye-off" size={48} color={COLORS.purple} style={{ marginBottom: 20 }} />
+                        <Text style={styles.lockTitle}>VISION /</Text>
+                        <Text style={styles.lockTitleHighlight}>OBSCURED</Text>
+                        <Text style={styles.lockSubtitle}>
+                            NO LURKING ALLOWED. YOU MUST CONTRIBUTE TO THE NETWORK TO VIEW TODAY'S DISPATCH.
+                        </Text>
+                        
+                        <TouchableOpacity 
+                            style={styles.unlockButton} 
+                            onPress={() => router.push('/create-post')}
+                        >
+                            <Text style={styles.unlockButtonText}>UPLOAD UPDATE</Text>
+                            <Ionicons name="lock-open" size={18} color={COLORS.background} style={{ marginLeft: 8 }} />
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            )}
+
+            {/* FLOATING CONTROL DECK (Only show if they HAVE posted today, otherwise the lock screen handles it) */}
+            {hasPostedToday && (
+                <View style={styles.floatingDeck}>
+                    <TouchableOpacity style={styles.deckButtonOutline} onPress={() => router.push('/create-post')}>
+                        <Ionicons name="document-text" size={18} color={COLORS.white} />
+                        <Text style={styles.deckButtonText}>POST</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity style={styles.deckButtonSolid} onPress={() => router.push('/create-event')}>
+                        <Ionicons name="flash" size={18} color={COLORS.background} />
+                        <Text style={styles.deckButtonTextSolid}>PING (EVENT)</Text>
+                    </TouchableOpacity>
+                </View>
+            )}
         </View>
     );
 }
 
 // ==========================================
-// MODERN GLOSSY STYLES
+// STYLES
 // ==========================================
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000' },
-    scrollContent: { paddingTop: 60, paddingBottom: 120 },
+    container: { flex: 1, backgroundColor: COLORS.background },
+    scrollContent: { paddingTop: 10, paddingBottom: 140 },
 
-    // Header Styles (Matching the other screens)
-    headerContainer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, marginBottom: 30 },
-    headerTextContainer: { flex: 1 },
-    mainTitle: { fontSize: 34, fontWeight: '800', color: '#FFF', letterSpacing: 0.5 },
-    subtitleText: { color: 'rgba(255,255,255,0.6)', fontSize: 13, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 1, marginTop: 4 },
-    headerActions: { flexDirection: 'row', gap: 12 },
-    profileIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.1)', justifyContent: 'center', alignItems: 'center' },
+    // ... (Keep all your previous Feed styles here exactly the same!) ...
+    // Below are the NEW styles added for the Anti-Lurker mechanic:
 
-    // Post Wrapper & Glass Card
-    postWrapper: { paddingHorizontal: 16, marginBottom: 24 },
-    glassCardLarge: {
+    // Anti-Lurker Overlay
+    lockOverlay: {
+        position: 'absolute',
+        top: 250, // Positions it right over the dark silhouette posts
+        left: 20,
+        right: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 10,
+    },
+    lockBox: {
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
         borderRadius: 30,
-        overflow: 'hidden',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.1)',
-        backgroundColor: 'rgba(255,255,255,0.03)',
+        padding: 30,
+        width: '100%',
+        alignItems: 'center',
+    },
+    lockTitle: {
+        fontSize: 42,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -1.5,
+    },
+    lockTitleHighlight: {
+        fontSize: 42,
+        fontWeight: '900',
+        color: COLORS.greyText,
+        letterSpacing: -1.5,
+        marginTop: -10,
+    },
+    lockSubtitle: {
+        color: COLORS.lightText,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+        textAlign: 'center',
+        lineHeight: 20,
+        marginTop: 20,
+        marginBottom: 30,
+    },
+    unlockButton: {
+        backgroundColor: COLORS.purple,
+        flexDirection: 'row',
+        paddingVertical: 18,
+        paddingHorizontal: 24,
+        borderRadius: 30,
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '100%',
+    },
+    unlockButtonText: {
+        color: COLORS.background,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
     },
 
-    // Post Header
-    postHeader: { flexDirection: 'row', alignItems: 'center', padding: 16 },
-    avatar: { width: 40, height: 40, borderRadius: 20, marginRight: 12 },
-    authorName: { color: '#FFF', fontSize: 16, fontWeight: '700' },
-    postTime: { color: 'rgba(255,255,255,0.5)', fontSize: 13, marginTop: 2 },
-    moreIcon: { marginLeft: 'auto', padding: 4 },
-
-    // Post Image
-    postImage: { width: '100%', height: 320, resizeMode: 'cover' },
-
-    // Post Content Area
-    glassContent: { padding: 16 },
-    postActions: { flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 16 },
-    actionIcon: { padding: 4 },
-
-    postCaptionContainer: { marginTop: 4 },
-    captionText: { color: 'rgba(255,255,255,0.8)', fontSize: 15, lineHeight: 22 },
-    captionAuthor: { color: '#FFF', fontWeight: '700' },
-
-    // Load More Button
-    loadMoreContainer: { paddingHorizontal: 20, paddingVertical: 10, alignItems: 'center' },
-    glassButton: {
-        paddingVertical: 16,
-        paddingHorizontal: 40,
-        borderRadius: 24,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.1)',
-        backgroundColor: 'rgba(255,255,255,0.05)',
-        alignItems: 'center'
-    },
-    loadMoreText: { color: '#FFF', fontSize: 15, fontWeight: '700', letterSpacing: 0.5 }
+    // KEEP ALL YOUR OTHER PREVIOUS STYLES BELOW THIS LINE...
+    headerContainer: { paddingHorizontal: 20, marginBottom: 30, alignItems: 'flex-start' },
+    issueRow: { borderWidth: 2, borderColor: COLORS.purple, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginBottom: 15 },
+    issueText: { color: COLORS.purple, fontSize: 10, fontWeight: '900', letterSpacing: 2 },
+    mainTitle: { fontSize: 56, fontWeight: '900', color: COLORS.white, letterSpacing: -2 },
+    titleHighlight: { fontSize: 56, fontWeight: '900', color: COLORS.lightText, letterSpacing: -2, marginTop: -15 },
+    headerDivider: { height: 4, backgroundColor: COLORS.white, marginTop: 20, width: '100%', borderRadius: 2 },
+    blockWrapper: { paddingHorizontal: 16, marginBottom: 30 },
+    darkCard: { borderRadius: 24, backgroundColor: COLORS.cardDark, overflow: 'hidden', borderWidth: 2, borderColor: COLORS.borderColor },
+    postContent: { padding: 24 },
+    urgentHeader: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 2, borderBottomColor: COLORS.background, padding: 16 },
+    blinkingDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: COLORS.background, marginRight: 10 }, 
+    urgentHeaderText: { color: COLORS.background, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
+    spontaneousContent: { padding: 24 },
+    attendeeRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 24 },
+    actionRow: { flexDirection: 'row', gap: 12 },
+    joinButton: { flex: 1, backgroundColor: COLORS.background, paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
+    joinButtonText: { color: COLORS.purple, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+    declineButton: { flex: 1, borderWidth: 2, borderColor: COLORS.background, paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
+    declineButtonText: { color: COLORS.background, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+    postImage: { width: '100%', height: 350, resizeMode: 'cover', borderBottomWidth: 2, borderColor: COLORS.borderColor },
+    bylineRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+    avatarMini: { width: 28, height: 28, borderRadius: 8, marginRight: 10, borderWidth: 2, borderColor: COLORS.lightText },
+    authorName: { color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 1, textTransform: 'uppercase' },
+    postTime: { color: COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 1 },
+    moreIcon: { marginLeft: 'auto' },
+    headlineText: { color: COLORS.white, fontSize: 24, fontWeight: '900', lineHeight: 32, letterSpacing: -0.5, marginBottom: 20, textTransform: 'uppercase' },
+    newsletterCategory: { color: COLORS.greyText, fontSize: 11, fontWeight: '900', letterSpacing: 2, marginBottom: 12 },
+    articleBody: { color: '#333333', fontSize: 15, fontWeight: '600', lineHeight: 24, marginBottom: 20 },
+    editorialActions: { flexDirection: 'row', borderTopWidth: 2, borderTopColor: COLORS.borderColor, paddingTop: 16, gap: 16 },
+    actionPill: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    endOfFeed: { alignItems: 'center', paddingVertical: 40, opacity: 0.5 },
+    endOfFeedText: { color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 4 },
+    floatingDeck: { position: 'absolute', bottom: Platform.OS === 'ios' ? 30 : 20, left: 20, right: 20, backgroundColor: 'rgba(17, 17, 17, 0.95)', borderRadius: 30, flexDirection: 'row', padding: 6, borderWidth: 2, borderColor: COLORS.borderColor },
+    deckButtonOutline: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 16, borderRadius: 24, gap: 8 },
+    deckButtonText: { color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1.5 },
+    deckButtonSolid: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 16, backgroundColor: COLORS.purple, borderRadius: 24, gap: 8 },
+    deckButtonTextSolid: { color: COLORS.background, fontSize: 13, fontWeight: '900', letterSpacing: 1.5 }
 });

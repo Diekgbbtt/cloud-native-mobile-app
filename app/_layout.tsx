@@ -1,84 +1,107 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View, StyleSheet, Text, Animated } from 'react-native';
-// 1. IMPORT useRootNavigationState
 import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
 
 import { AuthProvider, useAuth } from '@/app/context/AuthContext';
+import { BubbleColors } from '@/constants/theme';
 
 // ==========================================
-// 1. THE BOUNCER (Handles Navigation & Loading)
+// BUBBLE ELECTRIC BRAND PALETTE
+// ==========================================
+const COLORS = {
+    background: '#000000',
+    purple: '#8B2CFF',         
+    white: '#FFFFFF',
+    greyText: '#444444', 
+    lightText: '#A0A0A0',
+};
+
+// ==========================================
+// 1. THE BOOTLOADER (Handles Navigation & Delay)
 // ==========================================
 function RootLayoutNav() {
     const { user, isLoading } = useAuth();
     const segments = useSegments();
     const router = useRouter();
-
-    // 2. INITIALIZE THE NAVIGATION STATE HOOK
     const navigationState = useRootNavigationState();
 
+    // 1. ARTIFICIAL BOOT DELAY STATE
+    const [isBooting, setIsBooting] = useState(true);
     const pulseAnim = useRef(new Animated.Value(1)).current;
 
+    // 2. RUN THE SYSTEM BOOT SEQUENCE
     useEffect(() => {
-        if (isLoading) {
-            Animated.loop(
-                Animated.sequence([
-                    Animated.timing(pulseAnim, {
-                        toValue: 0.4,
-                        duration: 800,
-                        useNativeDriver: true,
-                    }),
-                    Animated.timing(pulseAnim, {
-                        toValue: 1,
-                        duration: 800,
-                        useNativeDriver: true,
-                    })
-                ])
-            ).start();
-            return;
-        }
+        // Start the harsh, flashing terminal animation
+        Animated.loop(
+            Animated.sequence([
+                Animated.timing(pulseAnim, {
+                    toValue: 0.2, // Drops low for a harsh blink
+                    duration: 400, // Faster, more mechanical blink
+                    useNativeDriver: true,
+                }),
+                Animated.timing(pulseAnim, {
+                    toValue: 1,
+                    duration: 400,
+                    useNativeDriver: true,
+                })
+            ])
+        ).start();
 
-        // 3. Stop right here if Expo Router isn't ready yet!
-        if (!navigationState?.key) return;
+        // Force the app to show the boot screen for 2.5 seconds
+        const timer = setTimeout(() => {
+            setIsBooting(false);
+        }, 2500);
 
-        const inAuthGroup = segments[0] === 'login' || segments[0] === 'signup';
+        return () => clearTimeout(timer);
+    }, []);
 
-        // 4. THE FIX: Wrap the routing in a setTimeout.
-        // This defers the navigation to the very next tick, guaranteeing
-        // that the Stack has physically mounted on the screen before moving.
+    // 3. THE ROUTING GUARD
+    useEffect(() => {
+        // Wait until Auth is done checking AND our 2.5s artificial boot is finished
+        if (isLoading || isBooting || !navigationState?.key) return;
+
+        const inAuthGroup = segments[0] === 'welcome' || segments[0] === 'login' || segments[0] === 'signup';
+
         setTimeout(() => {
             if (!user && !inAuthGroup) {
-                router.replace('/login');
+                // Send new/logged-out users to the Welcome screen
+                router.replace('/welcome');
             } else if (user && inAuthGroup) {
+                // Send logged-in users straight to the Feed
                 router.replace('/(tabs)');
             }
-        }, 0); // 0 milliseconds = next available tick
+        }, 0); 
 
-    }, [user, isLoading, segments, navigationState?.key]);
+    }, [user, isLoading, isBooting, segments, navigationState?.key]);
 
     // ==========================================
-    // RENDER: Stack + Conditional Loading Overlay
+    // RENDER: Stack + Terminal Boot Overlay
     // ==========================================
+    const isAppReady = !isLoading && !isBooting;
+
     return (
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, backgroundColor: COLORS.background }}>
             {/* ALWAYS render the Stack so Expo Router mounts it instantly! */}
-            <Stack screenOptions={{ headerShown: false }}>
-                <Stack.Screen name="(tabs)" />
+            <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
+                <Stack.Screen name="welcome" />
                 <Stack.Screen name="login" options={{ presentation: 'fullScreenModal' }} />
                 <Stack.Screen name="signup" options={{ presentation: 'fullScreenModal' }} />
-                <Stack.Screen name="create" options={{ presentation: 'modal' }} />
+                <Stack.Screen name="(tabs)" />
                 <Stack.Screen name="profile" options={{ presentation: 'modal' }} />
             </Stack>
 
-            {/* Overlay the branded loading screen ON TOP of the Stack */}
-            {isLoading && (
-                <View style={[styles.loadingContainer, StyleSheet.absoluteFillObject]}>
-                    <LinearGradient colors={['#0f172a', '#000000']} style={StyleSheet.absoluteFillObject} />
-
-                    <Animated.View style={{ opacity: pulseAnim, alignItems: 'center' }}>
-                        <Text style={styles.logoText}>Bubble</Text>
-                        <Text style={styles.logoSubtext}>YOUR INNER CIRCLE</Text>
-                    </Animated.View>
+            {/* OVERLAY: BRUTALIST BOOT SCREEN */}
+            {!isAppReady && (
+                <View style={[styles.bootContainer, StyleSheet.absoluteFillObject]}>
+                    <View style={styles.bootContent}>
+                        <Text style={styles.logoText}>YOUR /</Text>
+                        <Text style={styles.logoHighlight}>BUBBLE</Text>
+                        
+                        <Animated.View style={{ opacity: pulseAnim, marginTop: 40, flexDirection: 'row', alignItems: 'center' }}>
+                            <View style={styles.blinkingBlock} />
+                            <Text style={styles.systemText}>LOADING YOUR CIRCLE...</Text>
+                        </Animated.View>
+                    </View>
                 </View>
             )}
         </View>
@@ -96,26 +119,44 @@ export default function RootLayout() {
     );
 }
 
+// ==========================================
+// BRUTALIST STYLES
+// ==========================================
 const styles = StyleSheet.create({
-    loadingContainer: {
+    bootContainer: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
-        backgroundColor: '#000',
+        backgroundColor: COLORS.background, // Pure Pitch Black
         zIndex: 999,
     },
-    logoText: {
-        fontFamily: 'serif',
-        fontSize: 48,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-        letterSpacing: 2,
+    bootContent: {
+        alignItems: 'flex-start', // Left aligned to match the rest of the app
     },
-    logoSubtext: {
-        color: 'rgba(255,255,255,0.5)',
+    logoText: {
+        fontSize: 56,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -2,
+    },
+    logoHighlight: {
+        fontSize: 56,
+        fontWeight: '900',
+        color: COLORS.purple,
+        letterSpacing: -2,
+        marginTop: -10,
+    },
+    blinkingBlock: {
+        width: 14,
+        height: 14,
+        backgroundColor: COLORS.purple,
+        marginRight: 10,
+    },
+    systemText: {
+        color: COLORS.lightText,
         fontSize: 12,
-        letterSpacing: 4,
-        marginTop: 8,
+        letterSpacing: 2,
+        fontWeight: '900',
         textTransform: 'uppercase',
     }
 });

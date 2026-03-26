@@ -1,10 +1,22 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, KeyboardAvoidingView, Platform, ActivityIndicator } from 'react-native';
-import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/app/context/AuthContext';
 import { useRouter } from 'expo-router';
+
+// ==========================================
+// BUBBLE ELECTRIC BRAND PALETTE
+// ==========================================
+const COLORS = {
+    background: '#000000',
+    cardDark: '#111111',       
+    purple: '#8B2CFF',         
+    white: '#FFFFFF',
+    greyText: '#444444', 
+    lightText: '#A0A0A0',
+    borderColor: '#333333', 
+    danger: '#E53935'
+};
 
 export default function LoginScreen() {
     const { signIn, verifyAndSignIn, isLoading } = useAuth();
@@ -19,21 +31,18 @@ export default function LoginScreen() {
     const [needsVerification, setNeedsVerification] = useState(false);
 
     const handleSignIn = async () => {
-        // 1. Local Validation: Don't bother AWS if fields are empty
         if (!username.trim() || !password.trim()) {
-            setErrorMessage("Please enter both your username and password.");
+            setErrorMessage("CREDENTIALS MISSING. INPUT REQUIRED.");
             return;
         }
 
-        // 2. Clear previous errors and attempt login
         setErrorMessage('');
         const result = await signIn(username, password);
 
-        // 3. Handle the response
         if (result?.needsVerification) {
             setNeedsVerification(true);
         } else if (result?.success === false) {
-            setErrorMessage("Incorrect username or password. Please try again.");
+            setErrorMessage("ACCESS DENIED. INCORRECT CREDENTIALS.");
         }
     };
 
@@ -41,32 +50,41 @@ export default function LoginScreen() {
         setErrorMessage('');
         const success = await verifyAndSignIn(username, password);
         if (!success) {
-            setErrorMessage("Verification failed. Please check your connection.");
+            setErrorMessage("VERIFICATION FAILED. CHECK CONNECTION.");
         }
     };
 
     // ==========================================
-    // VERIFICATION UI
+    // VERIFICATION UI (BRUTALIST & LEFT-ALIGNED)
     // ==========================================
     if (needsVerification) {
         return (
             <View style={styles.container}>
-                <LinearGradient colors={['#0f172a', '#000000']} style={StyleSheet.absoluteFillObject} />
                 <View style={styles.verifyContainer}>
-                    <Ionicons name="mail-unread-outline" size={80} color="#FFF" style={{ marginBottom: 20 }} />
-                    <Text style={styles.title}>Verify Account</Text>
+                    <View style={styles.iconBox}>
+                        <Ionicons name="mail" size={40} color={COLORS.purple} />
+                    </View>
+                    <Text style={styles.title}>VERIFY /</Text>
+                    <Text style={styles.titleHighlight}>ACCOUNT</Text>
+                    
                     <Text style={styles.subtitle}>
-                        Your account is currently unconfirmed. Click below to verify {username} and enter Bubble.
+                        STATUS: UNCONFIRMED.{"\n"}
+                        ACTION: VERIFY IDENTITY FOR [{username.toUpperCase()}] TO ENTER BUBBLE.
                     </Text>
 
-                    {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
+                    {errorMessage ? (
+                        <View style={styles.errorBox}>
+                            <Ionicons name="warning" size={20} color={COLORS.danger} />
+                            <Text style={styles.errorText}>{errorMessage}</Text>
+                        </View>
+                    ) : null}
 
                     <TouchableOpacity
                         style={[styles.button, { marginTop: 40, width: '100%' }]}
                         onPress={handleVerify}
                         disabled={isLoading}
                     >
-                        {isLoading ? <ActivityIndicator color="#000" /> : <Text style={styles.buttonText}>Verify & Enter</Text>}
+                        {isLoading ? <ActivityIndicator color={COLORS.background} /> : <Text style={styles.buttonText}>VERIFY & ENTER</Text>}
                     </TouchableOpacity>
                 </View>
             </View>
@@ -74,99 +92,269 @@ export default function LoginScreen() {
     }
 
     // ==========================================
-    // NORMAL LOGIN UI
+    // NORMAL LOGIN UI (BRUTALIST & LEFT-ALIGNED)
     // ==========================================
     return (
         <View style={styles.container}>
-            <LinearGradient colors={['#0f172a', '#000000']} style={StyleSheet.absoluteFillObject} />
             <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.content}>
+                
+                {/* MASSIVE LEFT-ALIGNED HEADER */}
                 <View style={styles.header}>
-                    <Text style={styles.title}>Welcome to Bubble</Text>
-                    <Text style={styles.subtitle}>Your inner circle, unfiltered.</Text>
+                    <Text style={styles.title}>ACCESS /</Text>
+                    <Text style={styles.titleHighlight}>THE BUBBLE</Text>
+                    <Text style={styles.subtitle}>YOUR PERSONAL BUBBLE WITH YOUR PEOPLE.</Text>
                 </View>
 
-                <BlurView intensity={20} tint="dark" style={styles.inputCard}>
-                    <TextInput
-                        style={styles.input}
-                        placeholder="Username"
-                        placeholderTextColor="rgba(255,255,255,0.4)"
-                        autoCapitalize="none"
-                        value={username}
-                        onChangeText={(text) => {
-                            setUsername(text);
-                            setErrorMessage(''); // Clear error when user types
-                        }}
-                    />
-                    <View style={styles.divider} />
-
-                    {/* --- UPGRADED PASSWORD ROW --- */}
-                    <View style={styles.passwordRow}>
+                {/* SOLID INPUT BLOCKS */}
+                <View style={styles.formSection}>
+                    <View style={styles.fieldGroup}>
+                        <Text style={styles.fieldLabel}>USERNAME</Text>
                         <TextInput
-                            style={styles.passwordInput}
-                            placeholder="Password"
-                            placeholderTextColor="rgba(255,255,255,0.4)"
-                            secureTextEntry={!showPassword}
+                            style={styles.input}
+                            placeholder="Username"
+                            placeholderTextColor={COLORS.greyText}
                             autoCapitalize="none"
-                            value={password}
+                            value={username}
                             onChangeText={(text) => {
-                                setPassword(text);
-                                setErrorMessage(''); // Clear error when user types
+                                setUsername(text);
+                                setErrorMessage('');
                             }}
                         />
-                        <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
-                            <Ionicons name={showPassword ? "eye-off" : "eye"} size={22} color="rgba(255,255,255,0.4)" />
-                        </TouchableOpacity>
                     </View>
-                </BlurView>
 
-                {/* --- INLINE ERROR MESSAGE --- */}
+                    <View style={styles.fieldGroup}>
+                        <Text style={styles.fieldLabel}>PASSWORD</Text>
+                        <View style={styles.passwordContainer}>
+                            <TextInput
+                                style={styles.passwordInput}
+                                placeholder="your password"
+                                placeholderTextColor={COLORS.greyText}
+                                secureTextEntry={!showPassword}
+                                autoCapitalize="none"
+                                value={password}
+                                onChangeText={(text) => {
+                                    setPassword(text);
+                                    setErrorMessage('');
+                                }}
+                            />
+                            <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+                                <Ionicons name={showPassword ? "eye-off" : "eye"} size={24} color={COLORS.lightText} />
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+
+                {/* BRUTALIST ERROR MESSAGE */}
                 {errorMessage ? (
-                    <Text style={styles.errorText}>{errorMessage}</Text>
+                    <View style={styles.errorBox}>
+                        <Ionicons name="warning" size={20} color={COLORS.danger} />
+                        <Text style={styles.errorText}>{errorMessage}</Text>
+                    </View>
                 ) : null}
 
+                {/* HEAVY CTA BUTTON */}
                 <TouchableOpacity
                     onPress={handleSignIn}
-                    style={[styles.button, isLoading && { opacity: 0.7 }]}
-                    disabled={isLoading}
+                    style={[styles.button, (!username || !password) ? styles.buttonDisabled : null]}
+                    disabled={isLoading || !username || !password}
                 >
-                    {isLoading ? <ActivityIndicator color="#000" /> : <Text style={styles.buttonText}>Sign In</Text>}
+                    {isLoading ? (
+                        <ActivityIndicator color={COLORS.background} size="small" />
+                    ) : (
+                        <Text style={styles.buttonText}>AUTHENTICATE</Text>
+                    )}
                 </TouchableOpacity>
 
-                <TouchableOpacity onPress={() => router.push('/signup')} style={styles.signupLink}>
-                    <Text style={styles.signupText}>
-                        Don’t have an account? <Text style={styles.signupHighlight}>Sign Up</Text>
-                    </Text>
-                </TouchableOpacity>
+                {/* LEFT-ALIGNED LINKS */}
+                <View style={styles.linksContainer}>
+                    <TouchableOpacity>
+                        <Text style={styles.linkText}>FORGET PASSWORD?</Text>
+                    </TouchableOpacity>
+                    <View style={styles.linkDivider} />
+                    <TouchableOpacity onPress={() => router.push('/signup')}>
+                        <Text style={styles.linkTextPrimary}>NEW TO THE BUBBLE.</Text>
+                    </TouchableOpacity>
+                </View>
+
             </KeyboardAvoidingView>
         </View>
     );
 }
 
+// ==========================================
+// BOLD, ROUNDED & LEFT-ALIGNED STYLES
+// ==========================================
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000' },
-    content: { flex: 1, justifyContent: 'center', paddingHorizontal: 20 },
-    verifyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40 },
-    header: { marginBottom: 40, alignItems: 'center' },
-    title: { fontSize: 32, fontWeight: '800', color: '#FFF', marginBottom: 8, textAlign: 'center' },
-    subtitle: { fontSize: 16, color: 'rgba(255,255,255,0.6)', textAlign: 'center' },
+    container: { 
+        flex: 1, 
+        backgroundColor: COLORS.background 
+    },
+    content: { 
+        flex: 1, 
+        justifyContent: 'center', 
+        paddingHorizontal: 20,
+        paddingBottom: 40 
+    },
+    verifyContainer: { 
+        flex: 1, 
+        justifyContent: 'center', 
+        alignItems: 'flex-start', // Pushed left
+        padding: 20 
+    },
+    
+    // Icon Box for verify screen
+    iconBox: {
+        width: 80,
+        height: 80,
+        borderRadius: 20,
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginBottom: 30
+    },
 
-    // Inputs
-    inputCard: { borderRadius: 20, overflow: 'hidden', marginBottom: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-    input: { height: 60, paddingHorizontal: 20, color: '#FFF', fontSize: 16 },
-    divider: { height: 1, backgroundColor: 'rgba(255,255,255,0.1)' },
+    // Header - Pushed Left & Massive
+    header: { 
+        marginBottom: 40, 
+        alignItems: 'flex-start' // Pushed left
+    },
+    title: { 
+        fontSize: 52, 
+        fontWeight: '900', 
+        color: COLORS.white, 
+        letterSpacing: -2 
+    },
+    titleHighlight: { 
+        fontSize: 52, 
+        fontWeight: '900', 
+        color: COLORS.purple, 
+        letterSpacing: -2, 
+        marginTop: -10 
+    },
+    subtitle: { 
+        fontSize: 13, 
+        color: COLORS.lightText, 
+        fontWeight: '900', 
+        letterSpacing: 2,
+        marginTop: 20 
+    },
 
-    // Password Row
-    passwordRow: { flexDirection: 'row', alignItems: 'center' },
-    passwordInput: { flex: 1, height: 60, paddingLeft: 20, color: '#FFF', fontSize: 16 },
-    eyeIcon: { paddingHorizontal: 20, height: 60, justifyContent: 'center' },
+    // Form Section
+    formSection: { 
+        marginBottom: 20 
+    },
+    fieldGroup: { 
+        marginBottom: 20 
+    },
+    fieldLabel: { 
+        fontSize: 12, 
+        fontWeight: '900', 
+        color: COLORS.white, 
+        marginBottom: 10, 
+        letterSpacing: 1.5 
+    },
+    
+    // Brutalist Inputs
+    input: { 
+        backgroundColor: COLORS.cardDark, 
+        borderRadius: 20, 
+        paddingVertical: 18, 
+        paddingHorizontal: 20, 
+        color: COLORS.white, 
+        fontSize: 14, 
+        fontWeight: '900', 
+        borderWidth: 2, 
+        borderColor: COLORS.borderColor 
+    },
+
+    // Password Container
+    passwordContainer: { 
+        flexDirection: 'row', 
+        alignItems: 'center', 
+        backgroundColor: COLORS.cardDark, 
+        borderRadius: 20, 
+        borderWidth: 2, 
+        borderColor: COLORS.borderColor, 
+        paddingRight: 10 
+    },
+    passwordInput: { 
+        flex: 1, 
+        paddingVertical: 18, 
+        paddingHorizontal: 20, 
+        color: COLORS.white, 
+        fontSize: 14, 
+        fontWeight: '900' 
+    },
+    eyeIcon: { 
+        padding: 10 
+    },
 
     // Errors
-    errorText: { color: '#ef4444', textAlign: 'center', marginBottom: 15, fontWeight: '600' },
+    errorBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(229, 57, 53, 0.1)',
+        borderWidth: 2,
+        borderColor: COLORS.danger,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        borderRadius: 16,
+        marginBottom: 25,
+        gap: 12,
+    },
+    errorText: { 
+        color: COLORS.danger, 
+        fontSize: 12, 
+        fontWeight: '900', 
+        letterSpacing: 1, 
+        flex: 1, 
+        textTransform: 'uppercase' 
+    },
 
-    // Buttons
-    button: { backgroundColor: '#FFF', paddingVertical: 18, borderRadius: 20, alignItems: 'center' },
-    buttonText: { color: '#000', fontSize: 16, fontWeight: '700' },
-    signupLink: {marginTop: 20,alignItems: 'center'},
-    signupText: {color: 'rgba(255,255,255,0.6)'},
-    signupHighlight: {color: '#FFF',fontWeight: '700'}
+    // Heavy Button
+    button: { 
+        backgroundColor: COLORS.purple, 
+        paddingVertical: 20, 
+        borderRadius: 30, 
+        alignItems: 'center', 
+        marginBottom: 25 
+    },
+    buttonDisabled: { 
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor
+    },
+    buttonText: { 
+        color: COLORS.background, // Black text on purple
+        fontSize: 15, 
+        fontWeight: '900', 
+        letterSpacing: 2 
+    },
+
+    // Left-Aligned Links Stack
+    linksContainer: { 
+        flexDirection: 'column', // Stack them vertically on the left
+        alignItems: 'flex-start', 
+        gap: 15,
+        marginTop: 10
+    },
+    linkText: { 
+        color: COLORS.lightText, 
+        fontSize: 12, 
+        fontWeight: '900', 
+        letterSpacing: 1.5,
+        textDecorationLine: 'underline'
+    },
+    linkTextPrimary: { 
+        color: COLORS.purple, 
+        fontSize: 12, 
+        fontWeight: '900', 
+        letterSpacing: 1.5,
+        textDecorationLine: 'underline'
+    },
+    linkDivider: { 
+        display: 'none' // Removed the dot divider since they are stacked
+    }
 });

@@ -27,6 +27,10 @@ docker run --rm -it \
   -v /var/run/docker.sock:/var/run/docker.sock \
   localstack/localstack-pro
 ```
+or if you have already installed the localstack please use the following command
+```
+LOCALSTACK_EXTRA_CORS_ALLOWED_ORIGINS="*" LOCALSTACK_EXTRA_CORS_ALLOWED_HEADERS="*" localstack start -d
+```
 
 > **Note:** `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are stale placeholder values — LocalStack does not enforce real credentials. `LOCALSTACK_AUTH_TOKEN` is required to activate the Pro features. The `--platform` flag is not needed and should be omitted unless cross-platform emulation is explicitly required.
 

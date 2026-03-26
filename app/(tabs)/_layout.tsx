@@ -1,42 +1,160 @@
-import {Tabs, useRouter} from "expo-router";
-import {Ionicons} from "@expo/vector-icons";
+import React from 'react';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView, Platform } from 'react-native';
+import { withLayoutContext, useRouter } from "expo-router";
+import { createMaterialTopTabNavigator, MaterialTopTabBarProps } from "@react-navigation/material-top-tabs";
+import { Ionicons } from "@expo/vector-icons";
+import { BubbleColors, DesignSystem } from '@/constants/theme';
+
+const { Navigator } = createMaterialTopTabNavigator();
+export const MaterialTopTabs = withLayoutContext(Navigator);
+
+const COLORS = {
+    background: BubbleColors.background,
+    purple: BubbleColors.primary,
+    white: BubbleColors.text,
+    inactiveText: BubbleColors.textGrey,
+    borderColor: BubbleColors.border,
+    surface: BubbleColors.surface,
+};
+
+function CustomPillTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) {
+    const router = useRouter();
+
+    return (
+        <View style={styles.tabBarContainer}>
+            {/* APP HEADER: Logo + Icons */}
+            <View style={styles.headerRow}>
+                <Text style={styles.logoText}>bubble</Text>
+                <View style={styles.headerIcons}>
+                    <TouchableOpacity onPress={() => router.push('/Chats')} style={styles.iconButton}>
+                        <Ionicons name="chatbubbles" size={20} color={COLORS.white} />
+                    </TouchableOpacity>
+                </View>
+            </View>
+
+            {/* SCROLLABLE PILL TABS */}
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.scrollContent}
+            >
+                {state.routes.map((route, index) => {
+                    const { options } = descriptors[route.key];
+                    const label = options.title !== undefined ? options.title : route.name;
+                    const isFocused = state.index === index;
+
+                    const onPress = () => {
+                        const event = navigation.emit({
+                            type: 'tabPress',
+                            target: route.key,
+                            canPreventDefault: true,
+                        });
+                        if (!isFocused && !event.defaultPrevented) {
+                            navigation.navigate(route.name);
+                        }
+                    };
+
+                    return (
+                        <TouchableOpacity
+                            key={route.key}
+                            onPress={onPress}
+                            style={[
+                                styles.pillTab,
+                                isFocused ? styles.pillTabActive : styles.pillTabInactive
+                            ]}
+                        >
+                            <Text style={[
+                                styles.pillTabText,
+                                isFocused ? styles.pillTextActive : styles.pillTextInactive
+                            ]}>
+                                {label as string}
+                            </Text>
+                        </TouchableOpacity>
+                    );
+                })}
+            </ScrollView>
+        </View>
+    );
+}
 
 export default function TabLayout() {
-    const router = useRouter();
     return (
-        <Tabs
-            screenOptions={{
-                tabBarActiveTintColor: "#FFFFFF",
-                tabBarStyle: {
-                    backgroundColor: "#000000",
-                    borderTopWidth: 0,
-                    elevation: 0,
-                    shadowOpacity: 0,
-
-                },
-                headerShown: false,
-                headerShadowVisible: false,
-                headerTintColor: "#FFFFFF",
-                headerStyle: {
-                    backgroundColor: "#000000"
-                },
-            }}>
-            <Tabs.Screen name="index" options={{title: "Bubble", tabBarIcon: ({ color, focused }) => (
-                    <Ionicons name={focused ? 'home-sharp' : 'home-outline'} color={color} size={24} />
-                ),}} />
-            <Tabs.Screen name="Feed" options={{title: "Feed", tabBarIcon: ({ color, focused }) => (
-                    <Ionicons name={focused ? 'albums-sharp' : 'albums-outline'} color={color} size={24}/>
-                ),}} />
-            <Tabs.Screen name="Create" options={{title: "Create", tabBarIcon: ({ color, focused }) => (
-                    <Ionicons name={focused ? 'add-circle-sharp' : 'add-circle-outline'} color={color} size={24}/>
-                ),}} />
-            <Tabs.Screen name="Discover" options={{title: "Discover", tabBarIcon: ({ color, focused }) => (
-                    <Ionicons name={focused ? 'map-sharp' : 'map-outline'} color={color} size={24}/>
-                ),}} />
-            <Tabs.Screen name="Chats" options={{title: "Chats", tabBarIcon: ({ color, focused }) => (
-                    <Ionicons name={focused ? 'chatbubbles-sharp' : 'chatbubbles-outline'} color={color} size={24}/>
-                ),}} />
-
-        </Tabs>
-    )
+        <SafeAreaView style={{ flex: 1, backgroundColor: COLORS.background }}>
+            <MaterialTopTabs
+                tabBar={(props) => <CustomPillTabBar {...props} />}
+                screenOptions={{ swipeEnabled: true }}
+            >
+                {/* These map to the files inside your app/(tabs) folder */}
+                <MaterialTopTabs.Screen name="index" options={{ title: "Feed" }} />
+                <MaterialTopTabs.Screen name="Discover" options={{ title: "Discover" }} />
+                <MaterialTopTabs.Screen name="profile" options={{ title: "Profile" }} />
+            </MaterialTopTabs>
+        </SafeAreaView>
+    );
 }
+
+const styles = StyleSheet.create({
+    tabBarContainer: {
+        backgroundColor: COLORS.background,
+        paddingTop: Platform.OS === 'android' ? 40 : 10,
+        paddingBottom: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: COLORS.borderColor,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        marginBottom: 16,
+    },
+    logoText: {
+        color: COLORS.white,
+        fontSize: 24,
+        fontWeight: '900',
+        letterSpacing: 1,
+        fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace'
+    },
+    headerIcons: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    iconButton: {
+        padding: 8,
+        borderRadius: DesignSystem.borderRadius.medium,
+        backgroundColor: COLORS.surface,
+    },
+    scrollContent: {
+        paddingHorizontal: 16,
+        gap: 12,
+    },
+    pillTab: {
+        paddingVertical: 10,
+        paddingHorizontal: 20,
+        borderRadius: DesignSystem.borderRadius.xl,
+        justifyContent: 'center',
+        alignItems: 'center',
+        borderWidth: 1.5,
+    },
+    pillTabActive: {
+        backgroundColor: COLORS.purple,
+        borderColor: COLORS.purple,
+        ...DesignSystem.shadow.md,
+    },
+    pillTabInactive: {
+        backgroundColor: COLORS.surface,
+        borderColor: COLORS.borderColor,
+    },
+    pillTabText: {
+        fontSize: 14,
+        fontWeight: '700',
+        letterSpacing: 0.3,
+    },
+    pillTextActive: {
+        color: COLORS.white,
+    },
+    pillTextInactive: {
+        color: COLORS.inactiveText,
+    }
+});

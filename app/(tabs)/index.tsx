@@ -1,274 +1,298 @@
-import React from 'react';
-import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, Platform, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router'; // <-- 1. Imported useRouter
-import feedPayload from '@/data/feed.json';
+import { useRouter } from 'expo-router';
 
 // ==========================================
-// TEMPLATE PLACEHOLDERS
+// BUBBLE ELECTRIC BRAND PALETTE
 // ==========================================
-class HeaderTemplate extends React.Component<{ data: any, router: any }> { // <-- 2. Added router to types
-  render() {
-    let { data, router } = this.props; // <-- 3. Destructure router from props
+const COLORS = {
+    background: '#000000',
+    cardDark: '#111111',
+    purple: '#8B2CFF',
+    white: '#FFFFFF',
+    greyText: '#444444',
+    lightText: '#A0A0A0',
+    borderColor: '#333333',
+    red: '#E53935',
+    offWhite: '#F4F4F4',
+    black: '#000000',
+};
+
+// ==========================================
+// FEED COMPONENTS
+// ==========================================
+
+const FeedHeader = ({ toggleTest }: { toggleTest: () => void }) => {
+    const today = new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase();
     return (
-        <View style={styles.header}>
-          <View style={styles.titleRow}>
-            <Text style={styles.mainTitle}>{data.title}</Text>
-            {/* 4. Added the onPress event to push to the profile modal */}
-            <TouchableOpacity
-                style={styles.profileIcon}
-                onPress={() => router.push('/profile')}
-            >
-              <Ionicons name="person" size={18} color="#FFF"/>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.subtitleRow}>
-            <Text style={styles.subtitleText}>{data.date}</Text>
-            <View style={styles.dot}/>
-            <Text style={styles.subtitleText}>{data.subtitle.replace('\n', ' ')}</Text>
-          </View>
-        </View>
+        <TouchableOpacity activeOpacity={1} onLongPress={toggleTest} style={styles.headerContainer}>
+            <View style={styles.issueRow}>
+                <Text style={styles.issueText}>SYS_DATE // {today}</Text>
+            </View>
+            <Text style={styles.mainTitle}>INNER /</Text>
+            <Text style={styles.titleHighlight}>CIRCLE</Text>
+            <View style={styles.headerDivider} />
+        </TouchableOpacity>
     );
-  }
-}
+};
 
-class ActionsTemplate extends React.Component<{ data: any }> {
-  render() {
-    let {data} = this.props;
-    return (
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>{data.sectionTitle}</Text>
-          {data.items.map((action: any) => {
-            return (
-                <BlurView intensity={40} tint="dark" style={styles.glassCard} key={action.id}>
-                  <View style={styles.cardHeader}>
-                    <Image source={{uri: action.avatar}} style={styles.avatar}/>
-                    <View style={styles.cardHeaderText}>
-                      <Text style={styles.cardName}>{action.name}</Text>
-                      <Text style={styles.cardMessage}>{action.message}</Text>
-                      <Text style={styles.cardTime}>{action.time}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.actionButtons}>
-                    <TouchableOpacity style={styles.primaryBtn}>
-                      <Text style={styles.primaryBtnText}>Accept</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.secondaryBtn}>
-                      <Text style={styles.secondaryBtnText}>Decline</Text>
-                    </TouchableOpacity>
-                  </View>
-                </BlurView>
-            );
-          })}
-        </View>
-    );
-  }
-}
-
-class DailyNewsletterTemplate extends React.Component<{ data: any }> {
-  render() {
-    let {data} = this.props;
-    return (
-        <View style={styles.section}>
-          <Text style={styles.sectionTitleLarge}>{data.sectionTitle.replace('\n', ' ')}</Text>
-
-          <BlurView intensity={30} tint="dark" style={styles.glassCardLarge}>
-            <Image source={{uri: data.image}} style={styles.largeImage}/>
-            <View style={styles.glassContent}>
-              <Text style={styles.articleTitle}>{data.title}</Text>
-
-              <View style={styles.authorRow}>
-                {data.authorAvatar && <Image source={{uri: data.authorAvatar}} style={styles.smallAvatar} />}
-                <View>
-                  <Text style={styles.authorName}>{data.author}</Text>
-                  <Text style={styles.cardTime}>{data.time}</Text>
+// 1. Spontaneous Event (ALWAYS VISIBLE)
+const SpontaneousEvent = () => (
+    <View style={styles.blockWrapper}>
+        <View style={[styles.darkCard, { backgroundColor: COLORS.purple, borderColor: COLORS.purple }]}>
+            <View style={styles.urgentHeader}>
+                <View style={styles.blinkingDot} />
+                <Text style={styles.urgentHeaderText}>LIVE PING // SPONTANEOUS EVENT</Text>
+            </View>
+            <View style={styles.spontaneousContent}>
+                <Text style={[styles.headlineText, { color: COLORS.background, fontSize: 26 }]}>
+                    COFFEE AT BLUE BOTTLE IN 15 MINS.
+                </Text>
+                <View style={styles.attendeeRow}>
+                    <Image source={{ uri: 'https://i.pravatar.cc/150?img=11' }} style={[styles.avatarMini, { borderColor: COLORS.background }]} />
+                    <Image source={{ uri: 'https://i.pravatar.cc/150?img=5' }} style={[styles.avatarMini, { borderColor: COLORS.background, marginLeft: -10 }]} />
+                    <Text style={[styles.authorName, { color: COLORS.background, marginLeft: 8 }]}>MARCUS & CHLOE ARE GOING</Text>
                 </View>
-              </View>
-
-              <Text style={styles.articleBody}>{data.body}</Text>
+                <View style={styles.actionRow}>
+                    <TouchableOpacity style={styles.joinButton}>
+                        <Text style={styles.joinButtonText}>I'M IN</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.declineButton}>
+                        <Text style={styles.declineButtonText}>IGNORE</Text>
+                    </TouchableOpacity>
+                </View>
             </View>
-          </BlurView>
+        </View>
+    </View>
+);
+
+// 2. The Daily Newsletter (LOCKED IF NOT POSTED)
+const NewsletterRecap = ({ hasPostedToday, router }: { hasPostedToday: boolean, router: any }) => (
+    <View style={styles.blockWrapper}>
+        {/* Dim the card and disable clicks if locked */}
+        <View 
+            style={[
+                styles.darkCard, 
+                { backgroundColor: COLORS.offWhite, borderColor: COLORS.offWhite },
+                !hasPostedToday && { opacity: 0.15 }
+            ]}
+            pointerEvents={!hasPostedToday ? 'none' : 'auto'}
+        >
+            <View style={styles.postContent}>
+                <Text style={styles.newsletterCategory}>RECAP // LAST NIGHT</Text>
+                <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 28 }]}>
+                    SARAH'S ROOFTOP DINNER WAS A SUCCESS.
+                </Text>
+                <Text style={styles.articleBody}>
+                    6 people from the circle attended. Photos have been logged below. Marcus spilled wine on the rug. Standard protocols were followed.
+                </Text>
+                <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
+                    <Text style={[styles.authorName, { color: COLORS.black }]}>AUTHOR // SYSTEM GEN</Text>
+                </View>
+            </View>
+        </View>
+
+        {/* INLINE LOCK OVERLAY (Only covers this block) */}
+        {!hasPostedToday && (
+            <View style={styles.inlineLockOverlay}>
+                <View style={styles.inlineLockBox}>
+                    <Ionicons name="eye-off" size={36} color={COLORS.purple} style={{ marginBottom: 10 }} />
+                    <Text style={styles.inlineLockTitle}>VISION / OBSCURED</Text>
+                    <Text style={styles.inlineLockSubtitle}>
+                        CONTRIBUTE TO THE NETWORK TO UNLOCK THE DAILY RECAP.
+                    </Text>
+                    <TouchableOpacity 
+                        style={styles.inlineUnlockButton} 
+                        onPress={() => router.push('/create-post')}
+                    >
+                        <Text style={styles.inlineUnlockText}>UPLOAD UPDATE</Text>
+                    </TouchableOpacity>
+                </View>
+            </View>
+        )}
+    </View>
+);
+
+// 3. Standard Friend Post (ALWAYS VISIBLE)
+const FriendPost = () => {
+    const [liked, setLiked] = useState(false);
+    return (
+        <View style={styles.blockWrapper}>
+            <View style={styles.darkCard}>
+                <Image source={{ uri: 'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?q=80&w=800' }} style={styles.postImage} />
+                <View style={styles.postContent}>
+                    <View style={styles.bylineRow}>
+                        <Image source={{ uri: 'https://i.pravatar.cc/150?img=9' }} style={styles.avatarMini} />
+                        <Text style={styles.authorName}>BY SARAH</Text>
+                        <Text style={styles.postTime}> // 2 HOURS AGO</Text>
+                    </View>
+                    <Text style={styles.headlineText}>MORNING READS BEFORE THE STUDIO.</Text>
+                    <View style={styles.editorialActions}>
+                        <TouchableOpacity onPress={() => setLiked(!liked)} style={styles.actionPill}>
+                            <Ionicons name={liked ? "heart" : "heart-outline"} size={22} color={liked ? COLORS.red : COLORS.lightText} />
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.actionPill}>
+                            <Ionicons name="chatbubble-outline" size={20} color={COLORS.lightText} />
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </View>
         </View>
     );
-  }
-}
-
-class EventArchiveTemplate extends React.Component<{ data: any }> {
-  render() {
-    let {data} = this.props;
-    return (
-        <View style={styles.section}>
-          <Text style={styles.sectionTitleLarge}>{data.sectionTitle}</Text>
-
-          <BlurView intensity={30} tint="dark" style={styles.glassCardLarge}>
-            <Image source={{uri: data.image}} style={styles.archiveImage}/>
-            <View style={styles.glassContent}>
-              <Text style={styles.articleTitle}>{data.title}</Text>
-              <Text style={styles.articleBody}>{data.description}</Text>
-
-              <View style={styles.archiveDivider}/>
-
-              <Text style={styles.attendeesLabel}>Attendees</Text>
-              <Text style={styles.attendeesText}>{data.attendees}</Text>
-            </View>
-          </BlurView>
-        </View>
-    );
-  }
-}
-
-class FooterTemplate extends React.Component<{ data: any }> {
-  render() {
-    let {data} = this.props;
-    return (
-        <Text style={styles.footerText}>{data.text}</Text>
-    );
-  }
-}
+};
 
 // ==========================================
 // MAIN FEED SCREEN
 // ==========================================
-function FeedScreen() {
-  const router = useRouter(); // <-- 5. Initialized router here
+export default function Feed() {
+    const router = useRouter();
+    const [refreshing, setRefreshing] = useState(false);
+    
+    // STATE: Anti-Lurker Mechanic
+    const [hasPostedToday, setHasPostedToday] = useState(false);
 
-  const renderBlock = (block: any, index: any) => {
-    switch (block.type) {
-      case 'header':
-        // 6. Passed the router down to the HeaderTemplate
-        return <HeaderTemplate key={index} data={block.data} router={router} />;
-      case 'actions':
-        return <ActionsTemplate key={index} data={block.data}/>;
-      case 'newsletter':
-        return <DailyNewsletterTemplate key={index} data={block.data}/>;
-      case 'archive':
-        return <EventArchiveTemplate key={index} data={block.data}/>;
-      case 'footer':
-        return <FooterTemplate key={index} data={block.data}/>;
-      default:
-        return null;
-    }
-  };
+    const onRefresh = () => {
+        setRefreshing(true);
+        setTimeout(() => setRefreshing(false), 1500);
+    };
 
-  return (
-      <View style={styles.container}>
-        {/* Background Gradient to make the glass look good */}
-        <LinearGradient
-            colors={['#0f172a', '#000000']}
-            style={StyleSheet.absoluteFillObject}
-        />
+    return (
+        <View style={styles.container}>
+            {/* Scroll is always enabled now because we only lock a specific component */}
+            <ScrollView
+                contentContainerStyle={styles.scrollContent}
+                showsVerticalScrollIndicator={false}
+                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.purple} />}
+            >
+                {/* Developer Trick: Long press the header to test locking/unlocking the newsletter! */}
+                <FeedHeader toggleTest={() => setHasPostedToday(!hasPostedToday)} />
+                
+                {/* Pings are urgent, ALWAYS visible */}
+                <SpontaneousEvent />
+                
+                {/* The Newsletter is the "Reward", locked if lurker */}
+                <NewsletterRecap hasPostedToday={hasPostedToday} router={router} />
+                
+                {/* Friend posts remain visible */}
+                <FriendPost />
 
-        <ScrollView
-            contentContainerStyle={styles.contentContainer}
-            showsVerticalScrollIndicator={false}
-        >
-          {feedPayload.map((block, index) => renderBlock(block, index))}
-        </ScrollView>
-      </View>
-  );
+                <View style={styles.endOfFeed}>
+                    <Text style={styles.endOfFeedText}>END OF DISPATCH.</Text>
+                </View>
+            </ScrollView>
+
+            {/* FLOATING CONTROL DECK (Always visible so they can actually post) */}
+            <View style={styles.floatingDeck}>
+                <TouchableOpacity style={styles.deckButtonOutline} onPress={() => router.push('/create-post')}>
+                    <Ionicons name="document-text" size={18} color={COLORS.white} />
+                    <Text style={styles.deckButtonText}>POST</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity style={styles.deckButtonSolid} onPress={() => router.push('/create-event')}>
+                    <Ionicons name="flash" size={18} color={COLORS.background} />
+                    <Text style={styles.deckButtonTextSolid}>PING (EVENT)</Text>
+                </TouchableOpacity>
+            </View>
+        </View>
+    );
 }
 
-export default FeedScreen;
-
 // ==========================================
-// GLOSSY / MODERN STYLES
+// STYLES
 // ==========================================
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#000' },
-  contentContainer: { paddingHorizontal: 20, paddingTop: 70, paddingBottom: 120 },
+    container: { flex: 1, backgroundColor: COLORS.background },
+    scrollContent: { paddingTop: 10, paddingBottom: 140 },
 
-  // Header & Typography (Modern, Clean)
-  header: { marginBottom: 50 },
-  titleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  mainTitle: { fontSize: 34, fontWeight: '800', color: '#FFF', letterSpacing: 0.5 },
-  profileIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.1)', justifyContent: 'center', alignItems: 'center' },
-  subtitleRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8 },
-  subtitleText: { color: 'rgba(255,255,255,0.6)', fontSize: 13, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 1 },
-  dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.4)', marginHorizontal: 10 },
+    headerContainer: { paddingHorizontal: 20, marginBottom: 30, alignItems: 'flex-start' },
+    issueRow: { borderWidth: 2, borderColor: COLORS.purple, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginBottom: 15 },
+    issueText: { color: COLORS.purple, fontSize: 10, fontWeight: '900', letterSpacing: 2 },
+    mainTitle: { fontSize: 56, fontWeight: '900', color: COLORS.white, letterSpacing: -2 },
+    titleHighlight: { fontSize: 56, fontWeight: '900', color: COLORS.lightText, letterSpacing: -2, marginTop: -15 },
+    headerDivider: { height: 4, backgroundColor: COLORS.white, marginTop: 20, width: '100%', borderRadius: 2 },
 
-  // Sections
-  section: { marginBottom: 40 },
-  sectionTitle: { fontSize: 14, color: 'rgba(255,255,255,0.6)', fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1.2, marginBottom: 15 },
-  sectionTitleLarge: { fontSize: 22, color: '#FFF', fontWeight: '700', marginBottom: 20, letterSpacing: 0.5 },
-
-  // Glass Cards
-  glassCard: {
-    borderRadius: 24,
-    padding: 20,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    backgroundColor: 'rgba(255,255,255,0.05)',
-  },
-  glassCardLarge: {
-    borderRadius: 30,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    backgroundColor: 'rgba(255,255,255,0.05)',
-  },
-  glassContent: {
-    padding: 24,
-  },
-
-  // Action Cards Data
-  cardHeader: { flexDirection: 'row', marginBottom: 20, alignItems: 'center' },
-  avatar: { width: 48, height: 48, borderRadius: 24, marginRight: 15 },
-  cardHeaderText: { flex: 1 },
-  cardName: { color: '#FFF', fontSize: 17, fontWeight: '700' },
-  cardMessage: { color: 'rgba(255,255,255,0.8)', fontSize: 15, marginTop: 4, lineHeight: 20 },
-  cardTime: { color: 'rgba(255,255,255,0.5)', fontSize: 13, marginTop: 4 },
-
-  // Modern Apple-style Buttons
-  actionButtons: { flexDirection: 'row', gap: 12 },
-    primaryBtn: {
-      flex: 1,
-      backgroundColor: '#22c55e', // ✅ green
-      paddingVertical: 14,
-      borderRadius: 16,
-      alignItems: 'center'
+    blockWrapper: { paddingHorizontal: 16, marginBottom: 30, position: 'relative' },
+    darkCard: { borderRadius: 24, backgroundColor: COLORS.cardDark, overflow: 'hidden', borderWidth: 2, borderColor: COLORS.borderColor },
+    
+    // --- INLINE ANTI-LURKER LOCK ---
+    inlineLockOverlay: {
+        ...StyleSheet.absoluteFillObject,
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingHorizontal: 30, // Keeps it nicely padded inside the card area
+        zIndex: 10,
+    },
+    inlineLockBox: {
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderRadius: 20,
+        padding: 24,
+        width: '100%',
+        alignItems: 'center',
+    },
+    inlineLockTitle: {
+        fontSize: 24,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -0.5,
+    },
+    inlineLockSubtitle: {
+        color: COLORS.lightText,
+        fontSize: 11,
+        fontWeight: '900',
+        letterSpacing: 1,
+        textAlign: 'center',
+        lineHeight: 18,
+        marginTop: 10,
+        marginBottom: 20,
+    },
+    inlineUnlockButton: {
+        backgroundColor: COLORS.purple,
+        paddingVertical: 14,
+        paddingHorizontal: 20,
+        borderRadius: 20,
+        width: '100%',
+        alignItems: 'center',
+    },
+    inlineUnlockText: {
+        color: COLORS.background,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 1.5,
     },
 
-    primaryBtnText: {
-      color: '#fff', // keep white text
-      fontWeight: '700',
-      fontSize: 15
-    },
+    // --- SHARED COMPONENT STYLES ---
+    urgentHeader: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 2, borderBottomColor: COLORS.background, padding: 16 },
+    blinkingDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: COLORS.background, marginRight: 10 },
+    urgentHeaderText: { color: COLORS.background, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
+    spontaneousContent: { padding: 24 },
+    attendeeRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 24 },
+    actionRow: { flexDirection: 'row', gap: 12 },
+    joinButton: { flex: 1, backgroundColor: COLORS.background, paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
+    joinButtonText: { color: COLORS.purple, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+    declineButton: { flex: 1, borderWidth: 2, borderColor: COLORS.background, paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
+    declineButtonText: { color: COLORS.background, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+    
+    postImage: { width: '100%', height: 350, resizeMode: 'cover', borderBottomWidth: 2, borderColor: COLORS.borderColor },
+    postContent: { padding: 24 },
+    bylineRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+    avatarMini: { width: 28, height: 28, borderRadius: 8, marginRight: 10, borderWidth: 2, borderColor: COLORS.lightText },
+    authorName: { color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 1, textTransform: 'uppercase' },
+    postTime: { color: COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 1 },
+    headlineText: { color: COLORS.white, fontSize: 24, fontWeight: '900', lineHeight: 32, letterSpacing: -0.5, marginBottom: 20, textTransform: 'uppercase' },
+    newsletterCategory: { color: COLORS.greyText, fontSize: 11, fontWeight: '900', letterSpacing: 2, marginBottom: 12 },
+    articleBody: { color: '#333333', fontSize: 15, fontWeight: '600', lineHeight: 24, marginBottom: 20 },
+    editorialActions: { flexDirection: 'row', borderTopWidth: 2, borderTopColor: COLORS.borderColor, paddingTop: 16, gap: 16 },
+    actionPill: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    
+    endOfFeed: { alignItems: 'center', paddingVertical: 40, opacity: 0.5 },
+    endOfFeedText: { color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 4 },
 
-    secondaryBtn: {
-      flex: 1,
-      backgroundColor: '#ef4444', // ✅ red
-      paddingVertical: 14,
-      borderRadius: 16,
-      alignItems: 'center'
-    },
-
-    secondaryBtnText: {
-      color: '#fff',
-      fontWeight: '600',
-      fontSize: 15
-    },
-
-  // Large Card Images
-  largeImage: { width: '100%', height: 280 },
-  archiveImage: { width: '100%', height: 220 },
-
-  // Articles & Typography
-  articleTitle: { fontSize: 24, color: '#FFF', fontWeight: '700', marginBottom: 15, lineHeight: 32, letterSpacing: -0.5 },
-  articleBody: { color: 'rgba(255,255,255,0.7)', fontSize: 16, lineHeight: 24, fontWeight: '400' },
-
-  // Authors
-  authorRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
-  smallAvatar: { width: 36, height: 36, borderRadius: 18, marginRight: 12 },
-  authorName: { color: '#FFF', fontSize: 15, fontWeight: '600' },
-
-  // Archives
-  archiveDivider: { height: 1, backgroundColor: 'rgba(255,255,255,0.1)', marginVertical: 20 },
-  attendeesLabel: { color: 'rgba(255,255,255,0.5)', fontSize: 13, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 },
-  attendeesText: { color: '#FFF', fontSize: 15, fontWeight: '500', lineHeight: 22 },
-
-  // Footer
-  footerText: { color: 'rgba(255,255,255,0.4)', textAlign: 'center', fontSize: 13, marginTop: 20 }
+    floatingDeck: { position: 'absolute', bottom: Platform.OS === 'ios' ? 30 : 20, left: 20, right: 20, backgroundColor: 'rgba(17, 17, 17, 0.95)', borderRadius: 30, flexDirection: 'row', padding: 6, borderWidth: 2, borderColor: COLORS.borderColor },
+    deckButtonOutline: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 16, borderRadius: 24, gap: 8 },
+    deckButtonText: { color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1.5 },
+    deckButtonSolid: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 16, backgroundColor: COLORS.purple, borderRadius: 24, gap: 8 },
+    deckButtonTextSolid: { color: COLORS.background, fontSize: 13, fontWeight: '900', letterSpacing: 1.5 }
 });
