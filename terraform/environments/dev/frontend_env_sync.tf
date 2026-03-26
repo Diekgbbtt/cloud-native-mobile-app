@@ -4,6 +4,8 @@ resource "null_resource" "sync_frontend_env" {
     cognito_user_pool_id = module.cognito.cognito_user_pool_id
     cognito_domain       = module.cognito.cognito_domain
     api_gateway_url      = module.apigateway.api_gateway_url
+    # Always re-run so the detected LAN IP is refreshed on every apply
+    always_run = timestamp()
   }
 
   provisioner "local-exec" {

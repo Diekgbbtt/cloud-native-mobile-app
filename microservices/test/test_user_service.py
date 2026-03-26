@@ -223,3 +223,72 @@ class TestSocial:
             json={"action": "block", "user_id": "u1", "friend_id": "u2"},
         )
         assert r.status_code == 400
+
+
+# ── new optional registration fields ─────────────────────
+
+class TestRegisterNewFields:
+    def test_register_with_first_last_name(self, user_client):
+        """first_name and last_name supplied — both must be stored and returned via GET /user/profile."""
+        payload = _register_payload(user_id="u10", first_name="John", last_name="Doe")
+        r = user_client.post("/user/register", json=payload)
+        assert r.status_code == 200
+        assert r.json()["first_name"] == "John"
+        assert r.json()["last_name"] == "Doe"
+
+        profile = user_client.get("/user/profile", params={"user_id": "u10"}).json()
+        assert profile["first_name"] == "John"
+        assert profile["last_name"] == "Doe"
+
+    def test_register_default_first_last_name_empty(self, user_client):
+        """Omitting first_name / last_name must default to empty string in stored profile."""
+        payload = _register_payload(user_id="u11")
+        # ensure the keys are absent from the payload
+        payload.pop("first_name", None)
+        payload.pop("last_name", None)
+        r = user_client.post("/user/register", json=payload)
+        assert r.status_code == 200
+
+        profile = user_client.get("/user/profile", params={"user_id": "u11"}).json()
+        assert profile.get("first_name", None) == ""
+        assert profile.get("last_name", None) == ""
+
+    def test_register_with_is_verified_true(self, user_client):
+        """is_verified=True must persist and be returned from profile."""
+        payload = _register_payload(user_id="u12", is_verified=True)
+        r = user_client.post("/user/register", json=payload)
+        assert r.status_code == 200
+        assert r.json()["is_verified"] is True
+
+        profile = user_client.get("/user/profile", params={"user_id": "u12"}).json()
+        assert profile["is_verified"] is True
+
+    def test_register_default_is_verified_false(self, user_client):
+        """Omitting is_verified must default to False in stored profile."""
+        payload = _register_payload(user_id="u13")
+        payload.pop("is_verified", None)
+        r = user_client.post("/user/register", json=payload)
+        assert r.status_code == 200
+
+        profile = user_client.get("/user/profile", params={"user_id": "u13"}).json()
+        assert profile.get("is_verified", None) is False
+
+    def test_register_with_all_new_fields(self, user_client):
+        """All three new fields supplied together must all persist correctly."""
+        payload = _register_payload(
+            user_id="u14",
+            first_name="Jane",
+            last_name="Smith",
+            is_verified=True,
+        )
+        r = user_client.post("/user/register", json=payload)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["first_name"] == "Jane"
+        assert data["last_name"] == "Smith"
+        assert data["is_verified"] is True
+
+        profile = user_client.get("/user/profile", params={"user_id": "u14"}).json()
+        assert profile["first_name"] == "Jane"
+        assert profile["last_name"] == "Smith"
+        assert profile["is_verified"] is True

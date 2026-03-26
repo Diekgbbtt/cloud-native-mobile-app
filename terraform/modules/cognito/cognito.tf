@@ -5,11 +5,6 @@
 resource "aws_cognito_user_pool" "users_pool" {
   name = "mvp-users-pool"
 
-  # Keep user pool ID stable across applies unless explicitly tainted/replaced.
-  lifecycle {
-    prevent_destroy = true
-  }
-
   password_policy {
     minimum_length    = 8
     require_uppercase = true
@@ -60,16 +55,12 @@ resource "aws_cognito_user_pool_client" "users_client" {
   user_pool_id                         = aws_cognito_user_pool.users_pool.id
   generate_secret                      = false
 
-  # Keep app client ID stable across applies unless explicitly tainted/replaced.
-  lifecycle {
-    prevent_destroy = true
-  }
-  
   # Authentication flows
   explicit_auth_flows = [
     "ALLOW_USER_PASSWORD_AUTH",
     "ALLOW_REFRESH_TOKEN_AUTH",
-    "ALLOW_USER_SRP_AUTH"
+    "ALLOW_USER_SRP_AUTH",
+    "ALLOW_ADMIN_USER_PASSWORD_AUTH"
   ]
 
   # OAuth configuration
@@ -139,11 +130,6 @@ resource "aws_cognito_identity_provider" "google" {
 resource "aws_cognito_user_pool_domain" "main" {
   domain       = "simpleauth-asesocialmedia-users-000000000000"
   user_pool_id = aws_cognito_user_pool.users_pool.id
-
-  # Keep hosted domain stable to avoid auth callback drift.
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 

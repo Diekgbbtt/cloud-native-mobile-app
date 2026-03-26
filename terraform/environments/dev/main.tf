@@ -4,6 +4,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 5.0"
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.0"
+    }
   }
 }
 
@@ -24,6 +28,9 @@ provider "aws" {
     ecs                     = "http://localhost:4566"
     ec2                     = "http://localhost:4566"
     s3                      = "http://localhost:4566"
+    lambda                  = "http://localhost:4566"
+    iam                     = "http://localhost:4566"
+    sts                     = "http://localhost:4566"
   }
 }
 
@@ -134,7 +141,7 @@ resource "null_resource" "build_microservice_images" {
     # on the host Docker daemon (which LocalStack ECS uses via the mounted socket).
     # Without this, a docker system prune between applies leaves stale Terraform
     # state that skips the build, causing ECS tasks to fail with CannotPullContainerError.
-    
+
     interpreter = ["bash", "-c"]
 
     command = <<-EOT
@@ -179,6 +186,22 @@ module "apigateway" {
     event      = "http://host.docker.internal:${local.microservices.event.port}"
     chat       = "http://host.docker.internal:${local.microservices.chat.port}"
   }
+}
+
+module "google_auth_lambda" {
+  source = "../../modules/google_auth_lambda"
+
+  cognito_user_pool_id  = module.cognito.cognito_user_pool_id
+  cognito_user_pool_arn = module.cognito.cognito_user_pool_arn
+  cognito_client_id     = module.cognito.cognito_client_id
+  google_client_id      = "***REDACTED***"
+  users_table           = "Users"
+  dynamodb_endpoint     = "http://host.docker.internal:4566"
+  cognito_endpoint      = "http://host.docker.internal:4566"
+  aws_region            = "eu-west-3"
+  rest_api_id           = module.apigateway.rest_api_id
+  root_resource_id      = module.apigateway.root_resource_id
+  stage_name            = module.apigateway.dev_stage_name
 }
 
 resource "aws_ecs_cluster" "dev" {

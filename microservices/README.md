@@ -69,6 +69,52 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_newsletter_service.py` | newsletter |
 | `test_event_service.py` | event |
 | `test_chat_service.py` | chat |
+| `test_google_auth_lambda.py` | Google Auth Lambda (`terraform/modules/google_auth_lambda/lambda/google_auth/handler.py`) |
 
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
+
+#### Google Auth Lambda tests
+
+`test_google_auth_lambda.py` tests the Lambda directly (not via FastAPI). It:
+- Adds `terraform/modules/google_auth_lambda/lambda/google_auth/` to `sys.path` and reloads `handler.py` inside the moto context so module-level boto3 clients bind to the mock.
+- Creates a moto-backed Cognito user pool + client per test via a `handler` fixture.
+- Includes a `make_google_jwt()` helper that generates dev-bypass-compatible JWTs for edge-case scenarios. Accepts `given_name` and `family_name` kwargs (defaults: `"Test"` / `"User"`).
+- Requires `joserfc` (added to `requirements.txt`) for moto's Cognito IDP mock to function.
+
+Run only the Lambda tests:
+
+```bash
+pytest test_google_auth_lambda.py -v
+```
+
+**Behaviour contracts established by the tests:**
+- `POST /auth/google` with a missing or empty `idToken` returns HTTP 400.
+- `body: null` (API Gateway passes null when no body is sent) returns HTTP 400, not 500 (bug fixed in handler).
+- Tokens with an invalid issuer, expired `exp`, `email_verified: false`, or missing `email` return HTTP 401.
+- Both `https://accounts.google.com` and `accounts.google.com` are valid issuers.
+- On first login, a DynamoDB profile is created at `PK=USER#{google_sub}`, `SK=PROFILE`.
+  - `first_name` / `last_name` are extracted from `given_name` / `family_name` in the JWT; absent fields default to `""`.
+  - `is_verified` is always `False` for newly created profiles.
+  - `location_lat` / `location_lon` are read from the POST body (as Decimals); absent fields default to `Decimal("0")`.
+- On subsequent logins, the profile is not duplicated; only Cognito password is rotated.
+- Success response shape: `AccessToken`, `IdToken`, `RefreshToken`, `ExpiresIn`, `TokenType`, `user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_verified`.
+- When a user already exists, `is_verified` in the response reflects the stored DynamoDB record.
+
+#### User service registration tests (`test_user_service.py` — `TestRegisterNewFields`)
+
+`RegisterRequest` now accepts three optional fields with defaults:
+
+| Field | Type | Default | Behaviour |
+|---|---|---|---|
+| `first_name` | `str` | `""` | Stored in DynamoDB and returned from `GET /user/profile` |
+| `last_name` | `str` | `""` | Stored in DynamoDB and returned from `GET /user/profile` |
+| `is_verified` | `bool` | `False` | Stored in DynamoDB and returned from `GET /user/profile` |
+
+**Behaviour contracts established by the tests:**
+- Supplying `first_name`/`last_name` on registration persists both values and returns them from `GET /user/profile`.
+- Omitting `first_name`/`last_name` stores empty strings (not absent keys).
+- Supplying `is_verified=True` persists the value; it is returned as `true` from profile.
+- Omitting `is_verified` stores `False` (not absent).
+- All three fields together persist and round-trip correctly.
+- All existing registration tests continue to pass (backward-compatible defaults).
 

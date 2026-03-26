@@ -28,6 +28,7 @@ This document describes the current authentication design as implemented by Terr
 	- `ALLOW_USER_PASSWORD_AUTH`
 	- `ALLOW_USER_SRP_AUTH`
 	- `ALLOW_REFRESH_TOKEN_AUTH`
+	- `ALLOW_ADMIN_USER_PASSWORD_AUTH` (used by the Google Auth Lambda for server-side token exchange)
 	- OAuth flows: `code`, `implicit`
 	- OAuth scopes: `openid`, `email`, `profile`
 	- Token TTLs:
@@ -221,4 +222,4 @@ cd terraform/modules/cognito
 terraform test
 ```
 
-**Covered assertions**: user pool name, MFA=OPTIONAL, email auto-verified, password policy (min length 8, upper/lower/numbers), app client name, no client secret, all 3 auth flows (`USER_PASSWORD_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`, `ALLOW_USER_SRP_AUTH`), OAuth scopes (openid/email/profile), access token TTL=1h, refresh token TTL=30d, all 4 outputs declared.
+**Covered assertions**: user pool name, MFA=OPTIONAL, email auto-verified, password policy (min length 8, upper/lower/numbers), app client name, no client secret, all 4 auth flows (`USER_PASSWORD_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`, `ALLOW_USER_SRP_AUTH`, `ALLOW_ADMIN_USER_PASSWORD_AUTH`), OAuth scopes (openid/email/profile), access token TTL=1h, refresh token TTL=30d, all 4 outputs declared.

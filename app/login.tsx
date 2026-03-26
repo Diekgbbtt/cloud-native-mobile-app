@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, KeyboardAvoidingView, Platform, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { useAuth } from '@/app/context/AuthContext';
 import { useRouter } from 'expo-router';
 
@@ -19,7 +20,8 @@ const COLORS = {
 };
 
 export default function LoginScreen() {
-    const { signIn, verifyAndSignIn, isLoading } = useAuth();
+    const isNativeBuild = Constants.appOwnership !== 'expo';
+    const { signIn, verifyAndSignIn, signInWithGoogle, isLoading } = useAuth();
     const router = useRouter();
 
     const [username, setUsername] = useState('');
@@ -165,6 +167,28 @@ export default function LoginScreen() {
                     )}
                 </TouchableOpacity>
 
+                {/* OR divider — native builds only */}
+                {isNativeBuild && (
+                    <View style={styles.orContainer}>
+                        <View style={styles.orLine} />
+                        <Text style={styles.orText}>OR</Text>
+                        <View style={styles.orLine} />
+                    </View>
+                )}
+
+                {/* Google Sign-In button — native builds only */}
+                {isNativeBuild && (
+                    <TouchableOpacity
+                        onPress={signInWithGoogle}
+                        style={styles.googleButton}
+                        disabled={isLoading}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                        <Ionicons name="logo-google" size={20} color={COLORS.white} style={styles.googleIcon} />
+                        <Text style={styles.googleButtonText}>CONTINUE WITH GOOGLE</Text>
+                    </TouchableOpacity>
+                )}
+
                 {/* LEFT-ALIGNED LINKS */}
                 <View style={styles.linksContainer}>
                     <TouchableOpacity>
@@ -175,7 +199,6 @@ export default function LoginScreen() {
                         <Text style={styles.linkTextPrimary}>NEW TO THE BUBBLE.</Text>
                     </TouchableOpacity>
                 </View>
-
             </KeyboardAvoidingView>
         </View>
     );
@@ -314,47 +337,87 @@ const styles = StyleSheet.create({
     },
 
     // Heavy Button
-    button: { 
-        backgroundColor: COLORS.purple, 
-        paddingVertical: 20, 
-        borderRadius: 30, 
-        alignItems: 'center', 
-        marginBottom: 25 
+    button: {
+        backgroundColor: COLORS.purple,
+        paddingVertical: 20,
+        borderRadius: 30,
+        alignItems: 'center',
+        marginBottom: 25
     },
-    buttonDisabled: { 
+    buttonDisabled: {
         backgroundColor: COLORS.cardDark,
         borderWidth: 2,
         borderColor: COLORS.borderColor
     },
-    buttonText: { 
-        color: COLORS.background, // Black text on purple
-        fontSize: 15, 
-        fontWeight: '900', 
-        letterSpacing: 2 
+    buttonText: {
+        color: COLORS.background,
+        fontSize: 15,
+        fontWeight: '900',
+        letterSpacing: 2
+    },
+
+    // OR divider
+    orContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 25
+    },
+    orLine: {
+        flex: 1,
+        height: 2,
+        backgroundColor: COLORS.borderColor
+    },
+    orText: {
+        color: COLORS.lightText,
+        marginHorizontal: 15,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 2
+    },
+
+    // Google Sign-In button
+    googleButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: COLORS.cardDark,
+        paddingVertical: 18,
+        borderRadius: 30,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        marginBottom: 25,
+        minHeight: 44,
+    },
+    googleIcon: { marginRight: 10 },
+    googleButtonText: {
+        color: COLORS.white,
+        fontSize: 15,
+        fontWeight: '900',
+        letterSpacing: 2
     },
 
     // Left-Aligned Links Stack
-    linksContainer: { 
-        flexDirection: 'column', // Stack them vertically on the left
-        alignItems: 'flex-start', 
+    linksContainer: {
+        flexDirection: 'column',
+        alignItems: 'flex-start',
         gap: 15,
         marginTop: 10
     },
-    linkText: { 
-        color: COLORS.lightText, 
-        fontSize: 12, 
-        fontWeight: '900', 
+    linkText: {
+        color: COLORS.lightText,
+        fontSize: 12,
+        fontWeight: '900',
         letterSpacing: 1.5,
         textDecorationLine: 'underline'
     },
-    linkTextPrimary: { 
-        color: COLORS.purple, 
-        fontSize: 12, 
-        fontWeight: '900', 
+    linkTextPrimary: {
+        color: COLORS.purple,
+        fontSize: 12,
+        fontWeight: '900',
         letterSpacing: 1.5,
         textDecorationLine: 'underline'
     },
-    linkDivider: { 
-        display: 'none' // Removed the dot divider since they are stacked
+    linkDivider: {
+        display: 'none'
     }
 });

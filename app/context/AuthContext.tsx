@@ -7,18 +7,31 @@ import {
     SignUpCommand,
     AdminConfirmSignUpCommand
 } from "@aws-sdk/client-cognito-identity-provider";
+import Constants from 'expo-constants';
+import * as Location from 'expo-location';
 
-const LOCAL_IP = "localhost";
+const isExpoGo = Constants.appOwnership === 'expo';
+
 const CLIENT_ID = process.env.EXPO_PUBLIC_COGNITO_CLIENT_ID;
 const USER_POOL_ID = process.env.EXPO_PUBLIC_COGNITO_USER_POOL_ID;
+const COGNITO_ENDPOINT = process.env.EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT ?? 'http://localhost:4566';
 
 const cognitoClient = new CognitoIdentityProviderClient({
     region: "eu-west-3",
-    endpoint: `http://${LOCAL_IP}:4566`,
+    endpoint: COGNITO_ENDPOINT,
     credentials: { accessKeyId: "test", secretAccessKey: "test" }
 });
 
-const AuthContext = createContext<any>(null);
+if (!isExpoGo) {
+    const { GoogleSignin } = require('@react-native-google-signin/google-signin');
+    GoogleSignin.configure({
+        webClientId: '***REDACTED***',
+        iosClientId: '***REDACTED***',
+        offlineAccess: false,
+    });
+}
+
+export const AuthContext = createContext<any>(null);
 
 export function useAuth() { return useContext(AuthContext); }
 
@@ -101,10 +114,77 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     };
 
+    const signInWithGoogle = async () => {
+        if (isExpoGo) {
+            Alert.alert('Not Available', 'Google Sign-In requires a native build. Use email/password to sign in.');
+            return { success: false };
+        }
+        setIsLoading(true);
+        try {
+            const { GoogleSignin } = require('@react-native-google-signin/google-signin');
+            await GoogleSignin.hasPlayServices();
+            const signInResult = await GoogleSignin.signIn();
+            const idToken = signInResult.data?.idToken;
+            if (!idToken) {
+                throw new Error('No ID token received from Google');
+            }
+
+            let location_lat = 0;
+            let location_lon = 0;
+            try {
+                const enabled = await Location.hasServicesEnabledAsync();
+                if (enabled) {
+                    const { status } = await Location.requestForegroundPermissionsAsync();
+                    if (status === 'granted') {
+                        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+                        location_lat = loc.coords.latitude;
+                        location_lon = loc.coords.longitude;
+                    }
+                }
+            } catch (_locationError) {
+                // Default to 0, 0 if location services unavailable or permission denied
+            }
+
+            const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
+            const response = await fetch(`${API_BASE_URL}/auth/google`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ idToken, location_lat, location_lon }),
+            });
+
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || 'Google sign-in failed');
+            }
+
+            setUser({
+                user_id: data.user_id,
+                email: data.email,
+                first_name: data.first_name,
+                last_name: data.last_name,
+                profile_picture_url: data.profile_picture_url,
+                is_verified: data.is_verified,
+                token: data.IdToken,
+                accessToken: data.AccessToken,
+                refreshToken: data.RefreshToken,
+            });
+            return { success: true };
+
+        } catch (error: any) {
+            console.error('Google sign-in failed:', error);
+            if (error.code !== 'SIGN_IN_CANCELLED' && error.code !== 'ERR_CANCELED') {
+                Alert.alert('Google Sign-In Failed', error.message);
+            }
+            return { success: false };
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     const signOut = () => { setUser(null); };
 
     return (
-        <AuthContext.Provider value={{ user, isLoading, signIn, signUp, verifyAndSignIn, signOut }}>
+        <AuthContext.Provider value={{ user, isLoading, signIn, signUp, verifyAndSignIn, signInWithGoogle, signOut }}>
             {children}
         </AuthContext.Provider>
     );

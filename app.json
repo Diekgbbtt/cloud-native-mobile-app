@@ -1,17 +1,21 @@
 {
   "expo": {
-    "name": "social_media_app",
-    "slug": "social_media_app",
+    "name": "Bubble",
+    "slug": "bubble",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "socialmediaapp",
+    "scheme": "bubble",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "bundleIdentifier": "com.bubble.app",
+      "supportsTablet": true,
+      "googleServicesFile": "./mobile/config/google-oauth/ios/client_***REDACTED***.plist"
     },
     "android": {
+      "package": "com.bubble.app",
+      "googleServicesFile": "./mobile/config/google-oauth/android/client_secret_***REDACTED***.json",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -26,6 +30,7 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
+      "@react-native-google-signin/google-signin",
       "expo-router",
       [
         "expo-splash-screen",
@@ -39,7 +44,13 @@
           }
         }
       ],
-      "expo-font"
+      "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Bubble uses your location to show nearby events and personalize your experience."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

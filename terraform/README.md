@@ -47,6 +47,14 @@ The `environments/` directory contains one root module per deployment target:
 
 Each environment root module declares the AWS provider (pointing its service endpoints at `http://localhost:4566`) and composes the required infrastructure modules.
 
+The `dev/` environment also contains environment-specific Terraform files that are not part of any shared module:
+
+| File | Responsibility |
+|---|---|
+| `main.tf` | Provider, ECS cluster, Docker image builds, module orchestration (including the `google_auth_lambda` module call) |
+| `seed.tf` | DynamoDB seeding and Cognito test user provisioning |
+| `frontend_env_sync.tf` | Writes `.env.local` for the frontend after apply |
+
 ### 2.2 Modules
 
 Reusable infrastructure components live under `modules/`:
@@ -56,7 +64,25 @@ Reusable infrastructure components live under `modules/`:
 | `dynamodb/` | DynamoDB table definitions (Users, SocialGraph, Events, Content, Chat) |
 | `apigateway/` | REST API Gateway, resources, methods, and integrations |
 | `cognito/` | User Pool, App Client, and API Gateway authorizer |
-| `microservices/` | Microservice infrastructure (in progress) |
+| `media_storage/` | S3 buckets with CORS and public-read policies |
+| `microservices/` | Microservice infrastructure (ECS task + service per domain) |
+| `google_auth_lambda/` | Google OAuth token-exchange Lambda (`POST /auth/google`) and its API Gateway wiring |
+
+---
+
+## 2.3 Google Auth Lambda (module)
+
+`terraform/modules/google_auth_lambda/` is a reusable module that provisions a Lambda-backed public API route for Google OAuth token exchange. It is called from `terraform/environments/dev/main.tf` via `module "google_auth_lambda"`.
+
+- **Route**: `POST /auth/google` — public (no Cognito authorizer)
+- **Lambda**: `google_auth` (python3.11, handler `handler.lambda_handler`)
+- **Source**: `terraform/modules/google_auth_lambda/lambda/google_auth/handler.py` — bundled inside the module so it is usable from any environment
+- **Integration type**: `AWS_PROXY` — the Lambda receives the full API Gateway proxy event and returns a proxy response
+- **Auth flows**: The Lambda uses `AdminInitiateAuth` with `ADMIN_USER_PASSWORD_AUTH`, which requires `ALLOW_ADMIN_USER_PASSWORD_AUTH` to be in the Cognito app client `explicit_auth_flows`. This was added to the `cognito` module client as part of this feature.
+- **IAM**: `aws_iam_role.lambda_google_auth_role` with `AWSLambdaBasicExecutionRole` + inline policy granting `AdminCreateUser`, `AdminSetUserPassword`, `AdminInitiateAuth`, `AdminGetUser` on the Cognito user pool, and `PutItem`/`GetItem` on the `Users` DynamoDB table.
+- **Redeployment**: A separate `aws_api_gateway_deployment` and `aws_api_gateway_stage` are created inside the module. On first apply, the stage must be imported (see section 6.3). After that, subsequent applies work without intervention.
+- **LocalStack note**: The Lambda endpoint and IAM endpoint are both pointed at `http://localhost:4566` in the provider `endpoints` block. The Lambda itself reaches Cognito and DynamoDB via `http://host.docker.internal:4566` (from inside the Lambda execution environment, which runs as a container on the host machine).
+- **Dev bypass**: Pass `google_client_id = "dev-bypass"` to the module to skip Google JWKS signature verification during local development without a real Google token.
 
 ---
 
@@ -111,7 +137,7 @@ The seeding runs automatically on every `terraform apply` — the `null_resource
 |---|---|
 | `terraform init` | Downloads provider plugins and initialises the backend. Run once per environment or after adding a new module. |
 | `terraform plan` | Computes and displays the diff between the current state and the desired configuration. No changes are applied. |
-| `terraform apply` | Applies the planned changes to the target infrastructure. Also unconditionally re-runs the seed provisioner. |
+| `terraform apply` | Applies the planned changes to the target infrastructure. Also unconditionally re-runs the seed provisioner and regenerates `.env.local` with the current machine's LAN IP. |
 
 ### 5.2 Deploying Each Environment
 
@@ -133,7 +159,7 @@ terraform plan
 terraform apply
 ``` 
 
-> **Reminder:** mock data is seeded on **every `terraform apply`** due to the `timestamp()` trigger on the seed resource. This ensures the DynamoDB tables are always populated with fresh fixture data after any infrastructure change.
+> **Reminder:** mock data is seeded on **every `terraform apply`** due to the `timestamp()` trigger on the seed resource. This ensures the DynamoDB tables are always populated with fresh fixture data after any infrastructure change. The frontend `.env.local` is also regenerated on every apply — the `always_run = timestamp()` trigger on `null_resource.sync_frontend_env` ensures the detected LAN IP is always current. If you switch networks between applies, the next `terraform apply` will update the URLs automatically.
 
 ---
 
@@ -171,7 +197,63 @@ The script runs `terraform apply` automatically, then executes 15 assertion sect
 
 > **Note on AWS CLI**: All AWS resource inspection in the test script uses `docker exec localstack-main awslocal <command>`. The host machine does not need the AWS CLI installed.
 
-### 6.2 Module Config Tests (no LocalStack required)
+### 6.2 Frontend Env Sync Test (requires LocalStack running + terraform applied)
+
+A focused test suite that validates the `sync-frontend-env.sh` LAN IP detection and path-based URL generation introduced in `frontend_env_sync.tf`.
+
+```bash
+bash terraform/environments/dev/tests/test_frontend_env_sync.sh
+```
+
+The script performs `terraform apply` twice (to verify the `always_run = timestamp()` trigger fires on every apply), then asserts 33 conditions across 6 run blocks:
+
+| Run Block | Covers |
+|---|---|
+| `env_file_exists` | `.env.local` is written and non-empty after apply |
+| `lan_ip_is_non_localhost` | `EXPO_PUBLIC_LAN_HOST` is a LAN IP (192.168.x.x / 10.x.x.x), not `localhost` or `127.0.0.1` |
+| `api_base_url_path_based_format` | `EXPO_PUBLIC_API_BASE_URL` uses `http://<LAN_IP>:4566/restapis/<api_id>/<stage>/_user_request_` format |
+| `cognito_auth_endpoint_uses_lan_ip` | `EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT` is `http://<LAN_IP>:4566`, not `localhost` |
+| `cognito_ids_match_terraform_outputs` | `COGNITO_CLIENT_ID` and `COGNITO_USER_POOL_ID` match `terraform output` values |
+| `required_env_vars_all_present` | All 10 expected `EXPO_PUBLIC_*` keys are present and non-empty |
+| `always_run_trigger_causes_resync_on_second_apply` | `null_resource.sync_frontend_env` fires on a second apply even when no Cognito/API Gateway values changed |
+| `api_gateway_reachable_via_localhost_path_url` | REST API ID extracted from `.env.local` reaches API Gateway at `localhost:4566` and returns 401 (authorizer active) |
+
+**Note on LAN IP reachability**: `EXPO_PUBLIC_API_BASE_URL` and `EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT` use the machine's LAN IP (e.g. `192.168.1.27`) so physical mobile devices on the same Wi-Fi network can reach LocalStack. From the host machine itself, LocalStack is only accessible via `localhost:4566` (published as `127.0.0.1:4566` in Docker). The test suite validates the URL structure using `localhost:4566` for actual HTTP calls.
+
+### 6.3 Google Auth Lambda Test (requires LocalStack running + terraform applied)
+
+A focused test suite that validates the Google Auth Lambda and Cognito `ALLOW_ADMIN_USER_PASSWORD_AUTH` changes.
+
+```bash
+bash terraform/environments/dev/tests/test_google_auth_lambda.sh
+```
+
+The script does not run `terraform apply` — it must be run after a successful apply. It asserts 37 conditions across 8 run blocks:
+
+| Run Block | Covers |
+|---|---|
+| `A: lambda_existence` | Lambda `google_auth` exists, runtime `python3.11`, handler `handler.lambda_handler`, state `Active`, env vars `COGNITO_USER_POOL_ID`/`COGNITO_CLIENT_ID` match Terraform outputs, `DYNAMODB_ENDPOINT` uses `host.docker.internal` |
+| `B: apigateway_auth_google_resource` | `/auth` and `/auth/google` resources exist in API Gateway, POST method has `authorization=NONE`, integration type is `AWS_PROXY`, URI references `google_auth` Lambda |
+| `C: cognito_auth_flows` | `ALLOW_ADMIN_USER_PASSWORD_AUTH` present, all 3 prior flows still present, exactly 4 flows total (no extras) |
+| `D: seeded_test_user_cognito_auth` | Seeded test user authenticates via `USER_PASSWORD_AUTH` — AccessToken, IdToken, RefreshToken, TokenType=Bearer all present |
+| `E: lambda_direct_invocation` | Lambda returns 400 for missing `idToken`, 401 for structurally valid JWT with wrong audience (confirms token verification path), CORS header `Access-Control-Allow-Origin: *` present |
+| `F: apigw_route_reachability` | End-to-end HTTP POST to `/auth/google` via API Gateway path URL returns 400 (Lambda body guard) and 401 (token validation); error body confirms Lambda origin not Cognito authorizer |
+| `G: guard_protected_routes_unchanged` | Protected routes `/feed/main` and `/user/profile` still return 401 without token; `/user/register` is still publicly accessible |
+| `H: cognito_admin_initiate_auth_integration` | `AdminInitiateAuth` with `ADMIN_USER_PASSWORD_AUTH` returns AccessToken and IdToken; IdToken accepted by Cognito authorizer on protected route |
+
+**Prerequisites**: LocalStack Pro container named `localstack-main` must be running. `terraform apply` must have completed successfully in `terraform/environments/dev`.
+
+**Operational note — LocalStack token type behaviour**: The Cognito authorizer in this LocalStack setup accepts the IdToken (not the AccessToken) on protected API Gateway routes. This differs from standard real-AWS behaviour. Run blocks D and H assert with IdToken accordingly. See cognito/README.md section 5.4 for the documented note.
+
+**Operational note — `aws_api_gateway_stage` conflict on first apply**: The `google_auth_lambda` module creates its own `aws_api_gateway_stage` for the `api` stage. On the first apply after adding the module, this conflicts with the `apigateway` module's stage. Import the existing stage, then re-apply:
+```bash
+REST_API_ID=$(terraform output -raw api_gateway_url | grep -oP 'restapis/\K[^/]+')
+terraform import module.google_auth_lambda.aws_api_gateway_stage.google_auth_stage "$REST_API_ID/api"
+terraform apply
+```
+After the import, subsequent applies work without intervention.
+
+### 6.4 Module Config Tests (no LocalStack required)
 
 Each module has a `.tftest.hcl` file asserting plan-time configuration contracts. Requires Terraform 1.6+.
 

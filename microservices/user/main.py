@@ -30,6 +30,9 @@ class RegisterRequest(BaseModel):
     profile_picture_url: str
     phone: str
     created_at: str | None = None
+    first_name: str = ""
+    last_name: str = ""
+    is_verified: bool = False
 
 
 class ProfileMediaUploadUrlRequest(BaseModel):
@@ -109,6 +112,9 @@ def register(req: RegisterRequest):
         "profile_picture_url": _normalize_media_url(req.profile_picture_url),
         "phone": req.phone,
         "created_at": created_at,
+        "first_name": req.first_name,
+        "last_name": req.last_name,
+        "is_verified": req.is_verified,
     }
 
     users_table.put_item(Item=item)

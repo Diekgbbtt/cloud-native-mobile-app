@@ -113,6 +113,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 | GET | `/event/details` | Cognito | `Authorization: Bearer <token>` | Query: `event_id` | `http://host.docker.internal:3004/event/details` |
 | POST | `/chat/send` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "chat_id": string, "sender": string, "text": string }` | `http://host.docker.internal:3005/chat/send` |
 | GET | `/chat/history` | Cognito | `Authorization: Bearer <token>` | Query: `chat_id` | `http://host.docker.internal:3005/chat/history` |
+| POST | `/auth/google` | None | `Content-Type: application/json` | Body: `{ "idToken": string }` | Lambda `google_auth` (AWS_PROXY) — defined in `terraform/environments/dev/google_auth_lambda.tf`, not in this module |
 
 ## 3) Interface Agreements
 
@@ -124,6 +125,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 - Auth enforcement:
 	- `POST /user/register`: `NONE`
 	- `POST /user/media/profile-upload-url`: `NONE`
+	- `POST /auth/google`: `NONE` (Lambda AWS_PROXY, defined in dev environment)
 	- all others: `COGNITO_USER_POOLS` via header `Authorization`
 - Request payload behavior: pass-through JSON for POST routes
 - Response behavior: pass-through service response/status

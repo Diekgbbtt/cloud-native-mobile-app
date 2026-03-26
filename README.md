@@ -23,6 +23,7 @@ docker run --rm -it \
   -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
   -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
   -e MAIN_DOCKER_NETWORK=localstack-net \
+  -e EXTRA_CORS_ALLOWED_ORIGINS=http://localhost:8081 \
   --name localstack-main \
   -v /var/run/docker.sock:/var/run/docker.sock \
   localstack/localstack-pro
@@ -53,11 +54,37 @@ terraform apply --auto-approve
 npm install
 npm start --clear
 
-# You can login into the app with following details: 
+# You can login into the app with following details:
 username : test.user@example.com
 password : TestPass123A
-   
+
 ```
+
+## Auth flow
+
+The app supports two sign-in methods on the login screen:
+
+### Username / password (Cognito)
+Standard `USER_PASSWORD_AUTH` flow via the Cognito SDK. If the account is unconfirmed (LocalStack dev accounts), a verification prompt is shown.
+
+### Google Sign-In
+Tapping "Continue with Google" calls `GoogleSignin.signIn()` (via `@react-native-google-signin/google-signin`), obtains a Google `idToken`, then requests foreground location permission via `expo-location`. If granted, the device's `latitude` and `longitude` are collected at `Accuracy.Balanced`; if denied or unavailable, both default to `0`. The app then POSTs `{ idToken, location_lat, location_lon }` to `POST /auth/google` on the API Gateway. The Lambda exchanges the Google token for Cognito tokens, creates or updates the user profile with the provided coordinates, and returns an enriched response containing Cognito tokens (`AccessToken`, `IdToken`, `RefreshToken`) plus profile fields (`user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_verified`). The app stores all fields in the `user` state, so all subsequent authenticated API calls work identically.
+
+Google Sign-In requires a development build (`npx expo run:ios` / `npx expo run:android`). It will not work in Expo Go because the native Google Sign-In SDK must be compiled into the app.
+
+**Expo Go guard:** The app detects its run context via `Constants.appOwnership` (from `expo-constants`). When `appOwnership === 'expo'` (Expo Go), the "Continue with Google" button and the OR divider are hidden entirely — only username/password login is shown. When running as a native build (`appOwnership` is `null` or `'standalone'`), both sign-in methods are available.
+
+**Two operational modes:**
+
+| Mode | Command | Google Sign-In | Use case |
+|---|---|---|---|
+| Native build (local emulator) | `npx expo run:ios` or `npx expo run:android` | Available | Development on Mac with iOS Simulator / Android Emulator |
+| Expo Go (external device via QR) | `npx expo start` → scan QR | Hidden | Testing on a physical device without recompiling |
+
+After the first `npx expo run:ios`/`npx expo run:android`, subsequent JS-only changes only need `npx expo start` — the native binary stays installed on the emulator and fast refresh handles JS updates.
+
+**Env vars used:**
+- `EXPO_PUBLIC_API_BASE_URL` — base URL for the `/auth/google` Lambda endpoint (auto-populated by `terraform apply`)
 
 
 
