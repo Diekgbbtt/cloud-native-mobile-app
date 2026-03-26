@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
+import * as ImagePicker from 'expo-image-picker';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -34,6 +35,24 @@ export default function SignUpScreen() {
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState('');
 
+    const [agreed, setAgreed] = useState(false);
+    const [showTermsModal, setShowTermsModal] = useState(false);
+    const [visibility, setVisibility] = useState<'private' | 'public'>('private');
+    const [image, setImage] = useState<string | null>(null);
+
+    const pickImage = async () => {
+        const result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            allowsEditing: true,
+            aspect: [1, 1],
+            quality: 0.7,
+        });
+
+        if (!result.canceled) {
+            setImage(result.assets[0].uri);
+        }
+    };
+
     // Password strength check
     const getPasswordStrength = () => {
         let strength = 0;
@@ -44,7 +63,15 @@ export default function SignUpScreen() {
     };
 
     const passwordStrength = getPasswordStrength();
-    const isFormValid = username && firstName && surname && email && dob && password && passwordStrength === 3;
+    const isFormValid =
+        username &&
+        firstName &&
+        surname &&
+        email &&
+        dob &&
+        password &&
+        passwordStrength === 3 &&
+        agreed;
 
     const handleSignUp = async () => {
         setError('');
@@ -158,6 +185,44 @@ export default function SignUpScreen() {
                             />
                         </View>
 
+                        {/* IMAGE UPLOAD */}
+                        <TouchableOpacity style={styles.imagePicker} onPress={pickImage}>
+                            <Ionicons name="image-outline" size={22} color={COLORS.white} />
+                            <Text style={styles.imageText}>
+                                {image ? 'IMAGE SELECTED' : 'UPLOAD PROFILE IMAGE'}
+                            </Text>
+                        </TouchableOpacity>
+
+                        <Text style={styles.sectionTitle}>PROFILE VISIBILITY</Text>
+
+                        <View style={styles.visibilityContainer}>
+                            <TouchableOpacity
+                                style={[styles.visibilityOption, visibility === 'private' && styles.selectedOption]}
+                                onPress={() => setVisibility('private')}
+                            >
+                                <Ionicons name="lock-closed" size={16} color={COLORS.white} />
+                                <Text style={styles.visibilityText}>PRIVATE</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[styles.visibilityOption, visibility === 'public' && styles.selectedOption]}
+                                onPress={() => setVisibility('public')}
+                            >
+                                <Ionicons name="globe-outline" size={16} color={COLORS.white} />
+                                <Text style={styles.visibilityText}>PUBLIC</Text>
+                            </TouchableOpacity>
+                        </View>
+
+                        <TouchableOpacity style={styles.checkboxRow} onPress={() => setAgreed(!agreed)}>
+                            <Ionicons name={agreed ? 'checkbox' : 'square-outline'} size={22} color={COLORS.white} />
+                            <Text style={styles.checkboxText}>
+                                I AGREE TO{" "}
+                                <Text style={styles.link} onPress={() => setShowTermsModal(true)}>
+                                    TERMS, PRIVACY & GDPR
+                                </Text>
+                            </Text>
+                        </TouchableOpacity>
+
                         {/* BRUTALIST PASSWORD SECTION */}
                         <View style={styles.fieldGroup}>
                             <View style={styles.labelRow}>
@@ -214,6 +279,66 @@ export default function SignUpScreen() {
                             <Text style={styles.loginLink}>LOGIN</Text>
                         </TouchableOpacity>
                     </View>
+
+                    <Modal visible={showTermsModal} animationType="slide" transparent>
+                        <View style={styles.modalOverlay}>
+                            <View style={styles.modalContent}>
+                                <Text style={styles.modalTitle}>Terms of Service, Privacy Policy & GDPR</Text>
+
+                                <ScrollView style={{ marginBottom: 20 }}>
+                                    <Text style={styles.modalText}>
+                                    <Text style={styles.highlight}>Terms of Service</Text>
+                                    {"\n"}{"\n"}1. Acceptance of Terms
+                                    {"\n"}By creating an account or using this application (“the App”), you agree to be bound by these Terms of Service. If you do not agree, you must not use the App.
+                                    {"\n"}{"\n"}2. User Responsibilities
+                                    {"\n"} - You must be 18+ and provide accurate information.
+                                    {"\n"} - You are responsible for your account and activity.
+                                    {"\n"} - You keep ownership of your content, but allow us to display it within the app.
+                                    {"\n"} - Do not post illegal, harmful, or abusive content.
+                                    {"\n"} - The app facilitates social interactions and events, but we are not responsible for user behavior or real-world outcomes.
+                                    {"\n"} - We may suspend or terminate accounts that violate these rules.
+                                    {"\n"} - The service is provided “as is” without guarantees.
+
+                                    {"\n\n"}<Text style={styles.highlight}>Privacy Policy</Text>
+                                    {"\n"}{"\n"}1. Information We Collect
+                                    {"\n"} - Personal info (name, email) when you sign up.
+                                    {"\n"} - Profile content you create.
+                                    {"\n"} - Usage data (interactions, device info).
+                                    {"\n"} - Location data if enabled.
+                                    {"\n"}{"\n"}2. How We Use Your Data
+                                    {"\n"} - Run and improve the app
+                                    {"\n"} - Personalize your feed and newsletter
+                                    {"\n"} - Enable event discovery
+                                    {"\n"} - Messages are protected with end-to-end encryption. 
+                                    {"\n"} - We only use limited metadata (e.g. timestamps, interactions).
+                                    {"\n"} - We do not sell your personal data.
+                                    {"\n"} - Data is stored only as long as needed (e.g. posts 24h, chats up to 30 days).
+                                    {"\n"} - You can request access, correction, or deletion of your data.
+
+                                    {"\n\n"}<Text style={styles.highlight}>GDPR Compliance</Text>
+
+                                    {"\n"}{"\n"}Under the General Data Protection Regulation, you have the right to:
+                                    {"\n"} - Access your data
+                                    {"\n"} - Correct or delete your data
+                                    {"\n"} - Restrict or object to processing
+                                    {"\n"} - Request a copy of your data
+                                    {"\n"}{"\n"}We process data based on:
+                                    {"\n"} - Your consent
+                                    {"\n"} - Providing the service
+                                    {"\n"} - Legitimate app functionality
+                                    {"\n"}{"\n"}We apply:
+                                    {"\n"} - Data minimization
+                                    {"\n"} - Encryption (including messages)
+                                    {"\n"} - Secure systems
+                                    </Text>
+                                </ScrollView>
+
+                                <TouchableOpacity onPress={() => setShowTermsModal(false)} style={styles.closeButton}>
+                                    <Text style={styles.closeButtonText}>CLOSE</Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    </Modal>
 
                 </ScrollView>
             </KeyboardAvoidingView>
@@ -404,4 +529,111 @@ const styles = StyleSheet.create({
         letterSpacing: 1,
         textDecorationLine: 'underline'
     },
+
+    imagePicker: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginBottom: 20,
+    },
+    imageText: {
+        color: COLORS.white,
+        fontSize: 12,
+        fontWeight: '900',
+    },
+
+    sectionTitle: {
+        color: COLORS.white,
+        fontWeight: '900',
+        marginBottom: 10,
+    },
+
+    visibilityContainer: {
+        flexDirection: 'row',
+        gap: 10,
+        marginBottom: 20,
+    },
+
+    visibilityOption: {
+        flex: 1,
+        padding: 12,
+        borderRadius: 12,
+        backgroundColor: COLORS.cardDark,
+        alignItems: 'center',
+        flexDirection: 'row',
+        justifyContent: 'center',
+        gap: 6,
+    },
+
+    selectedOption: {
+        backgroundColor: COLORS.purple,
+    },
+
+    visibilityText: {
+        color: COLORS.white,
+        fontSize: 11,
+        fontWeight: '900',
+    },
+
+    checkboxRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginBottom: 20,
+    },
+
+    checkboxText: {
+        color: COLORS.lightText,
+        fontSize: 11,
+        fontWeight: '900',
+        flex: 1,
+    },
+
+    link: {
+        color: COLORS.purple,
+        textDecorationLine: 'underline',
+    },
+
+    highlight: {fontWeight: 'bold',color: '#0de9d3', fontSize: 20},
+
+    modalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.8)',
+        justifyContent: 'center',
+        padding: 20,
+    },
+
+    modalContent: {
+        backgroundColor: COLORS.cardDark,
+        borderRadius: 20,
+        padding: 20,
+        maxHeight: '80%',
+    },
+
+    modalTitle: {
+        color: COLORS.white,
+        fontSize: 18,
+        fontWeight: '900',
+        marginBottom: 10,
+    },
+
+    modalText: {
+        color: COLORS.lightText,
+        fontSize: 13,
+        lineHeight: 20,
+    },
+
+    closeButton: {
+        backgroundColor: COLORS.purple,
+        padding: 14,
+        borderRadius: 12,
+        alignItems: 'center',
+        marginTop: 10,
+    },
+
+    closeButtonText: {
+        color: COLORS.background,
+        fontWeight: '900',
+    }
 });
+
