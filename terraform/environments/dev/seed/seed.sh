@@ -43,6 +43,14 @@ aws s3api put-object \
   --content-type image/jpeg \
   --region eu-west-3 >/dev/null
 
+aws s3api put-object \
+  --endpoint-url $ENDPOINT \
+  --bucket dailypost-media \
+  --key 100/sample-post.jpg \
+  --body "$EMPTY_FILE" \
+  --content-type image/jpeg \
+  --region eu-west-3 >/dev/null
+
 seed_table () {
   TABLE=$1
   FILE=$2
@@ -63,5 +71,7 @@ seed_table SocialGraph /seed/data/friendships.json
 seed_table Events /seed/data/events.json
 seed_table Content /seed/data/dailyplans.json
 seed_table Chat /seed/data/chats.json
+seed_table DailyPosts /seed/data/dailyposts.json
+seed_table DailyPosts /seed/data/dailypost_deliveries.json
 
 echo "Seeding completed"

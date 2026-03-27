@@ -1,7 +1,18 @@
-import React, { useState } from 'react';
-import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, Platform, RefreshControl } from 'react-native';
+import { useEffect, useState } from 'react';
+import {
+    View,
+    Text,
+    ScrollView,
+    Image,
+    StyleSheet,
+    TouchableOpacity,
+    Platform,
+    RefreshControl,
+    ActivityIndicator,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useAuth } from '@/app/context/AuthContext';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -19,12 +30,38 @@ const COLORS = {
     black: '#000000',
 };
 
+const DAILYPOST_DIRECT = 'http://localhost:3006';
+
+// ==========================================
+// TYPES
+// ==========================================
+
+interface DailyPostEvent {
+    event_id: string;
+    title: string;
+    description?: string;
+    start_time: string;
+}
+
+interface DeliveredPost {
+    post_id: string;
+    sender_id: string;
+    post: string;
+    media_url?: string;
+    media_type?: string;
+    events: DailyPostEvent[];
+    created_at: string;
+    delivered_at: string;
+}
+
 // ==========================================
 // FEED COMPONENTS
 // ==========================================
 
 const FeedHeader = ({ toggleTest }: { toggleTest: () => void }) => {
-    const today = new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase();
+    const today = new Date()
+        .toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+        .toUpperCase();
     return (
         <TouchableOpacity activeOpacity={1} onLongPress={toggleTest} style={styles.headerContainer}>
             <View style={styles.issueRow}>
@@ -50,9 +87,17 @@ const SpontaneousEvent = () => (
                     COFFEE AT BLUE BOTTLE IN 15 MINS.
                 </Text>
                 <View style={styles.attendeeRow}>
-                    <Image source={{ uri: 'https://i.pravatar.cc/150?img=11' }} style={[styles.avatarMini, { borderColor: COLORS.background }]} />
-                    <Image source={{ uri: 'https://i.pravatar.cc/150?img=5' }} style={[styles.avatarMini, { borderColor: COLORS.background, marginLeft: -10 }]} />
-                    <Text style={[styles.authorName, { color: COLORS.background, marginLeft: 8 }]}>MARCUS & CHLOE ARE GOING</Text>
+                    <Image
+                        source={{ uri: 'https://i.pravatar.cc/150?img=11' }}
+                        style={[styles.avatarMini, { borderColor: COLORS.background }]}
+                    />
+                    <Image
+                        source={{ uri: 'https://i.pravatar.cc/150?img=5' }}
+                        style={[styles.avatarMini, { borderColor: COLORS.background, marginLeft: -10 }]}
+                    />
+                    <Text style={[styles.authorName, { color: COLORS.background, marginLeft: 8 }]}>
+                        MARCUS & CHLOE ARE GOING
+                    </Text>
                 </View>
                 <View style={styles.actionRow}>
                     <TouchableOpacity style={styles.joinButton}>
@@ -67,52 +112,166 @@ const SpontaneousEvent = () => (
     </View>
 );
 
-// 2. The Daily Newsletter (LOCKED IF NOT POSTED)
-const NewsletterRecap = ({ hasPostedToday, router }: { hasPostedToday: boolean, router: any }) => (
-    <View style={styles.blockWrapper}>
-        {/* Dim the card and disable clicks if locked */}
-        <View 
-            style={[
-                styles.darkCard, 
-                { backgroundColor: COLORS.offWhite, borderColor: COLORS.offWhite },
-                !hasPostedToday && { opacity: 0.15 }
-            ]}
-            pointerEvents={!hasPostedToday ? 'none' : 'auto'}
-        >
-            <View style={styles.postContent}>
-                <Text style={styles.newsletterCategory}>RECAP // LAST NIGHT</Text>
-                <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 28 }]}>
-                    SARAH'S ROOFTOP DINNER WAS A SUCCESS.
-                </Text>
-                <Text style={styles.articleBody}>
-                    6 people from the circle attended. Photos have been logged below. Marcus spilled wine on the rug. Standard protocols were followed.
-                </Text>
-                <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
-                    <Text style={[styles.authorName, { color: COLORS.black }]}>AUTHOR // SYSTEM GEN</Text>
-                </View>
-            </View>
-        </View>
+// 2. Delivered Daily Posts — replaces the static newsletter recap
+function DailyPostsFeed({
+    hasPostedToday,
+    router,
+    userId,
+}: {
+    hasPostedToday: boolean;
+    router: any;
+    userId: string;
+}) {
+    const [posts, setPosts] = useState<DeliveredPost[]>([]);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
-        {/* INLINE LOCK OVERLAY (Only covers this block) */}
-        {!hasPostedToday && (
-            <View style={styles.inlineLockOverlay}>
-                <View style={styles.inlineLockBox}>
-                    <Ionicons name="eye-off" size={36} color={COLORS.purple} style={{ marginBottom: 10 }} />
-                    <Text style={styles.inlineLockTitle}>VISION / OBSCURED</Text>
-                    <Text style={styles.inlineLockSubtitle}>
-                        CONTRIBUTE TO THE NETWORK TO UNLOCK THE DAILY RECAP.
-                    </Text>
-                    <TouchableOpacity 
-                        style={styles.inlineUnlockButton} 
-                        onPress={() => router.push('/create-post')}
-                    >
-                        <Text style={styles.inlineUnlockText}>UPLOAD UPDATE</Text>
-                    </TouchableOpacity>
+    async function load() {
+        setError(null);
+        setLoading(true);
+        try {
+            const res = await fetch(`${DAILYPOST_DIRECT}/dailypost/feed?user_id=${userId}`);
+            if (!res.ok) throw new Error(`Status ${res.status}`);
+            const data = await res.json();
+            setPosts(data.items as DeliveredPost[]);
+        } catch {
+            setError('Service unavailable');
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    useEffect(() => {
+        if (hasPostedToday) load();
+    }, [hasPostedToday, userId]);
+
+    if (!hasPostedToday) {
+        return (
+            <View style={styles.blockWrapper}>
+                <View
+                    style={[
+                        styles.darkCard,
+                        { backgroundColor: COLORS.offWhite, borderColor: COLORS.offWhite, opacity: 0.15 },
+                    ]}
+                    pointerEvents="none"
+                >
+                    <View style={styles.postContent}>
+                        <Text style={styles.newsletterCategory}>RECAP // MORNING DISPATCH</Text>
+                        <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 28 }]}>
+                            YOUR CIRCLE'S DAILY POSTS ARRIVE AT 8:30 AM.
+                        </Text>
+                        <Text style={styles.articleBody}>
+                            Post your daily update to unlock this morning's dispatches from your inner circle.
+                        </Text>
+                    </View>
+                </View>
+                <View style={styles.inlineLockOverlay}>
+                    <View style={styles.inlineLockBox}>
+                        <Ionicons name="eye-off" size={36} color={COLORS.purple} style={{ marginBottom: 10 }} />
+                        <Text style={styles.inlineLockTitle}>VISION / OBSCURED</Text>
+                        <Text style={styles.inlineLockSubtitle}>
+                            CONTRIBUTE TO THE NETWORK TO UNLOCK THE DAILY RECAP.
+                        </Text>
+                        <TouchableOpacity
+                            style={styles.inlineUnlockButton}
+                            onPress={() => router.push('/create-post')}
+                        >
+                            <Text style={styles.inlineUnlockText}>UPLOAD UPDATE</Text>
+                        </TouchableOpacity>
+                    </View>
                 </View>
             </View>
-        )}
-    </View>
-);
+        );
+    }
+
+    if (loading) {
+        return (
+            <View style={styles.blockWrapper}>
+                <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 40 }} />
+            </View>
+        );
+    }
+
+    if (error) {
+        return (
+            <View style={styles.blockWrapper}>
+                <View style={[styles.darkCard, { padding: 24 }]}>
+                    <Text style={[styles.newsletterCategory, { color: COLORS.red }]}>
+                        DISPATCH // ERROR
+                    </Text>
+                    <Text style={[styles.headlineText, { fontSize: 18 }]}>
+                        COULD NOT LOAD MORNING POSTS.
+                    </Text>
+                </View>
+            </View>
+        );
+    }
+
+    if (posts.length === 0) {
+        return (
+            <View style={styles.blockWrapper}>
+                <View style={[styles.darkCard, { padding: 24 }]}>
+                    <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
+                    <Text style={[styles.headlineText, { fontSize: 20 }]}>
+                        NO DISPATCHES YET TODAY.
+                    </Text>
+                    <Text style={styles.articleBody}>
+                        Ask your friends to share their daily post with you.
+                    </Text>
+                </View>
+            </View>
+        );
+    }
+
+    return (
+        <>
+            {posts.map((item) => (
+                <View key={item.post_id} style={styles.blockWrapper}>
+                    <View style={[styles.darkCard, { backgroundColor: COLORS.offWhite }]}>
+                        {item.media_url && (
+                            <Image source={{ uri: item.media_url }} style={styles.postImage} />
+                        )}
+                        <View style={styles.postContent}>
+                            <Text style={styles.newsletterCategory}>
+                                DISPATCH // FROM {item.sender_id}
+                            </Text>
+                            <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
+                                {item.post.toUpperCase()}
+                            </Text>
+                            {item.events && item.events.length > 0 && (
+                                <View style={styles.eventsBlock}>
+                                    <Text style={styles.eventsLabel}>EVENTS TODAY</Text>
+                                    {item.events.map((ev, idx) => (
+                                        <View key={idx} style={styles.eventRow}>
+                                            <Ionicons name="flash-outline" size={12} color={COLORS.purple} />
+                                            <Text style={styles.eventTitle}>{ev.title.toUpperCase()}</Text>
+                                            <Text style={styles.eventTime}>
+                                                {new Date(ev.start_time).toLocaleTimeString('en-US', {
+                                                    hour: '2-digit',
+                                                    minute: '2-digit',
+                                                })}
+                                            </Text>
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+                            <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
+                                <Text style={[styles.authorName, { color: COLORS.black }]}>
+                                    DELIVERED //
+                                    {' '}
+                                    {new Date(item.delivered_at).toLocaleDateString('en-US', {
+                                        month: 'short',
+                                        day: 'numeric',
+                                    }).toUpperCase()}
+                                </Text>
+                            </View>
+                        </View>
+                    </View>
+                </View>
+            ))}
+        </>
+    );
+}
 
 // 3. Standard Friend Post (ALWAYS VISIBLE)
 const FriendPost = () => {
@@ -120,7 +279,10 @@ const FriendPost = () => {
     return (
         <View style={styles.blockWrapper}>
             <View style={styles.darkCard}>
-                <Image source={{ uri: 'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?q=80&w=800' }} style={styles.postImage} />
+                <Image
+                    source={{ uri: 'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?q=80&w=800' }}
+                    style={styles.postImage}
+                />
                 <View style={styles.postContent}>
                     <View style={styles.bylineRow}>
                         <Image source={{ uri: 'https://i.pravatar.cc/150?img=9' }} style={styles.avatarMini} />
@@ -130,7 +292,11 @@ const FriendPost = () => {
                     <Text style={styles.headlineText}>MORNING READS BEFORE THE STUDIO.</Text>
                     <View style={styles.editorialActions}>
                         <TouchableOpacity onPress={() => setLiked(!liked)} style={styles.actionPill}>
-                            <Ionicons name={liked ? "heart" : "heart-outline"} size={22} color={liked ? COLORS.red : COLORS.lightText} />
+                            <Ionicons
+                                name={liked ? 'heart' : 'heart-outline'}
+                                size={22}
+                                color={liked ? COLORS.red : COLORS.lightText}
+                            />
                         </TouchableOpacity>
                         <TouchableOpacity style={styles.actionPill}>
                             <Ionicons name="chatbubble-outline" size={20} color={COLORS.lightText} />
@@ -147,10 +313,11 @@ const FriendPost = () => {
 // ==========================================
 export default function Feed() {
     const router = useRouter();
+    const { user } = useAuth();
     const [refreshing, setRefreshing] = useState(false);
-    
-    // STATE: Anti-Lurker Mechanic
     const [hasPostedToday, setHasPostedToday] = useState(false);
+
+    const userId = (user as any)?.userId || (user as any)?.sub || '999';
 
     const onRefresh = () => {
         setRefreshing(true);
@@ -159,21 +326,26 @@ export default function Feed() {
 
     return (
         <View style={styles.container}>
-            {/* Scroll is always enabled now because we only lock a specific component */}
             <ScrollView
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}
-                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.purple} />}
+                refreshControl={
+                    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.purple} />
+                }
             >
                 {/* Developer Trick: Long press the header to test locking/unlocking the newsletter! */}
                 <FeedHeader toggleTest={() => setHasPostedToday(!hasPostedToday)} />
-                
+
                 {/* Pings are urgent, ALWAYS visible */}
                 <SpontaneousEvent />
-                
-                {/* The Newsletter is the "Reward", locked if lurker */}
-                <NewsletterRecap hasPostedToday={hasPostedToday} router={router} />
-                
+
+                {/* Morning dispatch: locked until user has posted, then shows delivered daily posts */}
+                <DailyPostsFeed
+                    hasPostedToday={hasPostedToday}
+                    router={router}
+                    userId={userId}
+                />
+
                 {/* Friend posts remain visible */}
                 <FriendPost />
 
@@ -184,12 +356,18 @@ export default function Feed() {
 
             {/* FLOATING CONTROL DECK (Always visible so they can actually post) */}
             <View style={styles.floatingDeck}>
-                <TouchableOpacity style={styles.deckButtonOutline} onPress={() => router.push('/create-post')}>
+                <TouchableOpacity
+                    style={styles.deckButtonOutline}
+                    onPress={() => router.push('/create-post')}
+                >
                     <Ionicons name="document-text" size={18} color={COLORS.white} />
                     <Text style={styles.deckButtonText}>POST</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.deckButtonSolid} onPress={() => router.push('/create-event')}>
+                <TouchableOpacity
+                    style={styles.deckButtonSolid}
+                    onPress={() => router.push('/create-event')}
+                >
                     <Ionicons name="flash" size={18} color={COLORS.background} />
                     <Text style={styles.deckButtonTextSolid}>PING (EVENT)</Text>
                 </TouchableOpacity>
@@ -206,21 +384,46 @@ const styles = StyleSheet.create({
     scrollContent: { paddingTop: 10, paddingBottom: 140 },
 
     headerContainer: { paddingHorizontal: 20, marginBottom: 30, alignItems: 'flex-start' },
-    issueRow: { borderWidth: 2, borderColor: COLORS.purple, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginBottom: 15 },
+    issueRow: {
+        borderWidth: 2,
+        borderColor: COLORS.purple,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 12,
+        marginBottom: 15,
+    },
     issueText: { color: COLORS.purple, fontSize: 10, fontWeight: '900', letterSpacing: 2 },
     mainTitle: { fontSize: 56, fontWeight: '900', color: COLORS.white, letterSpacing: -2 },
-    titleHighlight: { fontSize: 56, fontWeight: '900', color: COLORS.lightText, letterSpacing: -2, marginTop: -15 },
-    headerDivider: { height: 4, backgroundColor: COLORS.white, marginTop: 20, width: '100%', borderRadius: 2 },
+    titleHighlight: {
+        fontSize: 56,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: -2,
+        marginTop: -15,
+    },
+    headerDivider: {
+        height: 4,
+        backgroundColor: COLORS.white,
+        marginTop: 20,
+        width: '100%',
+        borderRadius: 2,
+    },
 
     blockWrapper: { paddingHorizontal: 16, marginBottom: 30, position: 'relative' },
-    darkCard: { borderRadius: 24, backgroundColor: COLORS.cardDark, overflow: 'hidden', borderWidth: 2, borderColor: COLORS.borderColor },
-    
+    darkCard: {
+        borderRadius: 24,
+        backgroundColor: COLORS.cardDark,
+        overflow: 'hidden',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+
     // --- INLINE ANTI-LURKER LOCK ---
     inlineLockOverlay: {
         ...StyleSheet.absoluteFillObject,
         justifyContent: 'center',
         alignItems: 'center',
-        paddingHorizontal: 30, // Keeps it nicely padded inside the card area
+        paddingHorizontal: 30,
         zIndex: 10,
     },
     inlineLockBox: {
@@ -263,36 +466,157 @@ const styles = StyleSheet.create({
         letterSpacing: 1.5,
     },
 
+    // --- EVENTS BLOCK ---
+    eventsBlock: {
+        marginTop: 12,
+        marginBottom: 12,
+        gap: 6,
+    },
+    eventsLabel: {
+        color: COLORS.greyText,
+        fontSize: 10,
+        fontWeight: '900',
+        letterSpacing: 2,
+        marginBottom: 4,
+    },
+    eventRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    eventTitle: {
+        flex: 1,
+        color: COLORS.black,
+        fontSize: 12,
+        fontWeight: '800',
+        letterSpacing: 0.5,
+    },
+    eventTime: { color: COLORS.greyText, fontSize: 11, fontWeight: '700', letterSpacing: 1 },
+
     // --- SHARED COMPONENT STYLES ---
-    urgentHeader: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 2, borderBottomColor: COLORS.background, padding: 16 },
-    blinkingDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: COLORS.background, marginRight: 10 },
+    urgentHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderBottomWidth: 2,
+        borderBottomColor: COLORS.background,
+        padding: 16,
+    },
+    blinkingDot: {
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        backgroundColor: COLORS.background,
+        marginRight: 10,
+    },
     urgentHeaderText: { color: COLORS.background, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
     spontaneousContent: { padding: 24 },
     attendeeRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 24 },
     actionRow: { flexDirection: 'row', gap: 12 },
-    joinButton: { flex: 1, backgroundColor: COLORS.background, paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
+    joinButton: {
+        flex: 1,
+        backgroundColor: COLORS.background,
+        paddingVertical: 16,
+        borderRadius: 16,
+        alignItems: 'center',
+    },
     joinButtonText: { color: COLORS.purple, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
-    declineButton: { flex: 1, borderWidth: 2, borderColor: COLORS.background, paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
+    declineButton: {
+        flex: 1,
+        borderWidth: 2,
+        borderColor: COLORS.background,
+        paddingVertical: 16,
+        borderRadius: 16,
+        alignItems: 'center',
+    },
     declineButtonText: { color: COLORS.background, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
-    
-    postImage: { width: '100%', height: 350, resizeMode: 'cover', borderBottomWidth: 2, borderColor: COLORS.borderColor },
+
+    postImage: {
+        width: '100%',
+        height: 350,
+        resizeMode: 'cover',
+        borderBottomWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
     postContent: { padding: 24 },
     bylineRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
-    avatarMini: { width: 28, height: 28, borderRadius: 8, marginRight: 10, borderWidth: 2, borderColor: COLORS.lightText },
-    authorName: { color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 1, textTransform: 'uppercase' },
+    avatarMini: {
+        width: 28,
+        height: 28,
+        borderRadius: 8,
+        marginRight: 10,
+        borderWidth: 2,
+        borderColor: COLORS.lightText,
+    },
+    authorName: {
+        color: COLORS.white,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 1,
+        textTransform: 'uppercase',
+    },
     postTime: { color: COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 1 },
-    headlineText: { color: COLORS.white, fontSize: 24, fontWeight: '900', lineHeight: 32, letterSpacing: -0.5, marginBottom: 20, textTransform: 'uppercase' },
-    newsletterCategory: { color: COLORS.greyText, fontSize: 11, fontWeight: '900', letterSpacing: 2, marginBottom: 12 },
-    articleBody: { color: '#333333', fontSize: 15, fontWeight: '600', lineHeight: 24, marginBottom: 20 },
-    editorialActions: { flexDirection: 'row', borderTopWidth: 2, borderTopColor: COLORS.borderColor, paddingTop: 16, gap: 16 },
+    headlineText: {
+        color: COLORS.white,
+        fontSize: 24,
+        fontWeight: '900',
+        lineHeight: 32,
+        letterSpacing: -0.5,
+        marginBottom: 20,
+        textTransform: 'uppercase',
+    },
+    newsletterCategory: {
+        color: COLORS.greyText,
+        fontSize: 11,
+        fontWeight: '900',
+        letterSpacing: 2,
+        marginBottom: 12,
+    },
+    articleBody: {
+        color: '#333333',
+        fontSize: 15,
+        fontWeight: '600',
+        lineHeight: 24,
+        marginBottom: 20,
+    },
+    editorialActions: {
+        flexDirection: 'row',
+        borderTopWidth: 2,
+        borderTopColor: COLORS.borderColor,
+        paddingTop: 16,
+        gap: 16,
+    },
     actionPill: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    
+
     endOfFeed: { alignItems: 'center', paddingVertical: 40, opacity: 0.5 },
     endOfFeedText: { color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 4 },
 
-    floatingDeck: { position: 'absolute', bottom: Platform.OS === 'ios' ? 30 : 20, left: 20, right: 20, backgroundColor: 'rgba(17, 17, 17, 0.95)', borderRadius: 30, flexDirection: 'row', padding: 6, borderWidth: 2, borderColor: COLORS.borderColor },
-    deckButtonOutline: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 16, borderRadius: 24, gap: 8 },
+    floatingDeck: {
+        position: 'absolute',
+        bottom: Platform.OS === 'ios' ? 30 : 20,
+        left: 20,
+        right: 20,
+        backgroundColor: 'rgba(17, 17, 17, 0.95)',
+        borderRadius: 30,
+        flexDirection: 'row',
+        padding: 6,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    deckButtonOutline: {
+        flex: 1,
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingVertical: 16,
+        borderRadius: 24,
+        gap: 8,
+    },
     deckButtonText: { color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1.5 },
-    deckButtonSolid: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 16, backgroundColor: COLORS.purple, borderRadius: 24, gap: 8 },
-    deckButtonTextSolid: { color: COLORS.background, fontSize: 13, fontWeight: '900', letterSpacing: 1.5 }
+    deckButtonSolid: {
+        flex: 1,
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingVertical: 16,
+        backgroundColor: COLORS.purple,
+        borderRadius: 24,
+        gap: 8,
+    },
+    deckButtonTextSolid: { color: COLORS.background, fontSize: 13, fontWeight: '900', letterSpacing: 1.5 },
 });

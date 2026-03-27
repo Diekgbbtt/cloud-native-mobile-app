@@ -69,6 +69,11 @@ locals {
       image        = "chat:dev"
       port         = 3005
     }
+    dailypost = {
+      service_name = "dailypost"
+      image        = "dailypost:dev"
+      port         = 3006
+    }
   }
 }
 
@@ -78,7 +83,7 @@ locals {
 data "external" "microservice_image_presence" {
   program = ["bash", "-c", <<-EOT
     set -e
-    images="user:dev feed:dev newsletter:dev event:dev chat:dev"
+    images="user:dev feed:dev newsletter:dev event:dev chat:dev dailypost:dev"
     fingerprint=""
     for img in $images; do
       id=$(docker images -q "$img" 2>/dev/null)
@@ -125,6 +130,12 @@ resource "null_resource" "build_microservice_images" {
       filemd5("${path.root}/../../../microservices/chat/Dockerfile"),
       filemd5("${path.root}/../../../microservices/chat/requirements.txt")
     ]))
+    dailypost_hash = sha1(join("", [
+      filemd5("${path.root}/../../../microservices/dailypost/main.py"),
+      filemd5("${path.root}/../../../microservices/dailypost/dynamo.py"),
+      filemd5("${path.root}/../../../microservices/dailypost/Dockerfile"),
+      filemd5("${path.root}/../../../microservices/dailypost/requirements.txt")
+    ]))
     # Re-run when any image is absent from the host Docker daemon (e.g. after docker system prune).
     image_presence = data.external.microservice_image_presence.result.fingerprint
   }
@@ -146,6 +157,7 @@ resource "null_resource" "build_microservice_images" {
       docker build -t newsletter:dev ${path.root}/../../../microservices/newsletter
       docker build -t event:dev ${path.root}/../../../microservices/event
       docker build -t chat:dev ${path.root}/../../../microservices/chat
+      docker build -t dailypost:dev ${path.root}/../../../microservices/dailypost
     EOT
   }
 }
@@ -157,8 +169,9 @@ module "dynamodb" {
 module "media_storage" {
   source = "../../modules/media_storage"
 
-  user_media_bucket  = "user-media"
-  event_media_bucket = "event-media"
+  user_media_bucket      = "user-media"
+  event_media_bucket     = "event-media"
+  dailypost_media_bucket = "dailypost-media"
 }
 
 module "cognito" {
@@ -178,6 +191,7 @@ module "apigateway" {
     newsletter = "http://host.docker.internal:${local.microservices.newsletter.port}"
     event      = "http://host.docker.internal:${local.microservices.event.port}"
     chat       = "http://host.docker.internal:${local.microservices.chat.port}"
+    dailypost  = "http://host.docker.internal:${local.microservices.dailypost.port}"
   }
 }
 
@@ -338,6 +352,31 @@ module "microservice_chat" {
   }
 }
 
+module "microservice_dailypost" {
+  source     = "../../modules/microservices/dailypost"
+  depends_on = [null_resource.build_microservice_images]
+
+  service_name    = local.microservices.dailypost.service_name
+  image           = local.microservices.dailypost.image
+  port            = local.microservices.dailypost.port
+  cluster_id      = aws_ecs_cluster.dev.name
+  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
+  security_groups = [aws_security_group.microservices.id]
+  environment = {
+    SERVICE_NAME                  = local.microservices.dailypost.service_name
+    SERVICE_PORT                  = tostring(local.microservices.dailypost.port)
+    DYNAMODB_ENDPOINT             = "http://host.docker.internal:4566"
+    S3_ENDPOINT                   = "http://host.docker.internal:4566"
+    AWS_REGION                    = "eu-west-3"
+    AWS_ACCESS_KEY_ID             = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY         = "NO_CREDENTIALS_REQUIRED"
+    DAILY_POSTS_TABLE             = "DailyPosts"
+    DAILYPOST_MEDIA_BUCKET        = module.media_storage.dailypost_media_bucket
+    MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
+    EVENT_SERVICE_URL             = "http://host.docker.internal:${local.microservices.event.port}"
+  }
+}
+
 # =====================================================
 # OUTPUTS - For Frontend & Testing
 # =====================================================
@@ -390,4 +429,14 @@ output "user_media_url_pattern" {
 output "event_media_url_pattern" {
   description = "Event media URL pattern: <base>/<bucket>/<event_id>/<filename>"
   value       = "${module.media_storage.media_public_base_url}/${module.media_storage.event_media_bucket}/{event_id}/{filename}"
+}
+
+output "dailypost_media_bucket" {
+  description = "S3 bucket name for daily post media"
+  value       = module.media_storage.dailypost_media_bucket
+}
+
+output "dailypost_media_url_pattern" {
+  description = "Daily post media URL pattern: <base>/<bucket>/<user_id>/<filename>"
+  value       = "${module.media_storage.media_public_base_url}/${module.media_storage.dailypost_media_bucket}/{user_id}/{filename}"
 }
