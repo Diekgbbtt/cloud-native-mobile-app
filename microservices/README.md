@@ -15,6 +15,7 @@ Each microservice is a FastAPI app running as its own ECS Fargate task inside Lo
 | `newsletter` | 3003 | Daily newsletter, friend selection, settings |
 | `event` | 3004 | Create event, event details, media upload URL |
 | `chat` | 3005 | Send message, chat history |
+| `dailypost` | 3006 | Create daily posts, media upload (presigned S3), share with friends, morning feed delivery |
 
 Each service has two source files: `main.py` (FastAPI routes with an `APIRouter(prefix="/<service>")`) and `dynamo.py` (DynamoDB/S3 client setup via environment variables).
 
@@ -32,7 +33,7 @@ terraform init
 terraform apply
 ```
 
-`terraform apply` builds Docker images for all 5 services, provisions ECS task definitions and services in LocalStack, and starts the containers. LocalStack ECS emulates Fargate by running the containers directly on the host Docker daemon (mounted via `/var/run/docker.sock`).
+`terraform apply` builds Docker images for all 6 services, provisions ECS task definitions and services in LocalStack, and starts the containers. LocalStack ECS emulates Fargate by running the containers directly on the host Docker daemon (mounted via `/var/run/docker.sock`).
 
 ### Image rebuild behaviour
 
@@ -69,6 +70,7 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_newsletter_service.py` | newsletter |
 | `test_event_service.py` | event |
 | `test_chat_service.py` | chat |
+| `test_dailypost_service.py` | dailypost |
 
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
 

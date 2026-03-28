@@ -24,6 +24,7 @@ docker run --rm -it \
   -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
   -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
   -e MAIN_DOCKER_NETWORK=localstack-net \
+  -e DISABLE_CORS_CHECKS=1 \
   --name localstack-main \
   -v /var/run/docker.sock:/var/run/docker.sock \
   localstack/localstack-pro
@@ -56,7 +57,7 @@ Reusable infrastructure components live under `modules/`:
 | `dynamodb/` | DynamoDB table definitions (Users, SocialGraph, Events, Content, Chat) |
 | `apigateway/` | REST API Gateway, resources, methods, and integrations |
 | `cognito/` | User Pool, App Client, and API Gateway authorizer |
-| `microservices/` | Microservice infrastructure (in progress) |
+| `microservices/` | Microservice infrastructure (user, feed, newsletter, event, chat, dailypost) |
 
 ---
 
@@ -165,7 +166,7 @@ The script runs `terraform apply` automatically, then executes 15 assertion sect
 | L | E2E media upload flow (presigned PUT URL → public GET) |
 | M | E2E Cognito → API Gateway → DynamoDB |
 | N | Frontend `.env.local` sync validation |
-| O | Direct microservice health checks (ports 3001–3005) |
+| O | Direct microservice health checks (ports 3001–3006) |
 
 **Prerequisites**: LocalStack Pro container named `localstack-main` must be running. See section 1.1.
 
