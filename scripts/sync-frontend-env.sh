@@ -2,29 +2,38 @@
 set -euo pipefail
 
 # Sync auth/runtime values from Terraform outputs into a local frontend env file.
+# When called from terraform local-exec, values are passed via TF_* env vars to
+# avoid acquiring the state lock (which apply already holds).
+# When called standalone, falls back to `terraform output`.
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_DIR="${ROOT_DIR}/terraform/environments/dev"
 OUT_FILE="${ROOT_DIR}/.env.local"
-
-if ! command -v terraform >/dev/null 2>&1; then
-  echo "terraform command not found in PATH" >&2
-  exit 1
-fi
-
-if [[ ! -d "${TF_DIR}" ]]; then
-  echo "Terraform directory not found: ${TF_DIR}" >&2
-  exit 1
-fi
 
 get_output() {
   local key="$1"
   (cd "${TF_DIR}" && terraform output -raw "$key")
 }
 
-COGNITO_CLIENT_ID="$(get_output cognito_client_id)"
-COGNITO_USER_POOL_ID="$(get_output cognito_user_pool_id)"
-COGNITO_DOMAIN_PREFIX="$(get_output cognito_domain)"
-API_BASE_URL="$(get_output api_gateway_url)"
+# Use env vars injected by terraform local-exec if present, otherwise call terraform output.
+if [[ -n "${TF_COGNITO_CLIENT_ID:-}" ]]; then
+  COGNITO_CLIENT_ID="${TF_COGNITO_CLIENT_ID}"
+  COGNITO_USER_POOL_ID="${TF_COGNITO_USER_POOL_ID}"
+  COGNITO_DOMAIN_PREFIX="${TF_COGNITO_DOMAIN}"
+  API_BASE_URL="${TF_API_GATEWAY_URL}"
+else
+  if ! command -v terraform >/dev/null 2>&1; then
+    echo "terraform command not found in PATH" >&2
+    exit 1
+  fi
+  if [[ ! -d "${TF_DIR}" ]]; then
+    echo "Terraform directory not found: ${TF_DIR}" >&2
+    exit 1
+  fi
+  COGNITO_CLIENT_ID="$(get_output cognito_client_id)"
+  COGNITO_USER_POOL_ID="$(get_output cognito_user_pool_id)"
+  COGNITO_DOMAIN_PREFIX="$(get_output cognito_domain)"
+  API_BASE_URL="$(get_output api_gateway_url)"
+fi
 
 # Keep region aligned with terraform/environments/dev/main.tf provider region.
 AWS_REGION="eu-west-3"

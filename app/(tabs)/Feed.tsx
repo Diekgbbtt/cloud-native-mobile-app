@@ -1,9 +1,23 @@
-import React, { useState } from 'react';
-import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, Platform, RefreshControl } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, Platform, RefreshControl, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
+import { useAuth } from '@/app/context/AuthContext';
 
 import postsPayload from '@/data/posts.json';
+
+const DAILYPOST_DIRECT = 'http://localhost:3006';
+
+interface DeliveredPost {
+    post_id: string;
+    sender_id: string;
+    post: string;
+    media_url?: string;
+    media_type?: string;
+    events: { title: string; start_time: string }[];
+    created_at: string;
+    delivered_at: string;
+}
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -50,11 +64,47 @@ const FriendPost = () => { const [liked, setLiked] = useState(false); return (<V
 // ==========================================
 export default function Feed() {
     const router = useRouter();
+    const { user } = useAuth();
     const [refreshing, setRefreshing] = useState(false);
-    
-    // STATE: Anti-Lurker Mechanic
-    // (Set this to true when AWS confirms they've posted today)
     const [hasPostedToday, setHasPostedToday] = useState(false);
+
+    const userId = (user as any)?.userId || (user as any)?.sub || '999';
+
+    const [feedPosts, setFeedPosts] = useState<DeliveredPost[]>([]);
+    const [feedLoading, setFeedLoading] = useState(false);
+
+    useFocusEffect(
+        useCallback(() => {
+            async function load() {
+                try {
+                    const [feedRes, ownRes] = await Promise.all([
+                        fetch(`${DAILYPOST_DIRECT}/dailypost/feed?user_id=${userId}`),
+                        fetch(`${DAILYPOST_DIRECT}/dailypost/posts?user_id=${userId}`),
+                    ]);
+                    const feedData = feedRes.ok ? await feedRes.json() : { items: [] };
+                    const ownData = ownRes.ok ? await ownRes.json() : { items: [] };
+
+                    const today = new Date().toDateString();
+                    const posted = (ownData.items ?? []).some(
+                        (p: any) => new Date(p.created_at).toDateString() === today
+                    );
+                    setHasPostedToday(posted);
+
+                    const ownToday: DeliveredPost[] = (ownData.items ?? [])
+                        .filter((p: any) => new Date(p.created_at).toDateString() === today)
+                        .map((p: any) => ({ ...p, sender_id: 'you', delivered: true, delivered_at: p.created_at }));
+
+                    setFeedPosts([...ownToday, ...(feedData.items ?? [])]);
+                } catch {
+                    // keep state as-is if service unavailable
+                } finally {
+                    setFeedLoading(false);
+                }
+            }
+            setFeedLoading(true);
+            load();
+        }, [userId])
+    );
 
     const onRefresh = () => {
         setRefreshing(true);
@@ -77,13 +127,60 @@ export default function Feed() {
                     If they haven't posted, we render the feed at 15% opacity 
                     and disable all clicks using pointerEvents="none"
                 */}
-                <View 
-                    style={!hasPostedToday ? { opacity: 0.15 } : { opacity: 1 }} 
+                <View
+                    style={!hasPostedToday ? { opacity: 0.15 } : { opacity: 1 }}
                     pointerEvents={!hasPostedToday ? "none" : "auto"}
                 >
                     <SpontaneousEvent />
-                    <NewsletterRecap />
-                    <FriendPost />
+
+                    {feedLoading ? (
+                        <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 40 }} />
+                    ) : feedPosts.length === 0 ? (
+                        <View style={styles.blockWrapper}>
+                            <View style={[styles.darkCard, { padding: 24 }]}>
+                                <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
+                                <Text style={styles.headlineText}>NO DISPATCHES YET TODAY.</Text>
+                                <Text style={styles.articleBody}>Ask your friends to share their daily post with you.</Text>
+                            </View>
+                        </View>
+                    ) : (
+                        feedPosts.map((item) => (
+                            <View key={item.post_id} style={styles.blockWrapper}>
+                                <View style={[styles.darkCard, { backgroundColor: COLORS.offWhite }]}>
+                                    {item.media_url ? (
+                                        <Image source={{ uri: item.media_url }} style={styles.postImage} />
+                                    ) : null}
+                                    <View style={styles.postContent}>
+                                        <Text style={styles.newsletterCategory}>
+                                            DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : item.sender_id}
+                                        </Text>
+                                        <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
+                                            {item.post.toUpperCase()}
+                                        </Text>
+                                        {item.events?.length > 0 && (
+                                            <View style={{ marginBottom: 12, gap: 4 }}>
+                                                <Text style={[styles.newsletterCategory, { marginBottom: 4 }]}>EVENTS TODAY</Text>
+                                                {item.events.map((ev, idx) => (
+                                                    <View key={idx} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                                        <Ionicons name="flash-outline" size={12} color={COLORS.purple} />
+                                                        <Text style={[styles.authorName, { color: COLORS.black, flex: 1 }]}>{ev.title.toUpperCase()}</Text>
+                                                        <Text style={{ color: COLORS.greyText, fontSize: 11, fontWeight: '700' }}>
+                                                            {new Date(ev.start_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                                                        </Text>
+                                                    </View>
+                                                ))}
+                                            </View>
+                                        )}
+                                        <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
+                                            <Text style={[styles.authorName, { color: COLORS.black }]}>
+                                                DELIVERED // {new Date(item.delivered_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase()}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                </View>
+                            </View>
+                        ))
+                    )}
 
                     <View style={styles.endOfFeed}>
                         <Text style={styles.endOfFeedText}>END OF DISPATCH.</Text>
@@ -117,9 +214,9 @@ export default function Feed() {
             {/* FLOATING CONTROL DECK (Only show if they HAVE posted today, otherwise the lock screen handles it) */}
             {hasPostedToday && (
                 <View style={styles.floatingDeck}>
-                    <TouchableOpacity style={styles.deckButtonOutline} onPress={() => router.push('/create-post')}>
-                        <Ionicons name="document-text" size={18} color={COLORS.white} />
-                        <Text style={styles.deckButtonText}>POST</Text>
+                    <TouchableOpacity style={styles.deckButtonOutline} onPress={() => router.push('/create-post')} disabled>
+                        <Ionicons name="checkmark-circle" size={18} color={COLORS.lightText} />
+                        <Text style={[styles.deckButtonText, { color: COLORS.lightText }]}>POSTED TODAY</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity style={styles.deckButtonSolid} onPress={() => router.push('/create-event')}>

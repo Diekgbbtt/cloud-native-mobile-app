@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import {
     View,
     Text,
@@ -11,7 +11,7 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 
 // ==========================================
@@ -130,10 +130,20 @@ function DailyPostsFeed({
         setError(null);
         setLoading(true);
         try {
-            const res = await fetch(`${DAILYPOST_DIRECT}/dailypost/feed?user_id=${userId}`);
-            if (!res.ok) throw new Error(`Status ${res.status}`);
-            const data = await res.json();
-            setPosts(data.items as DeliveredPost[]);
+            const [feedRes, ownRes] = await Promise.all([
+                fetch(`${DAILYPOST_DIRECT}/dailypost/feed?user_id=${userId}`),
+                fetch(`${DAILYPOST_DIRECT}/dailypost/posts?user_id=${userId}`),
+            ]);
+            const feedData = feedRes.ok ? await feedRes.json() : { items: [] };
+            const ownData = ownRes.ok ? await ownRes.json() : { items: [] };
+
+            const today = new Date().toDateString();
+            const ownToday: DeliveredPost[] = (ownData.items ?? [])
+                .filter((p: any) => new Date(p.created_at).toDateString() === today)
+                .map((p: any) => ({ ...p, sender_id: 'you', delivered: true, delivered_at: p.created_at }));
+
+            const combined = [...ownToday, ...(feedData.items ?? [])];
+            setPosts(combined);
         } catch {
             setError('Service unavailable');
         } finally {
@@ -233,7 +243,7 @@ function DailyPostsFeed({
                         )}
                         <View style={styles.postContent}>
                             <Text style={styles.newsletterCategory}>
-                                DISPATCH // FROM {item.sender_id}
+                                DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : item.sender_id}
                             </Text>
                             <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
                                 {item.post.toUpperCase()}
@@ -319,6 +329,25 @@ export default function Feed() {
 
     const userId = (user as any)?.userId || (user as any)?.sub || '999';
 
+    useFocusEffect(
+        useCallback(() => {
+            async function checkPostedToday() {
+                try {
+                    const res = await fetch(`${DAILYPOST_DIRECT}/dailypost/posts?user_id=${userId}`);
+                    const data = await res.json();
+                    const today = new Date().toDateString();
+                    const posted = (data.items ?? []).some(
+                        (p: any) => new Date(p.created_at).toDateString() === today
+                    );
+                    setHasPostedToday(posted);
+                } catch {
+                    // keep as false if service is unavailable
+                }
+            }
+            checkPostedToday();
+        }, [userId])
+    );
+
     const onRefresh = () => {
         setRefreshing(true);
         setTimeout(() => setRefreshing(false), 1500);
@@ -359,9 +388,12 @@ export default function Feed() {
                 <TouchableOpacity
                     style={styles.deckButtonOutline}
                     onPress={() => router.push('/create-post')}
+                    disabled={hasPostedToday}
                 >
-                    <Ionicons name="document-text" size={18} color={COLORS.white} />
-                    <Text style={styles.deckButtonText}>POST</Text>
+                    <Ionicons name={hasPostedToday ? 'checkmark-circle' : 'document-text'} size={18} color={hasPostedToday ? COLORS.lightText : COLORS.white} />
+                    <Text style={[styles.deckButtonText, hasPostedToday && { color: COLORS.lightText }]}>
+                        {hasPostedToday ? 'POSTED TODAY' : 'POST'}
+                    </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity

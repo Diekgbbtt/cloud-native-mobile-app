@@ -277,8 +277,9 @@ module "microservice_feed" {
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE           = "Users"
-    CONTENT_TABLE         = "Content"
+    USERS_TABLE              = "Users"
+    CONTENT_TABLE            = "Content"
+    DAILYPOST_SERVICE_URL    = "http://host.docker.internal:${local.microservices.dailypost.port}"
   }
 }
 
@@ -299,8 +300,9 @@ module "microservice_newsletter" {
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE           = "Users"
-    SOCIAL_GRAPH_TABLE    = "SocialGraph"
+    USERS_TABLE              = "Users"
+    SOCIAL_GRAPH_TABLE       = "SocialGraph"
+    DAILYPOST_SERVICE_URL    = "http://host.docker.internal:${local.microservices.dailypost.port}"
   }
 }
 

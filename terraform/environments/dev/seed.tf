@@ -6,7 +6,7 @@ resource "null_resource" "seed_database" {
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     working_dir = path.module
-    command     = "docker cp seed/. localstack-main:/seed && docker exec localstack-main bash /seed/seed.sh"
+    command     = "docker cp seed/. localstack-main:/seed && docker exec localstack-main bash -c 'sed -i s/\\r// /seed/seed.sh && bash /seed/seed.sh'"
   }
 
   depends_on = [

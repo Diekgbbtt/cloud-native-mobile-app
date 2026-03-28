@@ -6,6 +6,7 @@ from urllib.parse import quote
 import httpx
 from boto3.dynamodb.conditions import Key
 from fastapi import FastAPI, APIRouter, BackgroundTasks, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dynamo import (
     daily_posts_table,
@@ -101,10 +102,10 @@ async def _persist_events_to_event_service(events: list[DailyPostEvent]) -> list
 
 async def _deliver_posts(post_id: str, recipient_ids: list[str]) -> None:
     """
-    Simulate 8:30 AM morning delivery: wait 5 seconds then flip delivered=True
+    Simulate 8:30 AM morning delivery: wait 1 second then flip delivered=True
     on the delivery records already written into the DailyPosts table.
     """
-    await asyncio.sleep(5)
+    await asyncio.sleep(1)
     delivered_at = datetime.now(timezone.utc).isoformat()
     for rid in recipient_ids:
         try:
@@ -178,10 +179,13 @@ def media_upload_url(req: MediaUploadUrlRequest):
         ExpiresIn=900,
     )
 
+    # Replace internal docker hostname with localhost so browsers can reach it
+    client_upload_url = upload_url.replace("host.docker.internal", "localhost")
+
     return {
         "bucket": dailypost_media_bucket,
         "object_key": object_key,
-        "upload_url": upload_url,
+        "upload_url": client_upload_url,
         "public_url": _public_media_url(dailypost_media_bucket, object_key),
         "expires_in_seconds": 900,
     }
@@ -230,7 +234,7 @@ async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
         }
         daily_posts_table.put_item(Item=record)
 
-    # Schedule delivery after 5-second delay (simulates 8:30 AM morning delivery)
+    # Schedule delivery after 1-second delay (simulates 8:30 AM morning delivery)
     background_tasks.add_task(_deliver_posts, req.post_id, req.friend_ids)
 
     return {
@@ -238,7 +242,7 @@ async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
         "post_id": req.post_id,
         "recipient_count": len(req.friend_ids),
         "scheduled_at": scheduled_at,
-        "delivery_note": "Posts will be delivered after 5 seconds (simulated morning delivery)",
+        "delivery_note": "Posts will be delivered after 1 second (simulated morning delivery)",
     }
 
 
@@ -264,6 +268,12 @@ def get_feed(user_id: str):
 # ---------------------------------------------------------
 
 app = FastAPI(title="Daily Post Service")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(router)
 
 
