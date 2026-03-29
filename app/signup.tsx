@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -39,6 +40,8 @@ export default function SignUpScreen() {
     const [showTermsModal, setShowTermsModal] = useState(false);
     const [visibility, setVisibility] = useState<'private' | 'public'>('private');
     const [image, setImage] = useState<string | null>(null);
+    const [locationGranted, setLocationGranted] = useState(false);
+    const [locationError, setLocationError] = useState('');
 
     const pickImage = async () => {
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -50,6 +53,34 @@ export default function SignUpScreen() {
 
         if (!result.canceled) {
             setImage(result.assets[0].uri);
+        }
+    };
+
+    const requestLocationPermission = async () => {
+        setLocationError('');
+
+        const { status } = await Location.requestForegroundPermissionsAsync();
+
+        if (status !== 'granted') {
+            setLocationGranted(false);
+            setLocationError('LOCATION PERMISSION REQUIRED.');
+            return false;
+        }
+
+        try {
+            const location = await Location.getCurrentPositionAsync({
+                accuracy: Location.Accuracy.High,
+            });
+
+            console.log("📍 LOCATION:", location.coords);
+
+            setLocationGranted(true);
+            return location.coords;
+
+        } catch (err) {
+            console.log("❌ LOCATION ERROR:", err);
+            setLocationError('FAILED TO GET LOCATION.');
+            return false;
         }
     };
 
@@ -75,10 +106,21 @@ export default function SignUpScreen() {
 
     const handleSignUp = async () => {
         setError('');
+        setLocationError('');
+
         if (!isFormValid) {
             setError('COMPLETE ALL FIELDS & MEET PASSWORD SEC LEVEL.');
             return;
         }
+
+        const hasLocation = await requestLocationPermission();
+        if (!hasLocation) {
+            setError('Location permission is required to create an account. Please enable it and try again.');
+            return;
+        };
+
+        const location = await Location.getCurrentPositionAsync({});
+        console.log(location.coords);
 
         try {
             // 1. Await the AWS Sign Up call
@@ -94,6 +136,7 @@ export default function SignUpScreen() {
             setError(err.message || 'SYSTEM ERROR. INITIALIZATION FAILED.');
         }
     };
+
 
     return (
         <View style={styles.container}>
@@ -218,7 +261,7 @@ export default function SignUpScreen() {
                             <Text style={styles.checkboxText}>
                                 I AGREE TO{" "}
                                 <Text style={styles.link} onPress={() => setShowTermsModal(true)}>
-                                    TERMS, PRIVACY & GDPR
+                                    Terms of Service, Privacy Policy & GDPR
                                 </Text>
                             </Text>
                         </TouchableOpacity>
