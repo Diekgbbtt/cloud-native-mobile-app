@@ -88,18 +88,18 @@ function renderWithAuth(overrides: Partial<typeof defaultAuthContext> = {}) {
 // ---------------------------------------------------------------------------
 
 describe('LoginScreen — Expo Go (appOwnership: expo)', () => {
-  it('does NOT render the "Continue with Google" button', () => {
+  it('does NOT render the "CONTINUE WITH GOOGLE" button', () => {
     const { queryByText } = renderWithAuth();
-    expect(queryByText('Continue with Google')).toBeNull();
+    expect(queryByText('CONTINUE WITH GOOGLE')).toBeNull();
   });
 
   it('does NOT render the OR divider text', () => {
     const { queryByText } = renderWithAuth();
-    expect(queryByText('or')).toBeNull();
+    expect(queryByText('OR')).toBeNull();
   });
 
   it('still renders the standard Sign In button', () => {
     const { getByText } = renderWithAuth();
-    expect(getByText('Sign In')).toBeTruthy();
+    expect(getByText('AUTHENTICATE')).toBeTruthy();
   });
 });

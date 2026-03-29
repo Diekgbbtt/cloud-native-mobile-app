@@ -89,21 +89,21 @@ function renderWithAuth(overrides: Partial<typeof defaultAuthContext> = {}) {
 // ---------------------------------------------------------------------------
 
 describe('LoginScreen — native build (appOwnership: standalone)', () => {
-  it('renders the "Continue with Google" button', () => {
+  it('renders the "CONTINUE WITH GOOGLE" button', () => {
     const { getByText } = renderWithAuth();
-    expect(getByText('Continue with Google')).toBeTruthy();
+    expect(getByText('CONTINUE WITH GOOGLE')).toBeTruthy();
   });
 
   it('renders the OR divider text', () => {
     const { getByText } = renderWithAuth();
-    expect(getByText('or')).toBeTruthy();
+    expect(getByText('OR')).toBeTruthy();
   });
 
   it('pressing the Google button calls signInWithGoogle from AuthContext', () => {
     const mockSignInWithGoogle = jest.fn().mockResolvedValue({ success: true });
     const { getByText } = renderWithAuth({ signInWithGoogle: mockSignInWithGoogle });
 
-    fireEvent.press(getByText('Continue with Google'));
+    fireEvent.press(getByText('CONTINUE WITH GOOGLE'));
 
     expect(mockSignInWithGoogle).toHaveBeenCalledTimes(1);
   });
@@ -112,7 +112,7 @@ describe('LoginScreen — native build (appOwnership: standalone)', () => {
     const { getByText } = renderWithAuth({ isLoading: true });
     // The primary Sign In button replaces its text with ActivityIndicator when loading,
     // but the Google button retains its text label — only the disabled prop changes
-    expect(getByText('Continue with Google')).toBeTruthy();
+    expect(getByText('CONTINUE WITH GOOGLE')).toBeTruthy();
   });
 
   it('Google button fires signInWithGoogle when isLoading is false', () => {
@@ -122,7 +122,7 @@ describe('LoginScreen — native build (appOwnership: standalone)', () => {
       signInWithGoogle: mockSignInWithGoogle,
     });
 
-    fireEvent.press(getByText('Continue with Google'));
+    fireEvent.press(getByText('CONTINUE WITH GOOGLE'));
 
     expect(mockSignInWithGoogle).toHaveBeenCalledTimes(1);
   });

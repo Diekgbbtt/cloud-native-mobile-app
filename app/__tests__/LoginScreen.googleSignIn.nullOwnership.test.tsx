@@ -88,13 +88,13 @@ function renderWithAuth(overrides: Partial<typeof defaultAuthContext> = {}) {
 // ---------------------------------------------------------------------------
 
 describe('LoginScreen — null appOwnership (treated as native)', () => {
-  it('renders the "Continue with Google" button when appOwnership is null', () => {
+  it('renders the "CONTINUE WITH GOOGLE" button when appOwnership is null', () => {
     const { getByText } = renderWithAuth();
-    expect(getByText('Continue with Google')).toBeTruthy();
+    expect(getByText('CONTINUE WITH GOOGLE')).toBeTruthy();
   });
 
   it('renders the OR divider when appOwnership is null', () => {
     const { getByText } = renderWithAuth();
-    expect(getByText('or')).toBeTruthy();
+    expect(getByText('OR')).toBeTruthy();
   });
 });
