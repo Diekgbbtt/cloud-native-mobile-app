@@ -97,7 +97,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 
 | Method | Path | Auth | Required Headers | Required Params/Body | Proxied Service URI |
 |---|---|---|---|---|---|
-| POST | `/user/register` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "username": string, "email": string, "location_lat": number, "location_lon": number, "event_discovery_radius_km": number, "account_type": string, "profile_picture_url": string, "phone": string, "created_at"?: string }` | `http://host.docker.internal:3001/user/register` |
+| POST | `/user/register` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "username": string, "email": string, "location_lat": number, "location_lon": number, "event_discovery_radius_km": number, "account_type": string, "profile_picture_url": string, "created_at"?: string }` | `http://host.docker.internal:3001/user/register` |
 | POST | `/user/media/profile-upload-url` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "file_name": string, "content_type"?: string }` | `http://host.docker.internal:3001/user/media/profile-upload-url` |
 | GET | `/user/profile` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3001/user/profile` |
 | GET | `/user/search` | Cognito | `Authorization: Bearer <token>` | Query: any user profile attributes (`user_id`, `username`, `email`, `account_type`, etc.); optional `limit` | `http://host.docker.internal:3001/user/search` |
@@ -123,12 +123,13 @@ All paths below are relative to `http://localhost:4566/rest`.
 - Routing pattern: one-to-one route proxy (`/service/endpoint` -> same path on service)
 - Method parity: API Gateway method and integration method are identical (`GET` -> `GET`, `POST` -> `POST`)
 - Auth enforcement:
-	- `POST /user/register`: `NONE`
-	- `POST /user/media/profile-upload-url`: `NONE`
-	- `POST /auth/google`: `NONE` (Lambda AWS_PROXY, defined in dev environment)
-	- all others: `COGNITO_USER_POOLS` via header `Authorization`
+- `POST /user/register`: `NONE`
+- `POST /user/media/profile-upload-url`: `NONE`
+- `POST /auth/google`: `NONE` (Lambda AWS_PROXY, defined in dev environment)
+- all others: `COGNITO_USER_POOLS` via header `Authorization`
 - Request payload behavior: pass-through JSON for POST routes
 - Response behavior: pass-through service response/status
+- `/auth/google` response contract mirrors the Google auth Lambda: Cognito tokens plus profile fields; it does not expose `is_verified`.
 
 ### B) Services <-> DynamoDB agreement
 
@@ -353,7 +354,7 @@ sequenceDiagram
 	- `Content-Type: application/json`
 - Common required query parameters:
 	- `user_id` (`/user/profile`, `/feed/main`, `/newsletter/daily`, `/newsletter/settings`, optional for `/user/search`)
-	- profile filters (`/user/search`: `username`, `email`, `account_type`, `phone`, `location_lat`, `location_lon`, `event_discovery_radius_km`)
+	- profile filters (`/user/search`: `username`, `email`, `account_type`, `location_lat`, `location_lon`, `event_discovery_radius_km`)
 	- `username` (`/feed/search`)
 	- `event_id` (`/event/details`)
 	- `chat_id` (`/chat/history`)

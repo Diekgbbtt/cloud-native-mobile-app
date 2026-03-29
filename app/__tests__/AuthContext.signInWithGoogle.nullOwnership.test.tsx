@@ -47,6 +47,7 @@ jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
 }));
 
 jest.mock('expo-location', () => ({
+  hasServicesEnabledAsync: jest.fn().mockResolvedValue(false),
   requestForegroundPermissionsAsync: jest.fn().mockResolvedValue({ status: 'denied' }),
   getCurrentPositionAsync: jest.fn(),
   Accuracy: { Balanced: 3 },
@@ -86,7 +87,6 @@ function buildLambdaSuccessResponse() {
       first_name: 'Jane',
       last_name: 'Doe',
       profile_picture_url: 'https://example.com/avatar.png',
-      is_verified: true,
     }),
   };
 }

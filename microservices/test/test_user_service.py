@@ -15,7 +15,6 @@ def _register_payload(**overrides):
         "event_discovery_radius_km": 25,
         "account_type": "USER",
         "profile_picture_url": "https://cdn.example.com/pic.jpg",
-        "phone": "+33612345678",
     }
     base.update(overrides)
     return base
@@ -67,6 +66,21 @@ class TestRegister:
         payload = _register_payload(created_at="2024-01-01T00:00:00Z")
         r = user_client.post("/user/register", json=payload)
         assert r.json()["created_at"] == "2024-01-01T00:00:00Z"
+
+    def test_register_response_does_not_include_phone(self, user_client):
+        r = user_client.post("/user/register", json=_register_payload())
+        assert r.status_code == 200
+        assert "phone" not in r.json()
+
+    def test_register_response_does_not_include_is_verified(self, user_client):
+        """The register schema no longer exposes is_verified in responses or stored profiles."""
+        r = user_client.post("/user/register", json=_register_payload(user_id="u15"))
+        assert r.status_code == 200
+        data = r.json()
+        assert "is_verified" not in data
+
+        profile = user_client.get("/user/profile", params={"user_id": "u15"}).json()
+        assert "is_verified" not in profile
 
 
 # ── profile ──────────────────────────────────────────────
@@ -253,42 +267,19 @@ class TestRegisterNewFields:
         assert profile.get("first_name", None) == ""
         assert profile.get("last_name", None) == ""
 
-    def test_register_with_is_verified_true(self, user_client):
-        """is_verified=True must persist and be returned from profile."""
-        payload = _register_payload(user_id="u12", is_verified=True)
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-        assert r.json()["is_verified"] is True
-
-        profile = user_client.get("/user/profile", params={"user_id": "u12"}).json()
-        assert profile["is_verified"] is True
-
-    def test_register_default_is_verified_false(self, user_client):
-        """Omitting is_verified must default to False in stored profile."""
-        payload = _register_payload(user_id="u13")
-        payload.pop("is_verified", None)
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-
-        profile = user_client.get("/user/profile", params={"user_id": "u13"}).json()
-        assert profile.get("is_verified", None) is False
-
     def test_register_with_all_new_fields(self, user_client):
-        """All three new fields supplied together must all persist correctly."""
+        """The optional registration fields must round-trip correctly."""
         payload = _register_payload(
             user_id="u14",
             first_name="Jane",
             last_name="Smith",
-            is_verified=True,
         )
         r = user_client.post("/user/register", json=payload)
         assert r.status_code == 200
         data = r.json()
         assert data["first_name"] == "Jane"
         assert data["last_name"] == "Smith"
-        assert data["is_verified"] is True
 
         profile = user_client.get("/user/profile", params={"user_id": "u14"}).json()
         assert profile["first_name"] == "Jane"
         assert profile["last_name"] == "Smith"
-        assert profile["is_verified"] is True

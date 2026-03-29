@@ -126,8 +126,6 @@ def verify_google_id_token(id_token):
         raise ValueError("No email in token")
 
     return payload
-
-
 # ---------------------------------------------------------------------------
 # Cognito + DynamoDB helpers
 # ---------------------------------------------------------------------------
@@ -199,11 +197,7 @@ def _ensure_dynamodb_profile(
     location_lat=None,
     location_lon=None,
 ):
-    """Create a DynamoDB user profile if it does not already exist.
-
-    Returns a (user_id, profile_dict) tuple so the caller can include
-    profile fields in the response without a second DB read.
-    """
+    """Create a DynamoDB user profile if it does not already exist."""
     user_id = google_sub  # Use Google sub as the stable user ID
 
     existing = users_table.get_item(
@@ -237,8 +231,6 @@ def _ensure_dynamodb_profile(
         "event_discovery_radius_km": 20,
         "account_type": "USER",
         "profile_picture_url": picture or "",
-        "phone": "",
-        "is_verified": False,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "auth_provider": "google",
         "google_sub": google_sub,
@@ -312,7 +304,7 @@ def lambda_handler(event, context):
         # Step 2: Get or create Cognito user
         username, password = _get_or_create_cognito_user(email, name, picture)
 
-        # Step 3: Ensure DynamoDB profile exists — returns (user_id, profile_dict)
+        # Step 3: Ensure DynamoDB profile exists
         user_id, profile = _ensure_dynamodb_profile(
             email,
             name,
@@ -333,7 +325,6 @@ def lambda_handler(event, context):
         tokens["first_name"] = profile.get("first_name", given_name)
         tokens["last_name"] = profile.get("last_name", family_name)
         tokens["profile_picture_url"] = profile.get("profile_picture_url", picture or "")
-        tokens["is_verified"] = profile.get("is_verified", False)
 
         return {
             "statusCode": 200,

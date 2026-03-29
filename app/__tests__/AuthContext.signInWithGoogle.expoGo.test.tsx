@@ -49,6 +49,7 @@ jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
 // signInWithGoogle early-returns before any location code runs in Expo Go,
 // so the mock implementations are never actually invoked in these tests.
 jest.mock('expo-location', () => ({
+  hasServicesEnabledAsync: jest.fn(),
   requestForegroundPermissionsAsync: jest.fn(),
   getCurrentPositionAsync: jest.fn(),
   Accuracy: { Balanced: 3 },

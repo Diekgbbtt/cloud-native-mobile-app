@@ -3,8 +3,8 @@
  * (appOwnership === 'standalone', i.e. isExpoGo === false)
  *
  * Covers:
- * 1.  Happy path — calls GoogleSignin.hasPlayServices + signIn, POSTs to
- *     /auth/google with location, returns { success: true }
+ * 1.  Happy path — calls GoogleSignin.hasPlayServices + signIn,
+ *     POSTs to /auth/google with location, returns { success: true }
  * 2.  Fetch body shape — idToken + location_lat + location_lon all present
  * 3.  Missing idToken — throws error and shows alert
  * 4.  User cancellation (SIGN_IN_CANCELLED) — no alert shown
@@ -51,6 +51,7 @@ jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
 }));
 
 jest.mock('expo-location', () => ({
+  hasServicesEnabledAsync: jest.fn(),
   requestForegroundPermissionsAsync: jest.fn(),
   getCurrentPositionAsync: jest.fn(),
   Accuracy: { Balanced: 3 },
@@ -68,6 +69,7 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 
 const mockGoogleSignIn = GoogleSignin.signIn as jest.Mock;
 const mockHasPlayServices = GoogleSignin.hasPlayServices as jest.Mock;
+const mockHasServicesEnabled = Location.hasServicesEnabledAsync as jest.Mock;
 const mockRequestForegroundPermissions = Location.requestForegroundPermissionsAsync as jest.Mock;
 const mockGetCurrentPosition = Location.getCurrentPositionAsync as jest.Mock;
 
@@ -97,7 +99,6 @@ function buildLambdaSuccessResponse(overrides: Record<string, unknown> = {}) {
       first_name: 'Jane',
       last_name: 'Doe',
       profile_picture_url: 'https://example.com/avatar.png',
-      is_verified: true,
       ...overrides,
     }),
   };
@@ -113,6 +114,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockHasPlayServices.mockResolvedValue(true);
+    mockHasServicesEnabled.mockResolvedValue(true);
     mockAlertAlert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     global.fetch = jest.fn();
 
@@ -149,7 +151,8 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
   // -------------------------------------------------------------------------
   // 2. Fetch body shape — idToken + location coords both present
   // -------------------------------------------------------------------------
-  it('posts idToken with location_lat and location_lon to /auth/google', async () => {
+  it('posts idToken and location_lat/location_lon to /auth/google', async () => {
+    mockHasServicesEnabled.mockResolvedValueOnce(true);
     // Override the default (denied) with granted + specific coords.
     mockRequestForegroundPermissions.mockResolvedValueOnce({ status: 'granted' });
     mockGetCurrentPosition.mockResolvedValueOnce({ coords: { latitude: 51.5, longitude: -0.1 } });
@@ -168,7 +171,11 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
       expect.objectContaining({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken: 'google-id-token-abc', location_lat: 51.5, location_lon: -0.1 }),
+        body: JSON.stringify({
+          idToken: 'google-id-token-abc',
+          location_lat: 51.5,
+          location_lon: -0.1,
+        }),
       }),
     );
   });
@@ -341,9 +348,9 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
   });
 
   // -------------------------------------------------------------------------
-  // 11. Enriched user state — all Lambda response fields stored on user object
+  // 11. Enriched user state — profile fields and Cognito tokens stored on user object
   // -------------------------------------------------------------------------
-  it('stores enriched user state including user_id, names, is_verified, and all tokens', async () => {
+  it('stores enriched user state without phone on the user object', async () => {
     mockGoogleSignIn.mockResolvedValueOnce(buildSuccessfulGoogleResponse());
     (global.fetch as jest.Mock).mockResolvedValueOnce(buildLambdaSuccessResponse());
 
@@ -359,7 +366,6 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
       first_name: 'Jane',
       last_name: 'Doe',
       profile_picture_url: 'https://example.com/avatar.png',
-      is_verified: true,
       token: 'cognito-id-token',
       accessToken: 'cognito-access-token',
       refreshToken: 'cognito-refresh-token',

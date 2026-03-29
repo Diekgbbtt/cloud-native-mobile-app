@@ -548,7 +548,7 @@ fi
 # (tests that adding /auth/google as public didn't break the register public route)
 REGISTER_RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
   -H "Content-Type: application/json" \
-  -d '{"user_id":"test_guard","username":"testguard","email":"guard@test.com","location_lat":0,"location_lon":0,"event_discovery_radius_km":10,"account_type":"USER","profile_picture_url":"","phone":""}' \
+  -d '{"user_id":"test_guard","username":"testguard","email":"guard@test.com","location_lat":0,"location_lon":0,"event_discovery_radius_km":10,"account_type":"USER","profile_picture_url":""}' \
   "${API_BASE}/user/register" 2>&1)
 if [ "$REGISTER_RESPONSE" != "401" ]; then
   pass "G.3: POST /user/register is not blocked (returns ${REGISTER_RESPONSE} not 401) — public route still accessible"

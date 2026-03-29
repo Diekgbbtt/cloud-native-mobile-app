@@ -644,8 +644,7 @@ REG_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
     "location_lon": 8.5417,
     "event_discovery_radius_km": 20,
     "account_type": "USER",
-    "profile_picture_url": "http://localhost:4566/user-media/test-pub-check/avatar.jpg",
-    "phone": "+41 000-000-0001"
+    "profile_picture_url": "http://localhost:4566/user-media/test-pub-check/avatar.jpg"
   }')
 # Should be 200 (success) or 4xx from service logic — but NOT 401 (auth gate)
 if [[ "$REG_STATUS" != "401" ]]; then
@@ -688,8 +687,7 @@ else
       "location_lon": 8.5417,
       "event_discovery_radius_km": 25,
       "account_type": "USER",
-      "profile_picture_url": "http://localhost:4566/user-media/777/avatar.jpg",
-      "phone": "+41 111-222-3333"
+      "profile_picture_url": "http://localhost:4566/user-media/777/avatar.jpg"
     }')
   REG_BODY=$(echo "$REG_RESP" | sed '$d')
   REG_STATUS=$(echo "$REG_RESP" | tail -n 1)

@@ -138,6 +138,15 @@ def _make_event(body: dict | None = None, method: str = "POST") -> dict:
     }
 
 
+def _auth_event(
+    id_token: str,
+    **extra_body,
+) -> dict:
+    """Build an auth event with the required POST body fields."""
+    body = {"idToken": id_token, **extra_body}
+    return _make_event(body)
+
+
 # ---------------------------------------------------------------------------
 # Helper: invoke handler inside an already-active moto context
 # (conftest's aws_mocks fixture starts mock_aws for every test).
@@ -163,7 +172,7 @@ def handler(aws_mocks):  # noqa: F811 — aws_mocks is the conftest autouse fixt
 class TestNewUserCreation:
     def test_new_user_returns_200_with_tokens(self, handler):
         token = make_google_jwt()
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
         body = json.loads(resp["body"])
         assert "AccessToken" in body
@@ -171,7 +180,7 @@ class TestNewUserCreation:
 
     def test_new_user_creates_dynamodb_profile(self, handler):
         token = make_google_jwt(sub="sub-profile-test", email="profile@example.com")
-        handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         table = db.Table("Users")
@@ -183,13 +192,13 @@ class TestNewUserCreation:
 
     def test_new_user_profile_pk_uses_google_sub(self, handler):
         token = make_google_jwt(sub="unique-sub-42", email="sub42@example.com")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         body = json.loads(resp["body"])
         assert body["user_id"] == "unique-sub-42"
 
     def test_new_user_username_defaults_to_email_prefix_when_name_absent(self, handler):
         token = make_google_jwt(sub="no-name-sub", email="janedoe@example.com", name="")
-        handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
@@ -201,7 +210,7 @@ class TestNewUserCreation:
         token = make_google_jwt(
             sub="pic-sub", email="pic@example.com", picture="https://pic.example.com/avatar.jpg"
         )
-        handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
@@ -214,15 +223,15 @@ class TestExistingUserLogin:
     def test_existing_user_returns_200(self, handler):
         token = make_google_jwt(sub="existing-sub", email="existing@example.com")
         # First call creates the user
-        handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
         # Second call is the existing-user path
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
 
     def test_existing_user_does_not_duplicate_dynamodb_profile(self, handler):
         token = make_google_jwt(sub="dup-sub", email="dup@example.com")
-        handler.lambda_handler(_make_event({"idToken": token}), {})
-        handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
+        handler.lambda_handler(_auth_event(token), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         # Scan to count items with this PK
@@ -234,12 +243,17 @@ class TestExistingUserLogin:
 
     def test_existing_user_returns_cognito_tokens(self, handler):
         token = make_google_jwt(sub="repeat-sub", email="repeat@example.com")
-        handler.lambda_handler(_make_event({"idToken": token}), {})
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         body = json.loads(resp["body"])
         assert "AccessToken" in body
         assert "IdToken" in body
         assert body["user_id"] == "repeat-sub"
+
+    def test_auth_request_with_id_token_only_is_accepted(self, handler):
+        token = make_google_jwt(sub="missing-access-token", email="missing@example.com")
+        resp = handler.lambda_handler(_auth_event(token), {})
+        assert resp["statusCode"] == 200
 
 
 class TestCorsPreflightOptions:
@@ -296,47 +310,47 @@ class TestInvalidTokenStructure:
 class TestInvalidIssuer:
     def test_invalid_issuer_returns_401(self, handler):
         token = make_google_jwt(iss="https://evil.example.com")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
         body = json.loads(resp["body"])
         assert "issuer" in body["error"].lower() or "invalid" in body["error"].lower()
 
     def test_empty_issuer_returns_401(self, handler):
         token = make_google_jwt(iss="")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
 
     def test_accounts_google_com_without_scheme_is_valid(self, handler):
         """accounts.google.com (without https://) is a valid issuer per Google spec."""
         token = make_google_jwt(iss="accounts.google.com")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
 
 
 class TestExpiredToken:
     def test_expired_token_returns_401(self, handler):
         token = make_google_jwt(exp=int(time.time()) - 10)  # expired 10 s ago
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
         assert "expired" in json.loads(resp["body"])["error"].lower()
 
     def test_boundary_exp_exactly_now_returns_401(self, handler):
         """A token whose exp equals the current second is already expired."""
         token = make_google_jwt(exp=int(time.time()))
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         # May or may not be expired depending on sub-second timing; accept 200 or 401
         assert resp["statusCode"] in (200, 401)
 
     def test_far_future_exp_is_valid(self, handler):
         token = make_google_jwt(exp=int(time.time()) + 86400)
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
 
 
 class TestEmailVerifiedFalse:
     def test_unverified_email_returns_401(self, handler):
         token = make_google_jwt(email_verified=False)
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
         body = json.loads(resp["body"])
         assert "verified" in body["error"].lower() or "email" in body["error"].lower()
@@ -356,7 +370,7 @@ class TestEmailVerifiedFalse:
             "picture": "",
         }
         token = f"{_b64url(header)}.{_b64url(payload)}.fakesig"
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         # The handler checks `not payload.get("email_verified", False)`;
         # "false" is truthy in Python, so this is technically accepted — document the behaviour.
         # The test asserts a deterministic response (not an unhandled exception).
@@ -375,14 +389,14 @@ class TestMissingEmail:
             # deliberately omit "email"
         }
         token = f"{_b64url(header)}.{_b64url(payload)}.fakesig"
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
         body = json.loads(resp["body"])
         assert "email" in body["error"].lower()
 
     def test_empty_email_string_returns_401(self, handler):
         token = make_google_jwt(email="")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
 
 
@@ -393,14 +407,21 @@ class TestMissingEmail:
 class TestResponseShape:
     def test_success_response_contains_all_token_fields(self, handler):
         token = make_google_jwt(sub="shape-sub", email="shape@example.com")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         body = json.loads(resp["body"])
-        for field in ("AccessToken", "IdToken", "RefreshToken", "ExpiresIn", "TokenType", "user_id"):
+        for field in (
+            "AccessToken",
+            "IdToken",
+            "RefreshToken",
+            "ExpiresIn",
+            "TokenType",
+            "user_id",
+        ):
             assert field in body, f"Missing field: {field}"
 
     def test_success_response_has_correct_content_type_header(self, handler):
         token = make_google_jwt(sub="ct-sub", email="ct@example.com")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["headers"]["Content-Type"] == "application/json"
 
     def test_error_response_has_error_key(self, handler):
@@ -410,7 +431,7 @@ class TestResponseShape:
 
     def test_success_response_cors_header_present(self, handler):
         token = make_google_jwt(sub="cors-sub", email="cors@example.com")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["headers"].get("Access-Control-Allow-Origin") == "*"
 
 
@@ -470,7 +491,7 @@ class TestNewUserProfileFields:
             given_name="Alice",
             family_name="Smith",
         )
-        handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
@@ -479,18 +500,6 @@ class TestNewUserProfileFields:
         assert item is not None
         assert item["first_name"] == "Alice"
         assert item["last_name"] == "Smith"
-
-    def test_new_user_profile_has_is_verified_false(self, handler):
-        """New profiles must have is_verified=False."""
-        token = make_google_jwt(sub="iv-sub", email="isverified@example.com")
-        handler.lambda_handler(_make_event({"idToken": token}), {})
-
-        db = boto3.resource("dynamodb", region_name="eu-west-3")
-        item = db.Table("Users").get_item(
-            Key={"PK": "USER#iv-sub", "SK": "PROFILE"}
-        ).get("Item")
-        assert item is not None
-        assert item["is_verified"] is False
 
     def test_given_name_family_name_absent_defaults_empty(self, handler):
         """When given_name/family_name are absent from the JWT payload, first_name/last_name default to ''."""
@@ -508,7 +517,7 @@ class TestNewUserProfileFields:
             # deliberately omit given_name and family_name
         }
         token = f"{_b64url(header)}.{_b64url(payload_dict)}.fakesig"
-        handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
@@ -524,7 +533,11 @@ class TestLocationFromRequestBody:
         """location_lat/location_lon from the POST body are persisted in the DynamoDB profile."""
         from decimal import Decimal
         token = make_google_jwt(sub="loc-sub", email="location@example.com")
-        body = {"idToken": token, "location_lat": "37.7749", "location_lon": "-122.4194"}
+        body = {
+            "idToken": token,
+            "location_lat": "37.7749",
+            "location_lon": "-122.4194",
+        }
         handler.lambda_handler(_make_event(body), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
@@ -539,7 +552,7 @@ class TestLocationFromRequestBody:
         """When location_lat/location_lon are absent from the POST body, they default to Decimal('0')."""
         from decimal import Decimal
         token = make_google_jwt(sub="noloc-sub", email="nolocation@example.com")
-        handler.lambda_handler(_make_event({"idToken": token}), {})
+        handler.lambda_handler(_auth_event(token), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
@@ -554,7 +567,7 @@ class TestEnrichedResponse:
     def test_response_includes_email(self, handler):
         """Success response body must include the 'email' field."""
         token = make_google_jwt(sub="er-email-sub", email="enriched@example.com")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
         body = json.loads(resp["body"])
         assert "email" in body
@@ -568,7 +581,7 @@ class TestEnrichedResponse:
             given_name="Bob",
             family_name="Jones",
         )
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
         body = json.loads(resp["body"])
         assert body.get("first_name") == "Bob"
@@ -581,32 +594,16 @@ class TestEnrichedResponse:
             email="er_pic@example.com",
             picture="https://photos.example.com/avatar.png",
         )
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
         body = json.loads(resp["body"])
         assert "profile_picture_url" in body
         assert body["profile_picture_url"] == "https://photos.example.com/avatar.png"
 
-    def test_response_includes_is_verified_false_for_new_user(self, handler):
-        """Success response body must include 'is_verified', set to False for a new user."""
-        token = make_google_jwt(sub="er-iv-sub", email="er_iv@example.com")
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
+    def test_response_does_not_include_phone(self, handler):
+        """Success response body must not include a phone number."""
+        token = make_google_jwt(sub="er-phone-sub", email="er_phone@example.com")
+        resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
         body = json.loads(resp["body"])
-        assert "is_verified" in body
-        assert body["is_verified"] is False
-
-
-class TestExistingUserProfileFieldsReturned:
-    def test_existing_user_returns_is_verified_from_stored_profile(self, handler):
-        """On second login the response must return is_verified from the stored DynamoDB record."""
-        token = make_google_jwt(sub="eu-iv-sub", email="eu_iv@example.com")
-        # First call — creates the profile with is_verified=False
-        handler.lambda_handler(_make_event({"idToken": token}), {})
-
-        # Second call — existing user path; must return is_verified from stored record
-        resp = handler.lambda_handler(_make_event({"idToken": token}), {})
-        assert resp["statusCode"] == 200
-        body = json.loads(resp["body"])
-        assert "is_verified" in body
-        assert body["is_verified"] is False
+        assert "phone" not in body

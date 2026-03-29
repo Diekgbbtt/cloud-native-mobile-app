@@ -68,7 +68,7 @@ The app supports two sign-in methods on the login screen:
 Standard `USER_PASSWORD_AUTH` flow via the Cognito SDK. If the account is unconfirmed (LocalStack dev accounts), a verification prompt is shown.
 
 ### Google Sign-In
-Tapping "Continue with Google" calls `GoogleSignin.signIn()` (via `@react-native-google-signin/google-signin`), obtains a Google `idToken`, then requests foreground location permission via `expo-location`. If granted, the device's `latitude` and `longitude` are collected at `Accuracy.Balanced`; if denied or unavailable, both default to `0`. The app then POSTs `{ idToken, location_lat, location_lon }` to `POST /auth/google` on the API Gateway. The Lambda exchanges the Google token for Cognito tokens, creates or updates the user profile with the provided coordinates, and returns an enriched response containing Cognito tokens (`AccessToken`, `IdToken`, `RefreshToken`) plus profile fields (`user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_verified`). The app stores all fields in the `user` state, so all subsequent authenticated API calls work identically.
+Tapping "Continue with Google" calls `GoogleSignin.signIn()` (via `@react-native-google-signin/google-signin`) and uses the returned `idToken` directly. The flow then requests foreground location permission via `expo-location`; if granted, the device's `latitude` and `longitude` are collected at `Accuracy.Balanced`, otherwise both default to `0`. The app POSTs `{ idToken, location_lat, location_lon }` to `POST /auth/google` on the API Gateway. The Lambda exchanges the Google token for Cognito tokens and returns an enriched response containing Cognito tokens (`AccessToken`, `IdToken`, `RefreshToken`) plus profile fields (`user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`). The app stores those fields in the `user` state, so all subsequent authenticated API calls work identically. The frontend no longer stores `phone` in user state.
 
 Google Sign-In requires a development build (`npx expo run:ios` / `npx expo run:android`). It will not work in Expo Go because the native Google Sign-In SDK must be compiled into the app.
 
@@ -85,6 +85,4 @@ After the first `npx expo run:ios`/`npx expo run:android`, subsequent JS-only ch
 
 **Env vars used:**
 - `EXPO_PUBLIC_API_BASE_URL` — base URL for the `/auth/google` Lambda endpoint (auto-populated by `terraform apply`)
-
-
 

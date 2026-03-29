@@ -52,6 +52,9 @@ pip install -r requirements.txt
 # Run all tests
 pytest
 
+# Run the Google auth + user service contract tests
+pytest test_google_auth_lambda.py test_user_service.py -q
+
 # Run a single service
 pytest test_user_service.py
 pytest test_chat_service.py
@@ -89,32 +92,29 @@ pytest test_google_auth_lambda.py -v
 
 **Behaviour contracts established by the tests:**
 - `POST /auth/google` with a missing or empty `idToken` returns HTTP 400.
+- `POST /auth/google` accepts `idToken` plus optional `location_lat` / `location_lon`; no Google access token is part of the contract.
 - `body: null` (API Gateway passes null when no body is sent) returns HTTP 400, not 500 (bug fixed in handler).
 - Tokens with an invalid issuer, expired `exp`, `email_verified: false`, or missing `email` return HTTP 401.
 - Both `https://accounts.google.com` and `accounts.google.com` are valid issuers.
 - On first login, a DynamoDB profile is created at `PK=USER#{google_sub}`, `SK=PROFILE`.
   - `first_name` / `last_name` are extracted from `given_name` / `family_name` in the JWT; absent fields default to `""`.
-  - `is_verified` is always `False` for newly created profiles.
   - `location_lat` / `location_lon` are read from the POST body (as Decimals); absent fields default to `Decimal("0")`.
 - On subsequent logins, the profile is not duplicated; only Cognito password is rotated.
-- Success response shape: `AccessToken`, `IdToken`, `RefreshToken`, `ExpiresIn`, `TokenType`, `user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_verified`.
-- When a user already exists, `is_verified` in the response reflects the stored DynamoDB record.
+- Success response shape: `AccessToken`, `IdToken`, `RefreshToken`, `ExpiresIn`, `TokenType`, `user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`.
 
 #### User service registration tests (`test_user_service.py` — `TestRegisterNewFields`)
 
-`RegisterRequest` now accepts three optional fields with defaults:
+`RegisterRequest` now accepts two optional fields with defaults:
 
 | Field | Type | Default | Behaviour |
 |---|---|---|---|
 | `first_name` | `str` | `""` | Stored in DynamoDB and returned from `GET /user/profile` |
 | `last_name` | `str` | `""` | Stored in DynamoDB and returned from `GET /user/profile` |
-| `is_verified` | `bool` | `False` | Stored in DynamoDB and returned from `GET /user/profile` |
 
 **Behaviour contracts established by the tests:**
 - Supplying `first_name`/`last_name` on registration persists both values and returns them from `GET /user/profile`.
 - Omitting `first_name`/`last_name` stores empty strings (not absent keys).
-- Supplying `is_verified=True` persists the value; it is returned as `true` from profile.
-- Omitting `is_verified` stores `False` (not absent).
-- All three fields together persist and round-trip correctly.
+- `is_verified` is no longer part of the registration schema or response payload.
+- The `phone` field is no longer part of the registration payload or response payload.
+- The optional registration fields round-trip correctly.
 - All existing registration tests continue to pass (backward-compatible defaults).
-

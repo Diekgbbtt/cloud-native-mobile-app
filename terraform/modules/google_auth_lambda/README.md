@@ -110,8 +110,7 @@ module "google_auth_lambda" {
   "email": "string",
   "first_name": "string (from Google given_name, default \"\")",
   "last_name": "string (from Google family_name, default \"\")",
-  "profile_picture_url": "string (from Google picture, default \"\")",
-  "is_verified": false
+  "profile_picture_url": "string (from Google picture, default \"\")"
 }
 ```
 
@@ -125,13 +124,11 @@ module "google_auth_lambda" {
 | `email` | Google JWT `email` | — |
 | `first_name` | Google JWT `given_name` | `""` |
 | `last_name` | Google JWT `family_name` | `""` |
-| `is_verified` | hardcoded | `False` |
 | `location_lat` | request body | `Decimal("0")` |
 | `location_lon` | request body | `Decimal("0")` |
 | `event_discovery_radius_km` | hardcoded | `20` |
 | `account_type` | hardcoded | `"USER"` |
 | `profile_picture_url` | Google JWT `picture` | `""` |
-| `phone` | hardcoded | `""` |
 | `auth_provider` | hardcoded | `"google"` |
 | `google_sub` | Google JWT `sub` | — |
 | `created_at` | auto-generated | UTC ISO timestamp |
@@ -210,7 +207,7 @@ pytest test_google_auth_lambda.py -v
 ```
 
 Key test classes for the enriched profile feature:
-- `TestNewUserProfileFields` — first_name/last_name from JWT, is_verified default
+- `TestNewUserProfileFields` — first_name/last_name are persisted from Google payloads
 - `TestLocationFromRequestBody` — location passthrough and default-to-zero
-- `TestEnrichedResponse` — response includes email, names, picture, is_verified
-- `TestExistingUserProfileFieldsReturned` — existing user returns stored is_verified
+- `TestEnrichedResponse` — response includes email, names, and picture
+- `TestExistingUserProfileFieldsReturned` — legacy profiles and conflict paths remain covered

@@ -163,7 +163,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 first_name: data.first_name,
                 last_name: data.last_name,
                 profile_picture_url: data.profile_picture_url,
-                is_verified: data.is_verified,
                 token: data.IdToken,
                 accessToken: data.AccessToken,
                 refreshToken: data.RefreshToken,
