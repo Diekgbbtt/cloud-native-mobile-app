@@ -159,6 +159,8 @@ resource "null_resource" "build_microservice_images" {
 
 module "dynamodb" {
   source = "../../modules/dynamodb"
+
+  users_table_name = "Users"
 }
 
 module "media_storage" {
@@ -190,12 +192,13 @@ module "apigateway" {
 
 module "google_auth_lambda" {
   source = "../../modules/google_auth_lambda"
+  depends_on = [module.dynamodb]  # Ensure Users table exists first
 
   cognito_user_pool_id  = module.cognito.cognito_user_pool_id
   cognito_user_pool_arn = module.cognito.cognito_user_pool_arn
   cognito_client_id     = module.cognito.cognito_client_id
-  google_client_id      = "***REDACTED***"
-  users_table           = "Users"
+  google_client_id      = "dev-bypass"  # Use dev bypass for LocalStack testing
+  users_table           = module.dynamodb.users_table_name
   dynamodb_endpoint     = "http://host.docker.internal:4566"
   cognito_endpoint      = "http://host.docker.internal:4566"
   aws_region            = "eu-west-3"

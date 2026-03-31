@@ -11,7 +11,7 @@
     "ios": {
       "bundleIdentifier": "com.bubble.app",
       "supportsTablet": true,
-      "googleServicesFile": "./mobile/config/google-oauth/ios/client_secret_***REDACTED***.plist",
+      "googleServicesFile": "./mobile/config/google-oauth/ios/client_***REDACTED***.plist",
       "bundleURLTypes": [
         {
           "CFBundleURLName": "com.bubble.app",
@@ -25,7 +25,6 @@
     },
     "android": {
       "package": "com.bubble.app",
-      "googleServicesFile": "./mobile/config/google-oauth/android/client_secret_***REDACTED***.json",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

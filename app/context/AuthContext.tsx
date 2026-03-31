@@ -125,12 +125,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             Alert.alert('Not Available', 'Google Sign-In is not available on web. Please use email/password to sign in.');
             return { success: false };
         }
+        
         setIsLoading(true);
         try {
             const { GoogleSignin } = require('@react-native-google-signin/google-signin');
             await GoogleSignin.hasPlayServices();
             const signInResult = await GoogleSignin.signIn();
             const idToken = signInResult.data?.idToken;
+            
             if (!idToken) {
                 throw new Error('No ID token received from Google');
             }
@@ -158,10 +160,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 body: JSON.stringify({ idToken, location_lat, location_lon }),
             });
 
-            const data = await response.json();
-            if (!response.ok) {
-                throw new Error(data.error || 'Google sign-in failed');
+            // ==========================================
+            // FIX: FRONTEND SAFEGUARD LOGIC
+            // ==========================================
+            const rawText = await response.text();
+            console.log("RAW BACKEND RESPONSE:", rawText);
+            console.log("Response Status:", response.status);
+            console.log("Response Headers:", response.headers);
+
+            if (!rawText || rawText.trim() === "") {
+                throw new Error(`Backend returned a completely empty 0-byte response (Status: ${response.status}). The Lambda may not be returning a body.`);
             }
+
+            let data;
+            try {
+                data = JSON.parse(rawText);
+            } catch (parseError) {
+                const preview = rawText ? rawText.substring(0, 200) : "(null)";
+                throw new Error(`Backend returned invalid JSON: ${preview}`);
+            }
+
+            if (!response.ok) {
+                throw new Error(data.error || 'Google sign-in failed on the backend');
+            }
+            // ==========================================
 
             setUser({
                 user_id: data.user_id,
@@ -194,3 +216,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         </AuthContext.Provider>
     );
 }
+
+// FIX: Export default to stop the Expo Router Layout warning
+export default AuthProvider;

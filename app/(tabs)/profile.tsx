@@ -31,8 +31,13 @@ export default function ProfileScreen() {
         }
     };
 
-    // Safe fallback for the image to prevent crashes
-    const avatarUri = user?.avatar || "https://i.pravatar.cc/150?img=11";
+    // Get user data from auth context
+    const firstName = user?.first_name || 'BUBBLE';
+    const lastName = user?.last_name || 'USER';
+    const fullName = `${firstName} ${lastName}`.toUpperCase();
+    const email = user?.email || 'USER@BUBBLE.COM';
+    const userId = user?.user_id || 'UNKNOWN';
+    const profilePictureUrl = user?.profile_picture_url || "https://i.pravatar.cc/150?img=11";
 
     return (
         <View style={styles.container}>
@@ -41,13 +46,13 @@ export default function ProfileScreen() {
                 {/* STACKED, LEFT-ALIGNED PROFILE HEADER */}
                 <View style={styles.profileHeader}>
                     <Image
-                        source={{ uri: avatarUri }}
+                        source={{ uri: profilePictureUrl }}
                         style={styles.avatar}
                     />
                     
-                    <Text style={styles.name}>{user?.name || 'BUBBLE USER'}</Text>
+                    <Text style={styles.name}>{fullName}</Text>
                     
-                    <Text style={styles.email}>{user?.email || 'USER@BUBBLE.COM'}</Text>
+                    <Text style={styles.email}>{email}</Text>
                     
                     {/* System Status Pill */}
                     <View style={styles.statusPill}>
@@ -58,12 +63,16 @@ export default function ProfileScreen() {
                 {/* Extra System Data Rows */}
                 <View style={styles.dataSection}>
                     <View style={styles.dataRow}>
-                        <Text style={styles.dataLabel}>SYSTEM ID</Text>
-                        <Text style={styles.dataValue}>#00-8472-X</Text>
+                        <Text style={styles.dataLabel}>USER ID</Text>
+                        <Text style={styles.dataValue}>{userId.substring(0, 20)}</Text>
                     </View>
                     <View style={styles.dataRow}>
-                        <Text style={styles.dataLabel}>NETWORK ROLE</Text>
-                        <Text style={styles.dataValue}>STANDARD USER</Text>
+                        <Text style={styles.dataLabel}>AUTH PROVIDER</Text>
+                        <Text style={styles.dataValue}>GOOGLE OAUTH</Text>
+                    </View>
+                    <View style={styles.dataRow}>
+                        <Text style={styles.dataLabel}>ACCOUNT STATUS</Text>
+                        <Text style={styles.dataValue}>VERIFIED</Text>
                     </View>
                 </View>
 
