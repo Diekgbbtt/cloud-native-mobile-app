@@ -11,7 +11,17 @@
     "ios": {
       "bundleIdentifier": "com.bubble.app",
       "supportsTablet": true,
-      "googleServicesFile": "./mobile/config/google-oauth/ios/client_***REDACTED***.plist"
+      "googleServicesFile": "./mobile/config/google-oauth/ios/client_secret_***REDACTED***.plist",
+      "bundleURLTypes": [
+        {
+          "CFBundleURLName": "com.bubble.app",
+          "CFBundleURLSchemes": [
+            "bubble",
+            "com.bubble.app",
+            "com.googleusercontent.apps.***REDACTED***"
+          ]
+        }
+      ]
     },
     "android": {
       "package": "com.bubble.app",

@@ -1,6 +1,6 @@
 import 'react-native-get-random-values';
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import {
     CognitoIdentityProviderClient,
     InitiateAuthCommand,
@@ -22,7 +22,9 @@ const cognitoClient = new CognitoIdentityProviderClient({
     credentials: { accessKeyId: "test", secretAccessKey: "test" }
 });
 
-if (!isExpoGo) {
+// Only configure Google Sign-in for native platforms (iOS, Android)
+// Web support requires a sponsor license
+if (!isExpoGo && Platform.OS !== 'web') {
     const { GoogleSignin } = require('@react-native-google-signin/google-signin');
     GoogleSignin.configure({
         webClientId: '***REDACTED***',
@@ -117,6 +119,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const signInWithGoogle = async () => {
         if (isExpoGo) {
             Alert.alert('Not Available', 'Google Sign-In requires a native build. Use email/password to sign in.');
+            return { success: false };
+        }
+        if (Platform.OS === 'web') {
+            Alert.alert('Not Available', 'Google Sign-In is not available on web. Please use email/password to sign in.');
             return { success: false };
         }
         setIsLoading(true);
