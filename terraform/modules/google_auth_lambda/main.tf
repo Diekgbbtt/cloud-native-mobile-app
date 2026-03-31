@@ -149,28 +149,3 @@ resource "aws_lambda_permission" "apigw_invoke_google_auth" {
   source_arn    = "arn:aws:execute-api:${var.aws_region}:000000000000:${var.rest_api_id}/*/*"
 }
 
-# ---------------------------------------------------------------------------
-# Separate deployment for the Lambda route.
-# This redeployment is triggered by changes to the /auth/google integration,
-# leaving the apigateway module's own deployment untouched.
-# The apigateway module manages the stage, so we just need the deployment.
-# ---------------------------------------------------------------------------
-resource "aws_api_gateway_deployment" "google_auth_deploy" {
-  depends_on = [
-    aws_api_gateway_integration.auth_google_lambda
-  ]
-
-  rest_api_id = var.rest_api_id
-
-  triggers = {
-    redeployment = sha1(jsonencode({
-      resource_id    = aws_api_gateway_resource.auth_google.id
-      integration_id = aws_api_gateway_integration.auth_google_lambda.uri
-    }))
-  }
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-

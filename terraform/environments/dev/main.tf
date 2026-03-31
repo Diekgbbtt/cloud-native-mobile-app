@@ -159,8 +159,6 @@ resource "null_resource" "build_microservice_images" {
 
 module "dynamodb" {
   source = "../../modules/dynamodb"
-
-  users_table_name = "Users"
 }
 
 module "media_storage" {
@@ -188,17 +186,21 @@ module "apigateway" {
     event      = "http://host.docker.internal:${local.microservices.event.port}"
     chat       = "http://host.docker.internal:${local.microservices.chat.port}"
   }
+
+  # Placeholder for external integration dependencies - set below after google_auth_lambda is declared
+  external_integration_arns        = []
+  external_module_depends_on       = []
 }
 
 module "google_auth_lambda" {
   source = "../../modules/google_auth_lambda"
-  depends_on = [module.dynamodb]  # Ensure Users table exists first
+  depends_on = [module.dynamodb, module.apigateway]  # Ensure Users table and API Gateway exist
 
   cognito_user_pool_id  = module.cognito.cognito_user_pool_id
   cognito_user_pool_arn = module.cognito.cognito_user_pool_arn
   cognito_client_id     = module.cognito.cognito_client_id
   google_client_id      = "dev-bypass"  # Use dev bypass for LocalStack testing
-  users_table           = module.dynamodb.users_table_name
+  users_table           = "Users"
   dynamodb_endpoint     = "http://host.docker.internal:4566"
   cognito_endpoint      = "http://host.docker.internal:4566"
   aws_region            = "eu-west-3"
@@ -206,6 +208,22 @@ module "google_auth_lambda" {
   root_resource_id      = module.apigateway.root_resource_id
   stage_name            = module.apigateway.dev_stage_name
 }
+
+# Force API Gateway to redeploy after Google Auth Lambda integration is added.
+# This ensures the /auth/google endpoint is properly registered in the API Gateway stage.
+resource "null_resource" "api_gateway_redeploy_trigger" {
+  depends_on = [module.google_auth_lambda]
+
+  triggers = {
+    google_auth_lambda_arn = module.google_auth_lambda.lambda_invoke_arn
+  }
+
+  provisioner "local-exec" {
+    command = "aws apigateway create-deployment --rest-api-id ${module.apigateway.rest_api_id} --stage-name ${module.apigateway.dev_stage_name} --region eu-west-3 --endpoint-url http://localhost:4566 --no-cli-pager 2>&1 || echo '[REDEPLOY] API Gateway already deployed'"
+  }
+}
+
+
 
 resource "aws_ecs_cluster" "dev" {
   name = "dev-local-cluster"
@@ -381,6 +399,11 @@ output "cognito_client_id" {
 output "api_gateway_url" {
   description = "API Gateway invoke URL"
   value       = module.apigateway.api_gateway_url
+}
+
+output "api_gateway_id" {
+  description = "API Gateway REST API ID"
+  value       = module.apigateway.rest_api_id
 }
 
 output "cognito_domain" {

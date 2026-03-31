@@ -3,11 +3,12 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "scripts": {
-    "start": "expo start",
+    "sync-env": "bash scripts/sync-frontend-env.sh",
+    "start": "npm run sync-env && expo start",
     "reset-project": "node ./scripts/reset-project.js",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
-    "web": "expo start --web",
+    "android": "npm run sync-env && expo run:android",
+    "ios": "npm run sync-env && expo run:ios",
+    "web": "npm run sync-env && expo start --web",
     "lint": "expo lint"
   },
   "dependencies": {

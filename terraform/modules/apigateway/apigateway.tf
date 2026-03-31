@@ -233,6 +233,7 @@ resource "aws_api_gateway_deployment" "api_deploy" {
         for key, integration in aws_api_gateway_integration.endpoint_integration :
         "${key}:${integration.resource_id}:${integration.http_method}:${integration.integration_http_method}:${integration.type}:${integration.uri}"
       ]
+      external_integrations = var.external_integration_arns
     }))
   }
 
@@ -243,7 +244,16 @@ resource "aws_api_gateway_deployment" "api_deploy" {
   rest_api_id = aws_api_gateway_rest_api.main_api.id
 }
 
+# Null resource to handle dependencies on external modules
+resource "null_resource" "external_integrations_dependency" {
+  triggers = {
+    external_deps = length(var.external_module_depends_on) > 0 ? "depends_on_external" : "no_external_deps"
+  }
+}
+
 resource "aws_api_gateway_stage" "default" {
+  depends_on = [null_resource.external_integrations_dependency]
+
   deployment_id = aws_api_gateway_deployment.api_deploy.id
   rest_api_id   = aws_api_gateway_rest_api.main_api.id
   stage_name    = var.stage_name
