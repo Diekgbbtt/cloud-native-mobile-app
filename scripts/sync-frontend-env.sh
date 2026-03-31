@@ -25,6 +25,7 @@ COGNITO_CLIENT_ID="$(get_output cognito_client_id)"
 COGNITO_USER_POOL_ID="$(get_output cognito_user_pool_id)"
 COGNITO_DOMAIN_PREFIX="$(get_output cognito_domain)"
 API_GATEWAY_URL="$(get_output api_gateway_url)"
+API_GATEWAY_ID="$(get_output api_gateway_id)"
 
 # For local development, use localhost. The API Gateway URL from Terraform already uses localhost:4566
 # If you need to test on physical devices on the same network, edit this script to use detect_lan_ip()
@@ -67,3 +68,34 @@ EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT=${LOCALSTACK_ENDPOINT}
 EOF
 
 echo "Wrote ${OUT_FILE}"
+
+# =====================================================
+# AUTO-REDEPLOY API GATEWAY AFTER ENV SYNC
+# =====================================================
+# After LocalStack restarts (or terraform apply), the /auth/google endpoint
+# needs an explicit API Gateway deployment to be activated in the stage.
+# This ensures the endpoint is always available without manual intervention.
+
+if [[ -z "${API_GATEWAY_ID}" ]]; then
+  echo "[REDEPLOY] Skipping API Gateway redeploy - no API ID available"
+  exit 0
+fi
+
+echo "[REDEPLOY] Redeploying API Gateway ${API_GATEWAY_ID} to activate /auth/google endpoint..."
+
+# Set AWS credentials for LocalStack (dummy values, LocalStack doesn't validate them)
+export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-test}"
+export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-test}"
+
+# Trigger API Gateway deployment
+if aws apigateway create-deployment \
+  --rest-api-id "${API_GATEWAY_ID}" \
+  --stage-name api \
+  --region eu-west-3 \
+  --endpoint-url http://localhost:4566 \
+  --no-cli-pager 2>&1 | grep -q '"id"'; then
+  echo "[REDEPLOY] ✓ API Gateway redeployed successfully"
+else
+  echo "[REDEPLOY] ⚠ API Gateway redeployment may have failed (LocalStack might be down)"
+  echo "[REDEPLOY] If the app doesn't work, try running: npm run sync-env"
+fi
