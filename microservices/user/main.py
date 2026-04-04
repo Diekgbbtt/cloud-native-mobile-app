@@ -8,7 +8,6 @@ from fastapi import FastAPI, APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from dynamo import (
     users_table,
-    social_graph_table,
     s3,
     user_media_bucket,
     media_public_base_url,
@@ -37,14 +36,6 @@ class ProfileMediaUploadUrlRequest(BaseModel):
     user_id: str
     file_name: str
     content_type: str = "image/jpeg"
-
-
-class SocialRequest(BaseModel):
-    action: str
-    user_id: str
-    friend_id: str
-    status: str = "ACCEPTED"
-    is_close_friend: bool = False
 
 
 # ---------------------------------------------------------
@@ -200,61 +191,6 @@ def search_users(request: Request, limit: int = 50):
 
     return {"count": min(len(items), limit), "items": items[:limit]}
 
-
-@router.post("/social")
-def social(req: SocialRequest):
-    """
-    Manage friendship relation items in SocialGraph table.
-    Supported actions: create, delete, update_close_friend.
-    """
-    pk = f"USER#{req.user_id}"
-    sk = f"FRIEND#{req.friend_id}"
-
-    if req.action == "create":
-        item = {
-            "PK": pk,
-            "SK": sk,
-            "status": req.status,
-            "is_close_friend": req.is_close_friend,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        try:
-            social_graph_table.put_item(
-                Item=item,
-                ConditionExpression="attribute_not_exists(PK) AND attribute_not_exists(SK)",
-            )
-        except ClientError as err:
-            if err.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-                raise HTTPException(status_code=409, detail="Friendship already exists") from err
-            raise
-        return item
-
-    if req.action == "delete":
-        existing = social_graph_table.get_item(Key={"PK": pk, "SK": sk}).get("Item")
-        if not existing:
-            raise HTTPException(status_code=404, detail="Friendship not found")
-
-        social_graph_table.delete_item(Key={"PK": pk, "SK": sk})
-        return {"deleted": True, "PK": pk, "SK": sk}
-
-    if req.action == "update_close_friend":
-        existing = social_graph_table.get_item(Key={"PK": pk, "SK": sk}).get("Item")
-        if not existing:
-            raise HTTPException(status_code=404, detail="Friendship not found")
-
-        social_graph_table.update_item(
-            Key={"PK": pk, "SK": sk},
-            UpdateExpression="SET is_close_friend = :close_friend",
-            ExpressionAttributeValues={":close_friend": req.is_close_friend},
-        )
-
-        updated = social_graph_table.get_item(Key={"PK": pk, "SK": sk}).get("Item")
-        return updated
-
-    raise HTTPException(
-        status_code=400,
-        detail="Unsupported action. Use create, delete, or update_close_friend",
-    )
 
 
 # ---------------------------------------------------------

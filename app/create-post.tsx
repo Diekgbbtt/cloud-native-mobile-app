@@ -19,7 +19,7 @@ const COLORS = {
     borderColor: '#333333',
 };
 
-const DAILYPOST_DIRECT = 'http://localhost:3006';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 
 export default function CreatePostScreen() {
     const router = useRouter();
@@ -36,7 +36,9 @@ export default function CreatePostScreen() {
     useEffect(() => {
         async function checkAlreadyPosted() {
             try {
-                const res = await fetch(`${DAILYPOST_DIRECT}/dailypost/posts?user_id=${userId}`);
+                const res = await fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, {
+                    headers: { Authorization: user?.token },
+                });
                 const data = await res.json();
                 const today = new Date().toDateString();
                 const posted = (data.items ?? []).some(
@@ -78,9 +80,9 @@ export default function CreatePostScreen() {
             const contentType = mediaType === 'video' ? `video/${ext}` : `image/${ext}`;
             const fileName = `${Date.now()}.${ext}`;
 
-            const res = await fetch(`${DAILYPOST_DIRECT}/dailypost/media/upload-url`, {
+            const res = await fetch(`${API_BASE_URL}/dailypost/media/upload-url`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: user?.token },
                 body: JSON.stringify({ user_id: userId, file_name: fileName, content_type: contentType }),
             });
             const { upload_url, public_url } = await res.json();
@@ -97,9 +99,9 @@ export default function CreatePostScreen() {
         setPublishing(true);
         try {
             const uploadedUrl = await uploadMedia();
-            const res = await fetch(`${DAILYPOST_DIRECT}/dailypost/create`, {
+            const res = await fetch(`${API_BASE_URL}/dailypost/create`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: user?.token },
                 body: JSON.stringify({
                     user_id: userId,
                     post: caption.trim(),

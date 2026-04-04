@@ -46,6 +46,8 @@ flowchart LR
 				NEWS[newsletter :3003]
 				EVENT[event :3004]
 				CHAT[chat :3005]
+				DPOST[dailypost :3006]
+				SOC[social :3007]
 			end
 
 			subgraph DDB[DynamoDB Tables]
@@ -54,6 +56,7 @@ flowchart LR
 				T_EVENTS[Events\nGSI: EventScopeStartIndex]
 				T_CONTENT[Content]
 				T_CHAT[Chat]
+				T_DPOST[DailyPosts]
 				T_NOTIF[Notifications]
 			end
 		end
@@ -66,6 +69,8 @@ flowchart LR
 		APIGW -->|HTTP_PROXY /newsletter/*| NEWS
 		APIGW -->|HTTP_PROXY /event/*| EVENT
 		APIGW -->|HTTP_PROXY /chat/*| CHAT
+		APIGW -->|HTTP_PROXY /dailypost/*| DPOST
+		APIGW -->|HTTP_PROXY /social/*| SOC
 
 		USER --> T_USERS
 		FEED --> T_USERS
@@ -74,6 +79,8 @@ flowchart LR
 		NEWS --> T_SOCIAL
 		EVENT --> T_EVENTS
 		CHAT --> T_CHAT
+		DPOST --> T_DPOST
+		SOC --> T_SOCIAL
 ```
 
 ## 2) Network Endpoints and Application Endpoints
@@ -88,6 +95,8 @@ flowchart LR
 	- `http://host.docker.internal:3003` (`newsletter`)
 	- `http://host.docker.internal:3004` (`event`)
 	- `http://host.docker.internal:3005` (`chat`)
+	- `http://host.docker.internal:3006` (`dailypost`)
+	- `http://host.docker.internal:3007` (`social`)
 - ECS -> DynamoDB endpoint from service env vars:
 	- `DYNAMODB_ENDPOINT=http://host.docker.internal:4566`
 
@@ -97,11 +106,10 @@ All paths below are relative to `http://localhost:4566/rest`.
 
 | Method | Path | Auth | Required Headers | Required Params/Body | Proxied Service URI |
 |---|---|---|---|---|---|
-| POST | `/user/register` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "username": string, "email": string, "location_lat": number, "location_lon": number, "event_discovery_radius_km": number, "account_type": string, "profile_picture_url": string, "created_at"?: string }` | `http://host.docker.internal:3001/user/register` |
+| POST | `/user/register` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "username": string, "email": string, "location_lat": number, "location_lon": number, "event_discovery_radius_km": number, "account_type": string, "profile_picture_url": string, "created_at"?: string, "first_name"?: string, "last_name"?: string }` | `http://host.docker.internal:3001/user/register` |
 | POST | `/user/media/profile-upload-url` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "file_name": string, "content_type"?: string }` | `http://host.docker.internal:3001/user/media/profile-upload-url` |
 | GET | `/user/profile` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3001/user/profile` |
 | GET | `/user/search` | Cognito | `Authorization: Bearer <token>` | Query: any user profile attributes (`user_id`, `username`, `email`, `account_type`, etc.); optional `limit` | `http://host.docker.internal:3001/user/search` |
-| POST | `/user/social` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "action": "create"|"delete"|"update_close_friend", "user_id": string, "friend_id": string, "status"?: string, "is_close_friend"?: boolean }` | `http://host.docker.internal:3001/user/social` |
 | GET | `/feed/main` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3002/feed/main` |
 | GET | `/feed/search` | Cognito | `Authorization: Bearer <token>` | Query: `username` | `http://host.docker.internal:3002/feed/search` |
 | POST | `/feed/like` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "content_id": string, "user_id": string }` | `http://host.docker.internal:3002/feed/like` |
@@ -111,9 +119,22 @@ All paths below are relative to `http://localhost:4566/rest`.
 | GET | `/newsletter/settings` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3003/newsletter/settings` |
 | POST | `/event/create` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "event_id": string, "scope": string, "start_time": string }` | `http://host.docker.internal:3004/event/create` |
 | GET | `/event/details` | Cognito | `Authorization: Bearer <token>` | Query: `event_id` | `http://host.docker.internal:3004/event/details` |
+| POST | `/event/media/upload-url` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "event_id": string, "file_name": string, "content_type"?: string }` | `http://host.docker.internal:3004/event/media/upload-url` |
 | POST | `/chat/send` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "chat_id": string, "sender": string, "text": string }` | `http://host.docker.internal:3005/chat/send` |
 | GET | `/chat/history` | Cognito | `Authorization: Bearer <token>` | Query: `chat_id` | `http://host.docker.internal:3005/chat/history` |
-| POST | `/auth/google` | None | `Content-Type: application/json` | Body: `{ "idToken": string }` | Lambda `google_auth` (AWS_PROXY) — defined in `terraform/environments/dev/google_auth_lambda.tf`, not in this module |
+| POST | `/dailypost/create` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "user_id": string, "post": string, "events"?: string[], "media_url"?: string, "media_type"?: string }` | `http://host.docker.internal:3006/dailypost/create` |
+| GET | `/dailypost/posts` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3006/dailypost/posts` |
+| GET | `/dailypost/feed` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3006/dailypost/feed` |
+| POST | `/dailypost/share` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "post_id": string, "user_id": string, "friend_ids": string[] }` | `http://host.docker.internal:3006/dailypost/share` |
+| POST | `/dailypost/media/upload-url` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "user_id": string, "file_name": string, "content_type"?: string }` | `http://host.docker.internal:3006/dailypost/media/upload-url` |
+| POST | `/social/request` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "from_user_id": string, "to_user_id": string }` | `http://host.docker.internal:3007/social/request` |
+| POST | `/social/accept` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "user_id": string, "friend_id": string }` | `http://host.docker.internal:3007/social/accept` |
+| POST | `/social/reject` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "user_id": string, "friend_id": string }` | `http://host.docker.internal:3007/social/reject` |
+| DELETE | `/social/friendship` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "user_id": string, "friend_id": string }` | `http://host.docker.internal:3007/social/friendship` |
+| GET | `/social/friends` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3007/social/friends` |
+| GET | `/social/pending` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3007/social/pending` |
+| GET | `/social/status` | Cognito | `Authorization: Bearer <token>` | Query: `user_id`, `other_user_id` | `http://host.docker.internal:3007/social/status` |
+| POST | `/auth/google` | None | `Content-Type: application/json` | Body: `{ "idToken": string, "location_lat"?: number, "location_lon"?: number }` | Lambda `google_auth` (AWS_PROXY) — defined in `terraform/modules/google_auth_lambda` |
 
 ## 3) Interface Agreements
 
@@ -137,16 +158,19 @@ Primary key model across tables is `PK` + `SK` (both `S`).
 
 | Service | Table | Access pattern | Key contract |
 |---|---|---|---|
-| `user` | `Users` | register user profile | `PK=USER#{user_id}`, `SK=PROFILE` |
-| `user` | `Users` | get profile | `PK=USER#{user_id}`, `SK=PROFILE` |
+| `user` | `Users` | register/get profile | `PK=USER#{user_id}`, `SK=PROFILE` |
 | `feed` | `Content` | main feed query | Query `PK=USER#{user_id}` |
 | `feed` | `Users` | search profile by username | `PK=USER#{username}`, `SK=PROFILE` |
-| `feed` | `Content` | like content | `PK=CONTENT#{content_id}`, `SK=LIKE#{user_id}` |
-| `feed` | `Content` | comment content | `PK=CONTENT#{content_id}`, `SK=COMMENT#{user_id}` |
-| `newsletter` | `Users` | read profile/settings | `PK=USER#{user_id}`, `SK=PROFILE/NEWSLETTER_SELECTION` |
+| `newsletter` | `Users` | read profile/settings | `PK=USER#{user_id}`, `SK=PROFILE` or `SK=NEWSLETTER_SELECTION` |
 | `newsletter` | `SocialGraph` | read friendships | Query `PK=USER#{user_id}` |
 | `event` | `Events` | create/get event metadata | `PK=EVENT#{event_id}`, `SK=METADATA` |
-| `chat` | `Chat` | send/read messages | `PK=CHAT#{chat_id}`, `SK=MSG#{sender}` (query by `PK`) |
+| `chat` | `Chat` | send message | `PK=CHAT#{chat_id}`, `SK=MSG#{timestamp}#{sender}` |
+| `chat` | `Chat` | read history | Query `PK=CHAT#{chat_id}` (returns messages in chronological order) |
+| `dailypost` | `DailyPosts` | create/get/deliver posts | `PK=USER#{user_id}`, `SK=POST#{timestamp}` |
+| `social` | `SocialGraph` | send friend request | `PK=USER#{user_id}`, `SK=FRIEND#{friend_id}`, `status=PENDING`, `initiated_by={requester_id}` (written on both sides) |
+| `social` | `SocialGraph` | accept/reject request | Update or delete both-side items; on accept `status` → `FRIENDS`, `initiated_by` removed |
+| `social` | `SocialGraph` | delete friendship | Delete `PK=USER#{user_id}`, `SK=FRIEND#{friend_id}` and the reverse |
+| `social` | `SocialGraph` | list friends / status | Query `PK=USER#{user_id}`, filter by `status` |
 
 ## 4) Sample End-to-End Interaction Diagrams
 
@@ -353,11 +377,12 @@ sequenceDiagram
 - POST endpoints require:
 	- `Content-Type: application/json`
 - Common required query parameters:
-	- `user_id` (`/user/profile`, `/feed/main`, `/newsletter/daily`, `/newsletter/settings`, optional for `/user/search`)
+	- `user_id` (`/user/profile`, `/feed/main`, `/newsletter/daily`, `/newsletter/settings`, `/dailypost/posts`, `/dailypost/feed`, `/social/friends`, `/social/pending`; optional for `/user/search`)
 	- profile filters (`/user/search`: `username`, `email`, `account_type`, `location_lat`, `location_lon`, `event_discovery_radius_km`)
 	- `username` (`/feed/search`)
 	- `event_id` (`/event/details`)
 	- `chat_id` (`/chat/history`)
+	- `user_id` + `other_user_id` (`/social/status`)
 
 ## Related Application README References
 

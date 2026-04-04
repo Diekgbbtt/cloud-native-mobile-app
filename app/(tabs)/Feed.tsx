@@ -6,7 +6,7 @@ import { useAuth } from '@/app/context/AuthContext';
 
 import postsPayload from '@/data/posts.json';
 
-const DAILYPOST_DIRECT = 'http://localhost:3006';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 
 interface DeliveredPost {
     post_id: string;
@@ -78,8 +78,8 @@ export default function Feed() {
             async function load() {
                 try {
                     const [feedRes, ownRes] = await Promise.all([
-                        fetch(`${DAILYPOST_DIRECT}/dailypost/feed?user_id=${userId}`),
-                        fetch(`${DAILYPOST_DIRECT}/dailypost/posts?user_id=${userId}`),
+                        fetch(`${API_BASE_URL}/dailypost/feed?user_id=${userId}`, { headers: { Authorization: (user as any)?.token } }),
+                        fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, { headers: { Authorization: (user as any)?.token } }),
                     ]);
                     const feedData = feedRes.ok ? await feedRes.json() : { items: [] };
                     const ownData = ownRes.ok ? await ownRes.json() : { items: [] };

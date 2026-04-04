@@ -41,6 +41,7 @@ The system is implemented using the following DynamoDB tables:
 - Events
 - Content
 - Chat
+- DailyPosts
 - Notifications
 
 Each table stores **multiple entity types** using structured PK/SK prefixes.
@@ -76,6 +77,8 @@ SK = PROFILE
 
 ### SocialGraph Table
 
+Managed exclusively by the `social` microservice (port 3007). Every relationship is stored as **two symmetric items** — one for each direction — so each user can query their own `PK` to see all their relationships without a GSI.
+
 #### Key Schema
 
 ```
@@ -83,16 +86,29 @@ PK = USER#{user_id}
 SK = FRIEND#{friend_id}
 ```
 
-#### Example Item
+#### Status values
+
+| `status` | Meaning |
+|---|---|
+| `PENDING` | Friend request sent but not yet answered. `initiated_by` field holds the requester's `user_id`. Present on both sides. |
+| `FRIENDS` | Request accepted. `initiated_by` is removed. Present on both sides. |
+
+A rejected or deleted relationship removes both items entirely — no tombstone record is kept.
+
+#### Example Items
+
+Pending request (alice → bob):
 
 ```json
-{
-  "PK": "USER#123",
-  "SK": "FRIEND#456",
-  "status": "ACCEPTED",
-  "is_close_friend": true,
-  "created_at": "2026-03-05T11:00:00Z"
-}
+{ "PK": "USER#alice", "SK": "FRIEND#bob",   "status": "PENDING", "initiated_by": "alice", "created_at": "2026-03-31T10:00:00Z" }
+{ "PK": "USER#bob",   "SK": "FRIEND#alice", "status": "PENDING", "initiated_by": "alice", "created_at": "2026-03-31T10:00:00Z" }
+```
+
+After acceptance:
+
+```json
+{ "PK": "USER#alice", "SK": "FRIEND#bob",   "status": "FRIENDS", "created_at": "2026-03-31T10:00:00Z" }
+{ "PK": "USER#bob",   "SK": "FRIEND#alice", "status": "FRIENDS", "created_at": "2026-03-31T10:00:00Z" }
 ```
 
 ---
@@ -251,18 +267,20 @@ SK = PARTICIPANT#{user_id}
 
 ```
 PK = CHAT#{chat_id}
-SK = MESSAGE#{timestamp}
+SK = MSG#{iso_timestamp}#{sender}
 ```
+
+The SK includes both the timestamp and sender so messages from the same sender never overwrite each other. DynamoDB sorts items by SK lexicographically, so querying by `PK` returns messages in chronological order automatically.
 
 ##### Example
 
 ```json
 {
   "PK": "CHAT#321",
-  "SK": "MESSAGE#1710005555",
-  "sender_id": "456",
-  "ciphertext_payload": "encrypted_blob_here",
-  "created_at": "2026-03-05T19:00:00Z"
+  "SK": "MSG#2026-03-31T19:00:00.123456+00:00#456",
+  "sender": "456",
+  "text": "Hey, are you coming tonight?",
+  "sent_at": "2026-03-31T19:00:00.123456+00:00"
 }
 ```
 
@@ -337,6 +355,7 @@ Terraform will create the following DynamoDB tables inside the LocalStack enviro
 - Events
 - Content
 - Chat
+- DailyPosts
 - Notifications
 
 These tables implement the NoSQL schema described in this document and provide the persistence layer for the social media platform.
@@ -359,4 +378,4 @@ cd terraform/modules/dynamodb
 terraform test
 ```
 
-**Covered assertions**: all 6 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `Notifications`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on the Events table with `event_scope`/`start_time` keys and `ALL` projection, no GSI on any other table.
+**Covered assertions**: all 7 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Notifications`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on the Events table with `event_scope`/`start_time` keys and `ALL` projection, no GSI on any other table.

@@ -15,10 +15,6 @@ locals {
           path    = "search"
           methods = ["GET"]
         }
-        social = {
-          path    = "social"
-          methods = ["POST"]
-        }
         media_profile_upload_url = {
           path    = "media/profile-upload-url"
           methods = ["POST"]
@@ -93,6 +89,39 @@ locals {
         }
         history = {
           path    = "history"
+          methods = ["GET"]
+        }
+      }
+    }
+    social = {
+      path = "social"
+      endpoints = {
+        request = {
+          path    = "request"
+          methods = ["POST"]
+        }
+        accept = {
+          path    = "accept"
+          methods = ["POST"]
+        }
+        reject = {
+          path    = "reject"
+          methods = ["POST"]
+        }
+        friendship = {
+          path    = "friendship"
+          methods = ["DELETE"]
+        }
+        friends = {
+          path    = "friends"
+          methods = ["GET"]
+        }
+        pending = {
+          path    = "pending"
+          methods = ["GET"]
+        }
+        status = {
+          path    = "status"
           methods = ["GET"]
         }
       }

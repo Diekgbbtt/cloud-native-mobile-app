@@ -30,7 +30,7 @@ const COLORS = {
     black: '#000000',
 };
 
-const DAILYPOST_DIRECT = 'http://localhost:3006';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 
 // ==========================================
 // TYPES
@@ -117,10 +117,12 @@ function DailyPostsFeed({
     hasPostedToday,
     router,
     userId,
+    token,
 }: {
     hasPostedToday: boolean;
     router: any;
     userId: string;
+    token: string | undefined;
 }) {
     const [posts, setPosts] = useState<DeliveredPost[]>([]);
     const [loading, setLoading] = useState(false);
@@ -131,8 +133,8 @@ function DailyPostsFeed({
         setLoading(true);
         try {
             const [feedRes, ownRes] = await Promise.all([
-                fetch(`${DAILYPOST_DIRECT}/dailypost/feed?user_id=${userId}`),
-                fetch(`${DAILYPOST_DIRECT}/dailypost/posts?user_id=${userId}`),
+                fetch(`${API_BASE_URL}/dailypost/feed?user_id=${userId}`, { headers: { Authorization: token } }),
+                fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, { headers: { Authorization: token } }),
             ]);
             const feedData = feedRes.ok ? await feedRes.json() : { items: [] };
             const ownData = ownRes.ok ? await ownRes.json() : { items: [] };
@@ -333,7 +335,7 @@ export default function Feed() {
         useCallback(() => {
             async function checkPostedToday() {
                 try {
-                    const res = await fetch(`${DAILYPOST_DIRECT}/dailypost/posts?user_id=${userId}`);
+                    const res = await fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, { headers: { Authorization: user?.token } });
                     const data = await res.json();
                     const today = new Date().toDateString();
                     const posted = (data.items ?? []).some(
@@ -373,6 +375,7 @@ export default function Feed() {
                     hasPostedToday={hasPostedToday}
                     router={router}
                     userId={userId}
+                    token={(user as any)?.token}
                 />
 
                 {/* Friend posts remain visible */}

@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import FastAPI, APIRouter
 from pydantic import BaseModel
 from boto3.dynamodb.conditions import Key
@@ -26,12 +28,15 @@ def send_message(msg: ChatMessage):
     """
     Send a message in a chat.
     PK = CHAT#<chat_id>
-    SK = MSG#<sender>
+    SK = MSG#<timestamp>#<sender>   (unique per message, sorts chronologically)
     """
+    timestamp = datetime.now(timezone.utc).isoformat()
     item = {
         "PK": f"CHAT#{msg.chat_id}",
-        "SK": f"MSG#{msg.sender}",
+        "SK": f"MSG#{timestamp}#{msg.sender}",
+        "sender": msg.sender,
         "text": msg.text,
+        "sent_at": timestamp,
     }
 
     chat_table.put_item(Item=item)

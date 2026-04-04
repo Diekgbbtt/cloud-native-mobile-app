@@ -18,6 +18,5 @@ s3 = boto3.client(
 )
 
 users_table = dynamodb.Table(os.getenv("USERS_TABLE", "Users"))
-social_graph_table = dynamodb.Table(os.getenv("SOCIAL_GRAPH_TABLE", "SocialGraph"))
 user_media_bucket = os.getenv("USER_MEDIA_BUCKET", "user-media")
 media_public_base_url = os.getenv("MEDIA_PUBLIC_BASE_URL", "http://localhost:4566")

@@ -81,6 +81,11 @@ locals {
       image        = "dailypost:dev"
       port         = 3006
     }
+    social = {
+      service_name = "social"
+      image        = "social:dev"
+      port         = 3007
+    }
   }
 }
 
@@ -90,7 +95,7 @@ locals {
 data "external" "microservice_image_presence" {
   program = ["bash", "-c", <<-EOT
     set -e
-    images="user:dev feed:dev newsletter:dev event:dev chat:dev dailypost:dev"
+    images="user:dev feed:dev newsletter:dev event:dev chat:dev dailypost:dev social:dev"
     fingerprint=""
     for img in $images; do
       id=$(docker images -q "$img" 2>/dev/null)
@@ -143,6 +148,12 @@ resource "null_resource" "build_microservice_images" {
       filemd5("${path.root}/../../../microservices/dailypost/Dockerfile"),
       filemd5("${path.root}/../../../microservices/dailypost/requirements.txt")
     ]))
+    social_hash = sha1(join("", [
+      filemd5("${path.root}/../../../microservices/social/main.py"),
+      filemd5("${path.root}/../../../microservices/social/dynamo.py"),
+      filemd5("${path.root}/../../../microservices/social/Dockerfile"),
+      filemd5("${path.root}/../../../microservices/social/requirements.txt")
+    ]))
     # Re-run when any image is absent from the host Docker daemon (e.g. after docker system prune).
     image_presence = data.external.microservice_image_presence.result.fingerprint
   }
@@ -165,6 +176,7 @@ resource "null_resource" "build_microservice_images" {
       docker build -t event:dev ${path.root}/../../../microservices/event
       docker build -t chat:dev ${path.root}/../../../microservices/chat
       docker build -t dailypost:dev ${path.root}/../../../microservices/dailypost
+      docker build -t social:dev ${path.root}/../../../microservices/social
     EOT
   }
 }
@@ -199,6 +211,7 @@ module "apigateway" {
     event      = "http://host.docker.internal:${local.microservices.event.port}"
     chat       = "http://host.docker.internal:${local.microservices.chat.port}"
     dailypost  = "http://host.docker.internal:${local.microservices.dailypost.port}"
+    social     = "http://host.docker.internal:${local.microservices.social.port}"
   }
 
   # Placeholder for external integration dependencies - set below after google_auth_lambda is declared
@@ -297,7 +310,6 @@ module "microservice_user" {
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     USERS_TABLE           = "Users"
-    SOCIAL_GRAPH_TABLE    = "SocialGraph"
     CHAT_TABLE            = "Chat"
     USER_MEDIA_BUCKET     = module.media_storage.user_media_bucket
     MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
@@ -420,6 +432,27 @@ module "microservice_dailypost" {
     DAILYPOST_MEDIA_BUCKET        = module.media_storage.dailypost_media_bucket
     MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
     EVENT_SERVICE_URL             = "http://host.docker.internal:${local.microservices.event.port}"
+  }
+}
+
+module "microservice_social" {
+  source     = "../../modules/microservices/social"
+  depends_on = [null_resource.build_microservice_images]
+
+  service_name    = local.microservices.social.service_name
+  image           = local.microservices.social.image
+  port            = local.microservices.social.port
+  cluster_id      = aws_ecs_cluster.dev.name
+  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
+  security_groups = [aws_security_group.microservices.id]
+  environment = {
+    SERVICE_NAME          = local.microservices.social.service_name
+    SERVICE_PORT          = tostring(local.microservices.social.port)
+    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    AWS_REGION            = "eu-west-3"
+    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
+    SOCIAL_GRAPH_TABLE    = "SocialGraph"
   }
 }
 

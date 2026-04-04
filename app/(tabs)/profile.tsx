@@ -25,7 +25,7 @@ const COLORS = {
     red: BubbleColors.danger || '#E53935',
 };
 
-const DAILYPOST_DIRECT = 'http://localhost:3006';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 
 interface DailyPostEvent {
     event_id: string;
@@ -100,7 +100,7 @@ export default function ProfileScreen() {
     async function fetchPosts() {
         setError(null);
         try {
-            const res = await fetch(`${DAILYPOST_DIRECT}/dailypost/posts?user_id=${userId}`);
+            const res = await fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, { headers: { Authorization: (user as any)?.token } });
             if (!res.ok) throw new Error(`Status ${res.status}`);
             const data = await res.json();
             const sorted = (data.items as DailyPost[]).sort(
