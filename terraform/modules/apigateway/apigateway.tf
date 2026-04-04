@@ -97,6 +97,31 @@ locals {
         }
       }
     }
+    dailypost = {
+      path = "dailypost"
+      endpoints = {
+        create = {
+          path    = "create"
+          methods = ["POST"]
+        }
+        posts = {
+          path    = "posts"
+          methods = ["GET"]
+        }
+        share = {
+          path    = "share"
+          methods = ["POST"]
+        }
+        feed = {
+          path    = "feed"
+          methods = ["GET"]
+        }
+        media_upload_url = {
+          path    = "media/upload-url"
+          methods = ["POST"]
+        }
+      }
+    }
   }
 
   method_definitions = {

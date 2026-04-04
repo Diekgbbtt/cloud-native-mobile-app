@@ -1,7 +1,12 @@
+import os
+import httpx
 from fastapi import FastAPI, APIRouter
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from boto3.dynamodb.conditions import Key
 from dynamo import users_table, social_graph_table
+
+DAILYPOST_SERVICE_URL = os.getenv("DAILYPOST_SERVICE_URL", "http://localhost:3006")
 
 
 # ---------------------------------------------------------
@@ -53,6 +58,17 @@ def select_friends(req: NewsletterSelection):
     return item
 
 
+@router.get("/daily-posts")
+async def daily_posts(user_id: str):
+    """
+    Fetch delivered daily posts for this user by calling the dailypost service.
+    """
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.get(f"{DAILYPOST_SERVICE_URL}/dailypost/feed?user_id={user_id}")
+        resp.raise_for_status()
+        return resp.json()
+
+
 @router.get("/settings")
 def settings(user_id: str):
     """
@@ -69,6 +85,12 @@ def settings(user_id: str):
 # ---------------------------------------------------------
 
 app = FastAPI(title="Newsletter Service")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(router)
 
 

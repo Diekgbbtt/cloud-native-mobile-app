@@ -100,6 +100,24 @@ resource "aws_dynamodb_table" "chat" {
     type = "S"
   }
 }
+resource "aws_dynamodb_table" "daily_posts" {
+  name         = "DailyPosts"
+  billing_mode = "PAY_PER_REQUEST"
+
+  hash_key  = "PK"
+  range_key = "SK"
+
+  attribute {
+    name = "PK"
+    type = "S"
+  }
+
+  attribute {
+    name = "SK"
+    type = "S"
+  }
+}
+
 resource "aws_dynamodb_table" "notifications" {
   name         = "Notifications"
   billing_mode = "PAY_PER_REQUEST"

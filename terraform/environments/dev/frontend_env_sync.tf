@@ -10,7 +10,13 @@ resource "null_resource" "sync_frontend_env" {
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
-    command     = "${path.root}/../../../scripts/sync-frontend-env.sh"
+    environment = {
+      TF_COGNITO_CLIENT_ID    = module.cognito.cognito_client_id
+      TF_COGNITO_USER_POOL_ID = module.cognito.cognito_user_pool_id
+      TF_COGNITO_DOMAIN       = module.cognito.cognito_domain
+      TF_API_GATEWAY_URL      = module.apigateway.api_gateway_url
+    }
+    command = "${path.root}/../../../scripts/sync-frontend-env.sh"
   }
 
   depends_on = [
