@@ -432,6 +432,8 @@ module "microservice_dailypost" {
     DAILYPOST_MEDIA_BUCKET        = module.media_storage.dailypost_media_bucket
     MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
     EVENT_SERVICE_URL             = "http://host.docker.internal:${local.microservices.event.port}"
+    SOCIAL_SERVICE_URL            = "http://host.docker.internal:${local.microservices.social.port}"
+    USER_SERVICE_URL              = "http://host.docker.internal:${local.microservices.user.port}"
   }
 }
 

@@ -6,7 +6,7 @@ resource "null_resource" "seed_database" {
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     working_dir = path.module
-    command     = "docker cp seed/. localstack-main:/seed && docker exec localstack-main bash -c 'sed -i s/\\r// /seed/seed.sh && bash /seed/seed.sh'"
+    command     = "docker cp seed/. localstack-main:/seed && docker exec localstack-main python3 -c \"import pathlib; [p.write_bytes(p.read_bytes().replace(b'\\r', b'')) for p in pathlib.Path('/seed').rglob('*') if p.is_file()]\" && docker exec localstack-main bash -c 'bash /seed/seed.sh'"
   }
 
   depends_on = [

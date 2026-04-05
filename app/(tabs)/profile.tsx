@@ -13,6 +13,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/app/context/AuthContext';
 import { BubbleColors } from '@/constants/theme';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 
 const COLORS = {
     background: BubbleColors.background || '#000000',
@@ -25,7 +26,7 @@ const COLORS = {
     red: BubbleColors.danger || '#E53935',
 };
 
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
+const API_BASE_URL = getApiBaseUrl();
 
 interface DailyPostEvent {
     event_id: string;

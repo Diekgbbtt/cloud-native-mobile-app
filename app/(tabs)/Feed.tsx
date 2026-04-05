@@ -1,22 +1,23 @@
-import React, { useState, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, Platform, RefreshControl, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 
-import postsPayload from '@/data/posts.json';
-
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
+const API_BASE_URL = getApiBaseUrl();
 
 interface DeliveredPost {
     post_id: string;
     sender_id: string;
+    sender_name?: string;
+    sender_picture_url?: string;
     post: string;
     media_url?: string;
     media_type?: string;
     events: { title: string; start_time: string }[];
     created_at: string;
-    delivered_at: string;
+    delivered_at?: string;
 }
 
 // ==========================================
@@ -53,11 +54,7 @@ const FeedHeader = ({ toggleTest }: { toggleTest: () => void }) => {
     );
 };
 
-// ... (Keep your SpontaneousEvent, NewsletterRecap, and FriendPost components exactly the same as the previous step)
-// I am minimizing them here for brevity, but you leave them exactly as they were!
 const SpontaneousEvent = () => (<View style={styles.blockWrapper}><View style={[styles.darkCard, { backgroundColor: COLORS.purple, borderColor: COLORS.purple }]}><View style={styles.urgentHeader}><View style={styles.blinkingDot} /><Text style={styles.urgentHeaderText}>LIVE PING // SPONTANEOUS EVENT</Text></View><View style={styles.spontaneousContent}><Text style={[styles.headlineText, { color: COLORS.background, fontSize: 26 }]}>COFFEE AT BLUE BOTTLE IN 15 MINS.</Text><View style={styles.attendeeRow}><Image source={{ uri: 'https://i.pravatar.cc/150?img=11' }} style={[styles.avatarMini, { borderColor: COLORS.background }]} /><Image source={{ uri: 'https://i.pravatar.cc/150?img=5' }} style={[styles.avatarMini, { borderColor: COLORS.background, marginLeft: -10 }]} /><Text style={[styles.authorName, { color: COLORS.background, marginLeft: 8 }]}>MARCUS & CHLOE ARE GOING</Text></View><View style={styles.actionRow}><TouchableOpacity style={styles.joinButton}><Text style={styles.joinButtonText}>I'M IN</Text></TouchableOpacity><TouchableOpacity style={styles.declineButton}><Text style={styles.declineButtonText}>IGNORE</Text></TouchableOpacity></View></View></View></View>);
-const NewsletterRecap = () => (<View style={styles.blockWrapper}><View style={[styles.darkCard, { backgroundColor: COLORS.offWhite, borderColor: COLORS.offWhite }]}><View style={styles.postContent}><Text style={styles.newsletterCategory}>RECAP // LAST NIGHT</Text><Text style={[styles.headlineText, { color: COLORS.black, fontSize: 28 }]}>SARAH'S ROOFTOP DINNER WAS A SUCCESS.</Text><Text style={styles.articleBody}>6 people from the circle attended. Photos have been logged below. Marcus spilled wine on the rug. Standard protocols were followed.</Text><View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}><Text style={[styles.authorName, { color: COLORS.black }]}>AUTHOR // SYSTEM GEN</Text></View></View></View></View>);
-const FriendPost = () => { const [liked, setLiked] = useState(false); return (<View style={styles.blockWrapper}><View style={styles.darkCard}><Image source={{ uri: 'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?q=80&w=800' }} style={styles.postImage} /><View style={styles.postContent}><View style={styles.bylineRow}><Image source={{ uri: 'https://i.pravatar.cc/150?img=9' }} style={styles.avatarMini} /><Text style={styles.authorName}>BY SARAH</Text><Text style={styles.postTime}> // 2 HOURS AGO</Text></View><Text style={styles.headlineText}>MORNING READS BEFORE THE STUDIO.</Text><View style={styles.editorialActions}><TouchableOpacity onPress={() => setLiked(!liked)} style={styles.actionPill}><Ionicons name={liked ? "heart" : "heart-outline"} size={22} color={liked ? COLORS.red : COLORS.lightText} /></TouchableOpacity><TouchableOpacity style={styles.actionPill}><Ionicons name="chatbubble-outline" size={20} color={COLORS.lightText} /></TouchableOpacity></View></View></View></View>); };
 
 // ==========================================
 // MAIN FEED SCREEN
@@ -151,9 +148,24 @@ export default function Feed() {
                                         <Image source={{ uri: item.media_url }} style={styles.postImage} />
                                     ) : null}
                                     <View style={styles.postContent}>
-                                        <Text style={styles.newsletterCategory}>
-                                            DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : item.sender_id}
-                                        </Text>
+                                        {/* Sender byline: avatar + name */}
+                                        <View style={styles.bylineRow}>
+                                            {item.sender_picture_url ? (
+                                                <Image source={{ uri: item.sender_picture_url }} style={styles.avatarMini} />
+                                            ) : (
+                                                <View style={[styles.avatarMini, styles.avatarPlaceholder]}>
+                                                    <Ionicons name="person" size={14} color={COLORS.lightText} />
+                                                </View>
+                                            )}
+                                            <Text style={[styles.authorName, { color: COLORS.black }]}>
+                                                {item.sender_id === 'you'
+                                                    ? 'YOU'
+                                                    : (item.sender_name ?? item.sender_id).toUpperCase()}
+                                            </Text>
+                                            <Text style={styles.postTime}>
+                                                {' '}// {new Date(item.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                                            </Text>
+                                        </View>
                                         <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
                                             {item.post.toUpperCase()}
                                         </Text>
@@ -173,7 +185,7 @@ export default function Feed() {
                                         )}
                                         <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
                                             <Text style={[styles.authorName, { color: COLORS.black }]}>
-                                                DELIVERED // {new Date(item.delivered_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase()}
+                                                POSTED // {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase()}
                                             </Text>
                                         </View>
                                     </View>
@@ -183,7 +195,11 @@ export default function Feed() {
                     )}
 
                     <View style={styles.endOfFeed}>
-                        <Text style={styles.endOfFeedText}>END OF DISPATCH.</Text>
+                        <Text style={styles.endOfFeedText}>
+                            {feedPosts.length >= 50
+                                ? `SHOWING 50 DISPATCHES — PULL TO RELOAD`
+                                : 'END OF DISPATCH.'}
+                        </Text>
                     </View>
                 </View>
 
@@ -321,6 +337,7 @@ const styles = StyleSheet.create({
     postImage: { width: '100%', height: 350, resizeMode: 'cover', borderBottomWidth: 2, borderColor: COLORS.borderColor },
     bylineRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
     avatarMini: { width: 28, height: 28, borderRadius: 8, marginRight: 10, borderWidth: 2, borderColor: COLORS.lightText },
+    avatarPlaceholder: { backgroundColor: COLORS.cardDark, justifyContent: 'center' as const, alignItems: 'center' as const },
     authorName: { color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 1, textTransform: 'uppercase' },
     postTime: { color: COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 1 },
     moreIcon: { marginLeft: 'auto' },

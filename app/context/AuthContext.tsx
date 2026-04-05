@@ -9,12 +9,21 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import Constants from 'expo-constants';
 import * as Location from 'expo-location';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 
 const isExpoGo = Constants.appOwnership === 'expo';
 
 const CLIENT_ID = process.env.EXPO_PUBLIC_COGNITO_CLIENT_ID;
 const USER_POOL_ID = process.env.EXPO_PUBLIC_COGNITO_USER_POOL_ID;
-const COGNITO_ENDPOINT = process.env.EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT ?? 'http://localhost:4566';
+
+// Android emulator cannot reach the host machine via 'localhost' — must use 10.0.2.2.
+// iOS simulator shares the host network so 'localhost' works as-is.
+const fixLocalhost = (url: string) =>
+    Platform.OS === 'android' ? url.replace('localhost', '10.0.2.2') : url;
+
+const COGNITO_ENDPOINT = fixLocalhost(
+    process.env.EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT ?? 'http://localhost:4566'
+);
 
 const cognitoClient = new CognitoIdentityProviderClient({
     region: "eu-west-3",
@@ -153,7 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 // Default to 0, 0 if location services unavailable or permission denied
             }
 
-            const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
+            const API_BASE_URL = getApiBaseUrl();
             const response = await fetch(`${API_BASE_URL}/auth/google`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

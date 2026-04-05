@@ -13,6 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -30,7 +31,7 @@ const COLORS = {
     black: '#000000',
 };
 
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
+const API_BASE_URL = getApiBaseUrl();
 
 // ==========================================
 // TYPES
