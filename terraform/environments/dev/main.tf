@@ -455,6 +455,7 @@ module "microservice_social" {
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     SOCIAL_GRAPH_TABLE    = "SocialGraph"
+    USER_SERVICE_URL      = "http://host.docker.internal:${local.microservices.user.port}"
   }
 }
 
