@@ -406,6 +406,83 @@ def get_status_path(user_id: str, target_user_id: str):
         raise HTTPException(status_code=500, detail=f"Failed to check status: {str(e)}")
 
 
+@router.get("/pending-requests")
+async def get_pending_requests(user_id: str):
+    """
+    Return all INCOMING pending friend requests for a user with enriched profile data.
+    Filters for requests where the current user is the recipient (not the initiator).
+    Endpoint: GET /social/pending-requests?user_id={user_id}
+    """
+    print(f"[SOCIAL_SVC] Fetching enriched pending requests for user_id: {user_id}")
+    
+    try:
+        if not user_id:
+            raise ValueError("user_id must be provided")
+        
+        # Get all pending relationships where this user is the recipient
+        resp = social_graph_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+            FilterExpression=Attr("status").eq("PENDING"),
+        )
+        
+        # Extract incoming request IDs (where initiated_by != user_id)
+        requester_ids = []
+        for item in resp.get("Items", []):
+            try:
+                if item.get("initiated_by") != user_id:
+                    sk = item.get("SK", "")
+                    if sk:
+                        requester_id = sk.removeprefix("FRIEND#")
+                        requester_ids.append(requester_id)
+            except Exception as item_err:
+                print(f"[SOCIAL_SVC] Error parsing pending item: {item_err}, item: {item}")
+        
+        print(f"[SOCIAL_SVC] Found {len(requester_ids)} incoming pending requests")
+
+        if not requester_ids:
+            print(f"[SOCIAL_SVC] No incoming requests for user {user_id}")
+            return {"user_id": user_id, "pending_requests": []}
+
+        # Fetch profiles from user service
+        enriched_requests = []
+        async with httpx.AsyncClient(timeout=10) as client:
+            for requester_id in requester_ids:
+                try:
+                    profile_url = f"{USER_SERVICE_URL}/user/profile?user_id={requester_id}"
+                    print(f"[SOCIAL_SVC] Fetching profile from: {profile_url}")
+                    
+                    profile_resp = await client.get(profile_url)
+                    if profile_resp.status_code == 200:
+                        profile = profile_resp.json()
+                        enriched_requests.append({
+                            "user_id": requester_id,
+                            "username": profile.get("username", ""),
+                            "first_name": profile.get("first_name", ""),
+                            "last_name": profile.get("last_name", ""),
+                            "profile_picture_url": profile.get("profile_picture_url"),
+                        })
+                        print(f"[SOCIAL_SVC] ✓ Fetched profile for requester {requester_id}")
+                    else:
+                        print(f"[SOCIAL_SVC] Failed to fetch profile for {requester_id}: HTTP {profile_resp.status_code}")
+                        enriched_requests.append({"user_id": requester_id})
+                except Exception as profile_err:
+                    print(f"[SOCIAL_SVC] Error fetching profile for {requester_id}: {type(profile_err).__name__}: {profile_err}")
+                    traceback.print_exc()
+                    enriched_requests.append({"user_id": requester_id})
+
+        result = {"user_id": user_id, "pending_requests": enriched_requests}
+        result = convert_decimals(result)
+        return result
+
+    except ValueError as ve:
+        print(f"[SOCIAL_SVC] Validation error: {ve}")
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error fetching pending requests: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to fetch pending requests: {str(e)}")
+
+
 # ---------------------------------------------------------
 # FastAPI App
 # ---------------------------------------------------------

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     View,
     Text,
@@ -8,12 +8,14 @@ import {
     ScrollView,
     RefreshControl,
     ActivityIndicator,
+    Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/app/context/AuthContext';
+import { useToast } from '@/app/context/ToastContext';
+import { authenticatedFetch } from '@/utils/apiClient';
 import { BubbleColors } from '@/constants/theme';
-import { getApiBaseUrl } from '@/constants/apiUrl';
 
 const COLORS = {
     background: BubbleColors.background || '#000000',
@@ -25,8 +27,6 @@ const COLORS = {
     borderColor: BubbleColors.border || '#333333',
     red: BubbleColors.danger || '#E53935',
 };
-
-const API_BASE_URL = getApiBaseUrl();
 
 interface DailyPostEvent {
     event_id: string;
@@ -89,40 +89,90 @@ function PostCard({ item }: { item: DailyPost }) {
 export default function ProfileScreen() {
     const router = useRouter();
     const { user, signOut } = useAuth();
+    const { showToast } = useToast();
 
     const [posts, setPosts] = useState<DailyPost[]>([]);
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [deletingAccount, setDeletingAccount] = useState(false);
+    const [profileData, setProfileData] = useState<any>(null);
+    const [profileLoading, setProfileLoading] = useState(false);
 
-    const userId = (user as any)?.userId || (user as any)?.sub || '999';
-    const avatarUri = (user as any)?.avatar || 'https://i.pravatar.cc/150?img=11';
+    const userId = user?.user_id || '999';
+    const avatarUri = profileData?.profile_picture_url || user?.profile_picture_url || 'https://i.pravatar.cc/150?img=11';
+    const displayName = profileData?.first_name && profileData?.last_name 
+        ? `${profileData.first_name} ${profileData.last_name}` 
+        : user?.first_name && user?.last_name 
+        ? `${user.first_name} ${user.last_name}`
+        : 'BUBBLE USER';
+    const displayEmail = profileData?.email || user?.email || 'USER@BUBBLE.COM';
+
+    async function fetchProfile() {
+        if (!user?.user_id || !user?.token) {
+            console.log('[FRONTEND: Profile] User data not available, skipping profile fetch');
+            return;
+        }
+        
+        setProfileLoading(true);
+        try {
+            console.log('[FRONTEND: Profile] Fetching profile for user:', user.user_id);
+            const data = await authenticatedFetch(
+                `/user/profile?user_id=${user.user_id}`,
+                user.token
+            );
+            console.log('[FRONTEND: Profile] ✓ Profile fetched:', data);
+            setProfileData(data);
+        } catch (e: any) {
+            console.error('[FRONTEND: Profile] Failed to fetch profile:', e.message);
+        } finally {
+            setProfileLoading(false);
+        }
+    }
 
     async function fetchPosts() {
         setError(null);
         try {
-            const res = await fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, { headers: { Authorization: (user as any)?.token } });
-            if (!res.ok) throw new Error(`Status ${res.status}`);
-            const data = await res.json();
+            if (!user?.token) {
+                setError('User authentication data not available');
+                return;
+            }
+            
+            const data = await authenticatedFetch(
+                `/dailypost/posts?user_id=${userId}`,
+                user.token
+            );
+            
             const sorted = (data.items as DailyPost[]).sort(
                 (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
             );
             setPosts(sorted);
         } catch (e: any) {
+            console.error('[FRONTEND: Profile] Failed to load posts:', e.message);
             setError('Could not load posts. Is the dailypost service running?');
         }
     }
 
     useEffect(() => {
         setLoading(true);
-        fetchPosts().finally(() => setLoading(false));
-    }, [userId]);
+        Promise.all([
+            fetchProfile(),
+            fetchPosts()
+        ]).finally(() => setLoading(false));
+    }, [user?.user_id]);
 
     async function onRefresh() {
         setRefreshing(true);
-        await fetchPosts();
+        await Promise.all([
+            fetchProfile(),
+            fetchPosts()
+        ]);
         setRefreshing(false);
     }
+
+    const handleEditProfile = () => {
+        router.push('/edit-profile');
+    };
 
     const handleLogout = async () => {
         try {
@@ -130,6 +180,56 @@ export default function ProfileScreen() {
             router.replace('/login');
         } catch (err) {
             console.error('Error signing out:', err);
+        }
+    };
+
+    const handleDeleteAccount = () => {
+        Alert.alert(
+            'DELETE ACCOUNT',
+            'Are you absolutely sure? This action cannot be undone and all your data will be permanently deleted.',
+            [
+                { text: 'CANCEL', onPress: () => {}, style: 'cancel' },
+                {
+                    text: 'DELETE FOREVER',
+                    onPress: confirmDeleteAccount,
+                    style: 'destructive',
+                },
+            ],
+            { cancelable: false }
+        );
+    };
+
+    const confirmDeleteAccount = async () => {
+        if (!user?.user_id || !user?.token) {
+            showToast('User authentication data not available', 'error');
+            return;
+        }
+
+        setDeletingAccount(true);
+        try {
+            console.log('[FRONTEND: Profile] Deleting account for user:', user.user_id);
+            
+            await authenticatedFetch(
+                `/user/profile?user_id=${user.user_id}`,
+                user.token,
+                {
+                    method: 'DELETE',
+                }
+            );
+
+            console.log('[FRONTEND: Profile] ✓ Account deleted successfully');
+            showToast('Account deleted. Goodbye!', 'success');
+
+            // Sign out and redirect to login
+            await signOut();
+            setTimeout(() => {
+                router.replace('/welcome');
+            }, 1000);
+        } catch (error: any) {
+            console.error('[FRONTEND: Profile] Account deletion error:', error.message);
+            showToast(error.message || 'Failed to delete account', 'error');
+        } finally {
+            setDeletingAccount(false);
         }
     };
 
@@ -144,9 +244,14 @@ export default function ProfileScreen() {
         >
             {/* ---- PROFILE HEADER ---- */}
             <View style={styles.profileHeader}>
-                <Image source={{ uri: avatarUri }} style={styles.avatar} />
-                <Text style={styles.name}>{(user as any)?.name || 'BUBBLE USER'}</Text>
-                <Text style={styles.email}>{(user as any)?.email || 'USER@BUBBLE.COM'}</Text>
+                <View style={styles.avatarContainer}>
+                    <Image source={{ uri: avatarUri }} style={styles.avatar} />
+                    <TouchableOpacity style={styles.editButton} onPress={handleEditProfile}>
+                        <Ionicons name="pencil" size={16} color={COLORS.white} />
+                    </TouchableOpacity>
+                </View>
+                <Text style={styles.name}>{displayName}</Text>
+                <Text style={styles.email}>{displayEmail}</Text>
                 <View style={styles.statusPill}>
                     <Text style={styles.statusText}>STATUS // ACTIVE</Text>
                 </View>
@@ -197,6 +302,22 @@ export default function ProfileScreen() {
                 <Text style={styles.logoutText}>TERMINATE SESSION</Text>
             </TouchableOpacity>
 
+            {/* ---- DELETE ACCOUNT ---- */}
+            <TouchableOpacity 
+                style={[styles.deleteButton, deletingAccount && { opacity: 0.5 }]} 
+                onPress={handleDeleteAccount}
+                disabled={deletingAccount}
+            >
+                {deletingAccount ? (
+                    <ActivityIndicator color={COLORS.red} size="small" />
+                ) : (
+                    <>
+                        <Ionicons name="trash-bin" size={16} color={COLORS.red} style={{ marginRight: 8 }} />
+                        <Text style={styles.deleteButtonText}>DELETE ACCOUNT</Text>
+                    </>
+                )}
+            </TouchableOpacity>
+
             <View style={{ height: 40 }} />
         </ScrollView>
     );
@@ -211,14 +332,30 @@ const styles = StyleSheet.create({
         alignItems: 'flex-start',
         marginBottom: 32,
     },
+    avatarContainer: {
+        position: 'relative',
+        marginBottom: 20,
+    },
     avatar: {
         width: 100,
         height: 100,
         borderRadius: 28,
         borderWidth: 2,
         borderColor: COLORS.purple,
-        marginBottom: 20,
         backgroundColor: COLORS.cardDark,
+    },
+    editButton: {
+        position: 'absolute',
+        bottom: 0,
+        right: 0,
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: COLORS.purple,
+        justifyContent: 'center',
+        alignItems: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.cardDark,
     },
     name: {
         fontSize: 40,
@@ -378,6 +515,24 @@ const styles = StyleSheet.create({
     logoutText: {
         color: COLORS.red,
         fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 2,
+    },
+    deleteButton: {
+        borderRadius: 30,
+        paddingVertical: 16,
+        paddingHorizontal: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.red,
+        backgroundColor: 'rgba(229, 57, 53, 0.15)',
+        marginTop: 12,
+        flexDirection: 'row',
+    },
+    deleteButtonText: {
+        color: COLORS.red,
+        fontSize: 12,
         fontWeight: '900',
         letterSpacing: 2,
     },

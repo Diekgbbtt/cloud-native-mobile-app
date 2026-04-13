@@ -21,7 +21,7 @@ locals {
         }
         profile = {
           path    = "profile"
-          methods = ["GET"]
+          methods = ["GET", "PUT", "PATCH", "DELETE"]
         }
       }
     }
@@ -116,6 +116,14 @@ locals {
           path    = "friends"
           methods = ["GET"]
         }
+        enriched_friends = {
+          path    = "enriched-friends"
+          methods = ["GET"]
+        }
+        pending_requests = {
+          path    = "pending-requests"
+          methods = ["GET"]
+        }
         pending = {
           path    = "pending"
           methods = ["GET"]
@@ -207,10 +215,12 @@ resource "aws_api_gateway_resource" "microservice_root" {
 
 resource "aws_api_gateway_resource" "endpoint_resource" {
   for_each = {
-    for key, def in local.method_definitions : "${def.service_name}/${split("/", def.endpoint_path)[0]}" => {
-      service_name = def.service_name
-      path_part    = split("/", def.endpoint_path)[0]
-    }
+    for k, v in {
+      for key, def in local.method_definitions : "${def.service_name}/${split("/", def.endpoint_path)[0]}" => {
+        service_name = def.service_name
+        path_part    = split("/", def.endpoint_path)[0]
+      }...
+    } : k => v[0]
   }
 
   rest_api_id = aws_api_gateway_rest_api.main_api.id

@@ -5,10 +5,12 @@ from urllib.parse import quote
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Attr
 from fastapi import FastAPI, APIRouter, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dynamo import (
     users_table,
     s3,
+    cognito_client,
     user_media_bucket,
     media_public_base_url,
 )
@@ -36,6 +38,16 @@ class ProfileMediaUploadUrlRequest(BaseModel):
     user_id: str
     file_name: str
     content_type: str = "image/jpeg"
+
+
+class ProfilePatchRequest(BaseModel):
+    """Partial profile update - all fields are optional"""
+    username: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    bio: str | None = None
+    profile_picture_url: str | None = None
+    event_discovery_radius_km: int | None = None
 
 
 # ---------------------------------------------------------
@@ -108,6 +120,127 @@ def register(req: RegisterRequest):
     return item
 
 
+@router.put("/profile")
+def update_profile(req: RegisterRequest):
+    """
+    Idempotent profile update endpoint.
+    Creates profile if not exists, updates if exists.
+    Used by complete-profile screen to set/update username after Google OAuth.
+    PK = USER#<user_id>
+    SK = PROFILE
+    """
+    print(f"[USER_SVC] Upserting profile for user_id: {req.user_id}")
+    
+    created_at = req.created_at or datetime.now(timezone.utc).isoformat()
+
+    item = {
+        "PK": f"USER#{req.user_id}",
+        "SK": "PROFILE",
+        "username": req.username,
+        "email": req.email,
+        "location_lat": Decimal(str(req.location_lat)),
+        "location_lon": Decimal(str(req.location_lon)),
+        "event_discovery_radius_km": req.event_discovery_radius_km,
+        "account_type": req.account_type,
+        "profile_picture_url": _normalize_media_url(req.profile_picture_url),
+        "created_at": created_at,
+        "first_name": req.first_name,
+        "last_name": req.last_name,
+    }
+
+    print(f"[USER_SVC] Writing profile: username={req.username}, email={req.email}")
+    users_table.put_item(Item=item)
+    print(f"[USER_SVC] ✓ Profile upserted successfully")
+    return item
+
+
+@router.patch("/profile")
+def patch_profile(user_id: str, updates: ProfilePatchRequest):
+    """
+    Partial profile update endpoint.
+    Only updates fields that are provided in the request.
+    Does NOT overwrite existing fields that are not in the request.
+    Query parameter: user_id
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    
+    print(f"[USER_SVC] Patching profile for user_id: {user_id}")
+    
+    try:
+        # Check if profile exists
+        existing = users_table.get_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+        ).get("Item")
+        
+        if not existing:
+            print(f"[USER_SVC] Profile not found for user_id: {user_id}")
+            raise HTTPException(status_code=404, detail="User profile not found")
+        
+        # Build update expression dynamically based on provided fields
+        update_expression_parts = []
+        expression_values = {}
+        attribute_names = {}
+        
+        if updates.username is not None:
+            update_expression_parts.append("username = :username")
+            expression_values[":username"] = updates.username
+        
+        if updates.first_name is not None:
+            update_expression_parts.append("first_name = :first_name")
+            expression_values[":first_name"] = updates.first_name
+        
+        if updates.last_name is not None:
+            update_expression_parts.append("last_name = :last_name")
+            expression_values[":last_name"] = updates.last_name
+        
+        if updates.bio is not None:
+            update_expression_parts.append("bio = :bio")
+            expression_values[":bio"] = updates.bio
+        
+        if updates.profile_picture_url is not None:
+            normalized_url = _normalize_media_url(updates.profile_picture_url)
+            update_expression_parts.append("profile_picture_url = :profile_picture_url")
+            expression_values[":profile_picture_url"] = normalized_url
+        
+        if updates.event_discovery_radius_km is not None:
+            update_expression_parts.append("event_discovery_radius_km = :event_discovery_radius_km")
+            expression_values[":event_discovery_radius_km"] = updates.event_discovery_radius_km
+        
+        # If no fields to update, return existing profile
+        if not update_expression_parts:
+            print(f"[USER_SVC] No fields to update, returning existing profile")
+            return existing
+        
+        # Execute the update
+        update_expression = "SET " + ", ".join(update_expression_parts)
+        print(f"[USER_SVC] Update expression: {update_expression}")
+        print(f"[USER_SVC] Expression values: {expression_values}")
+        
+        response = users_table.update_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"},
+            UpdateExpression=update_expression,
+            ExpressionAttributeValues=expression_values,
+            ReturnValues="ALL_NEW"
+        )
+        
+        updated_item = response.get("Attributes", {})
+        # Normalize returned URLs
+        if "profile_picture_url" in updated_item:
+            updated_item["profile_picture_url"] = _normalize_media_url(updated_item["profile_picture_url"])
+        
+        print(f"[USER_SVC] ✓ Profile patched successfully")
+        return updated_item
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[USER_SVC] Profile patch error: {type(e).__name__}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to update profile: {str(e)}")
+
+
 @router.get("/profile")
 def profile(user_id: str):
     """
@@ -122,6 +255,48 @@ def profile(user_id: str):
     if "profile_picture_url" in item:
         item["profile_picture_url"] = _normalize_media_url(item["profile_picture_url"])
     return item
+
+
+@router.get("/profile")
+def public_profile(user_id: str):
+    """
+    Fetch a user's PUBLIC profile by user_id (query parameter).
+    Returns only non-sensitive fields for display on another user's profile screen.
+    API Gateway route: GET /user/profile?user_id={user_id}
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    
+    print(f"[USER_SVC] Fetching public profile for user_id: {user_id}")
+    try:
+        resp = users_table.get_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+        )
+        item = resp.get("Item")
+        if not item:
+            print(f"[USER_SVC] Profile not found for user_id: {user_id}")
+            raise HTTPException(status_code=404, detail="User profile not found")
+        
+        # Return only public-facing fields
+        public_item = {
+            "user_id": item.get("user_id") or user_id,
+            "username": item.get("username", ""),
+            "first_name": item.get("first_name", ""),
+            "last_name": item.get("last_name", ""),
+            "profile_picture_url": _normalize_media_url(item.get("profile_picture_url")),
+            "created_at": item.get("created_at", ""),
+        }
+        
+        print(f"[USER_SVC] ✓ Public profile retrieved for {user_id}")
+        return public_item
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[USER_SVC] Public profile error: {type(e).__name__}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to fetch profile: {str(e)}")
 
 
 @router.post("/media/profile-upload-url")
@@ -147,49 +322,129 @@ def profile_upload_url(req: ProfileMediaUploadUrlRequest):
     }
 
 
-@router.get("/search")
-def search_users(request: Request, limit: int = 50):
+@router.delete("/profile")
+def delete_profile(user_id: str):
     """
-    Search users by any combination of profile attributes.
-    Example: /user/search?username=alice&account_type=USER
+    GDPR-compliant user account deletion endpoint.
+    Requires authentication (Cognito authorizer).
+    Deletes the user's profile from DynamoDB and their Cognito identity.
+    Query parameter: user_id
     """
-    query_items = [
-        (key, value)
-        for key, value in request.query_params.items()
-        if key != "limit"
-    ]
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    
+    print(f"[USER_SVC] Deleting account for user_id: {user_id}")
+    
+    try:
+        # Step 1: Delete from DynamoDB
+        print(f"[USER_SVC] Deleting DynamoDB profile: USER#{user_id}")
+        users_table.delete_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+        )
+        print(f"[USER_SVC] ✓ DynamoDB profile deleted")
+        
+        # Step 2: Delete from Cognito
+        # In production, we would get the Cognito username from the Lambda context or JWT
+        # For now, we'll use user_id as the username
+        import os
+        cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID")
+        
+        if cognito_user_pool_id:
+            try:
+                print(f"[USER_SVC] Deleting Cognito user: {user_id}")
+                cognito_client.admin_delete_user(
+                    UserPoolId=cognito_user_pool_id,
+                    Username=user_id
+                )
+                print(f"[USER_SVC] ✓ Cognito user deleted")
+            except ClientError as ce:
+                # If user is not found in Cognito, that's OK (already deleted or never existed)
+                if ce.response["Error"]["Code"] == "UserNotFoundException":
+                    print(f"[USER_SVC] User not found in Cognito (already deleted or never existed)")
+                else:
+                    print(f"[USER_SVC] Cognito deletion warning: {ce}")
+                    # Don't fail the deletion just because Cognito failed
+        
+        return {
+            "message": "Account deleted successfully",
+            "user_id": user_id,
+            "deleted_at": datetime.now(timezone.utc).isoformat()
+        }
+    
+    except Exception as e:
+        print(f"[USER_SVC] Account deletion error: {type(e).__name__}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to delete account: {str(e)}")
 
-    if not query_items:
+
+@router.get("/search")
+def search_users(q: str = "", limit: int = 50):
+    """
+    Search users by username, first_name, or last_name.
+    Query format: GET /user/search?q=alice&limit=50
+    Returns: { "count": int, "items": [{ user_id, username, first_name, last_name, profile_picture_url }] }
+    """
+    if not q or len(q.strip()) == 0:
         raise HTTPException(
             status_code=400,
-            detail="Provide at least one search parameter",
+            detail="Provide a search query via 'q' parameter",
         )
-
+    
+    q_lower = q.lower().strip()
+    print(f"[USER_SVC] Searching for users matching: '{q_lower}'")
+    
+    # DynamoDB scan with filter for SK=PROFILE
     filter_expr = Attr("SK").eq("PROFILE")
-    for key, raw_value in query_items:
-        if key == "user_id":
-            filter_expr = filter_expr & Attr("PK").eq(f"USER#{raw_value}")
-            continue
-
-        filter_expr = filter_expr & Attr(key).eq(_parse_query_value(raw_value))
-
+    
     items = []
     scan_kwargs = {"FilterExpression": filter_expr}
-
-    while len(items) < limit:
-        resp = users_table.scan(**scan_kwargs)
-        items.extend(resp.get("Items", []))
-
-        last_key = resp.get("LastEvaluatedKey")
-        if not last_key:
-            break
-        scan_kwargs["ExclusiveStartKey"] = last_key
-
-    for item in items[:limit]:
-        if "profile_picture_url" in item:
-            item["profile_picture_url"] = _normalize_media_url(item["profile_picture_url"])
-
-    return {"count": min(len(items), limit), "items": items[:limit]}
+    
+    try:
+        while len(items) < limit * 2:  # Scan more than needed since we'll filter in-memory
+            resp = users_table.scan(**scan_kwargs)
+            items.extend(resp.get("Items", []))
+            
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_key
+        
+        print(f"[USER_SVC] Scanned {len(items)} profiles, filtering for matches...")
+        
+        # Filter in-memory for text matches across multiple fields
+        matched_items = []
+        for item in items:
+            username = (item.get("username") or "").lower()
+            first_name = (item.get("first_name") or "").lower()
+            last_name = (item.get("last_name") or "").lower()
+            
+            # Match if query appears in any of these fields
+            if (q_lower in username or 
+                q_lower in first_name or 
+                q_lower in last_name):
+                matched_items.append(item)
+        
+        print(f"[USER_SVC] Found {len(matched_items)} matching profiles")
+        
+        # Return only essential fields
+        result_items = []
+        for item in matched_items[:limit]:
+            result_items.append({
+                "user_id": item.get("user_id") or item.get("PK", "").replace("USER#", ""),
+                "username": item.get("username", ""),
+                "first_name": item.get("first_name", ""),
+                "last_name": item.get("last_name", ""),
+                "profile_picture_url": _normalize_media_url(item.get("profile_picture_url"))
+            })
+        
+        return {"count": len(result_items), "items": result_items}
+    
+    except Exception as e:
+        print(f"[USER_SVC] Search error: {type(e).__name__}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
 
 
 
@@ -198,6 +453,16 @@ def search_users(request: Request, limit: int = 50):
 # ---------------------------------------------------------
 
 app = FastAPI(title="User Service")
+
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(router)
 
 

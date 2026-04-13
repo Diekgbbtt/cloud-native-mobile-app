@@ -203,8 +203,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 token: data.IdToken,
                 accessToken: data.AccessToken,
                 refreshToken: data.RefreshToken,
+                is_new_user: data.is_new_user || false,
             });
-            return { success: true };
+            return { success: true, is_new_user: data.is_new_user || false };
 
         } catch (error: any) {
             console.error('Google sign-in failed:', error);
@@ -219,12 +220,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const signOut = () => { setUser(null); };
 
+    const updateUser = (updates: Partial<typeof user>) => {
+        setUser((prevUser: any) => ({
+            ...prevUser,
+            ...updates,
+        }));
+    };
+
     return (
-        <AuthContext.Provider value={{ user, isLoading, signIn, signUp, verifyAndSignIn, signInWithGoogle, signOut }}>
+        <AuthContext.Provider value={{ user, isLoading, signIn, signUp, verifyAndSignIn, signInWithGoogle, signOut, updateUser }}>
             {children}
         </AuthContext.Provider>
     );
 }
 
-// FIX: Export default to stop the Expo Router Layout warning
 export default AuthProvider;

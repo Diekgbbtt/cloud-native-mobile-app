@@ -3,6 +3,7 @@ import { View, StyleSheet, Text, Animated } from 'react-native';
 import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
 
 import { AuthProvider, useAuth } from '@/app/context/AuthContext';
+import { ToastProvider } from '@/app/context/ToastContext';
 import { BubbleColors } from '@/constants/theme';
 
 // ==========================================
@@ -61,13 +62,26 @@ function RootLayoutNav() {
         if (isLoading || isBooting || !navigationState?.key) return;
 
         const inAuthGroup = segments[0] === 'welcome' || segments[0] === 'login' || segments[0] === 'signup';
+        const inCompleteProfile = segments[0] === 'complete-profile';
 
         setTimeout(() => {
             if (!user && !inAuthGroup) {
                 // Send new/logged-out users to the Welcome screen
+                console.log('[FRONTEND] Routing: No user detected, going to welcome');
                 router.replace('/welcome');
             } else if (user && inAuthGroup) {
-                // Send logged-in users straight to the Feed
+                // Check if is_new_user to route to complete-profile first
+                if (user.is_new_user && !inCompleteProfile) {
+                    console.log('[FRONTEND] Routing: New user detected, going to complete-profile');
+                    router.replace('/complete-profile');
+                } else {
+                    // Send logged-in users straight to the Feed
+                    console.log('[FRONTEND] Routing: Returning user, going to feed');
+                    router.replace('/(tabs)');
+                }
+            } else if (user && !user.is_new_user && inCompleteProfile) {
+                // If user has already set a username, take them to feed
+                console.log('[FRONTEND] Routing: Profile already complete, going to feed');
                 router.replace('/(tabs)');
             }
         }, 0); 
@@ -86,8 +100,9 @@ function RootLayoutNav() {
                 <Stack.Screen name="welcome" />
                 <Stack.Screen name="login" options={{ presentation: 'fullScreenModal' }} />
                 <Stack.Screen name="signup" options={{ presentation: 'fullScreenModal' }} />
+                <Stack.Screen name="complete-profile" options={{ presentation: 'fullScreenModal' }} />
                 <Stack.Screen name="(tabs)" />
-                <Stack.Screen name="profile" options={{ presentation: 'modal' }} />
+                <Stack.Screen name="user/[id]" options={{ presentation: 'modal' }} />
             </Stack>
 
             {/* OVERLAY: BRUTALIST BOOT SCREEN */}
@@ -114,7 +129,9 @@ function RootLayoutNav() {
 export default function RootLayout() {
     return (
         <AuthProvider>
-            <RootLayoutNav />
+            <ToastProvider>
+                <RootLayoutNav />
+            </ToastProvider>
         </AuthProvider>
     );
 }

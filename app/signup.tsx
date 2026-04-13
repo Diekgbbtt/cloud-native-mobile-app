@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import * as ImagePicker from 'expo-image-picker';
@@ -23,8 +24,9 @@ const COLORS = {
 };
 
 export default function SignUpScreen() {
+    const isNativeBuild = Constants.appOwnership !== 'expo';
     const router = useRouter();
-    const { signUp, isLoading } = useAuth();
+    const { signUp, signInWithGoogle, isLoading } = useAuth();
 
     // Form State
     const [username, setUsername] = useState('');
@@ -165,6 +167,29 @@ export default function SignUpScreen() {
                             <Text style={styles.errorText}>{error}</Text>
                         </View>
                     ) : null}
+
+                    {/* Google Sign-In option — native builds only */}
+                    {isNativeBuild && (
+                        <>
+                            {/* Google Sign-In button */}
+                            <TouchableOpacity
+                                onPress={signInWithGoogle}
+                                style={styles.googleButton}
+                                disabled={isLoading}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            >
+                                <Ionicons name="logo-google" size={20} color={COLORS.white} style={styles.googleIcon} />
+                                <Text style={styles.googleButtonText}>CONTINUE WITH GOOGLE</Text>
+                            </TouchableOpacity>
+
+                            {/* OR divider */}
+                            <View style={styles.orContainer}>
+                                <View style={styles.orLine} />
+                                <Text style={styles.orText}>OR</Text>
+                                <View style={styles.orLine} />
+                            </View>
+                        </>
+                    )}
 
                     {/* FORM SECTION */}
                     <View style={styles.formSection}>
@@ -550,6 +575,48 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '900',
         letterSpacing: 2,
+    },
+
+    // OR divider
+    orContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 25
+    },
+    orLine: {
+        flex: 1,
+        height: 2,
+        backgroundColor: COLORS.borderColor
+    },
+    orText: {
+        color: COLORS.lightText,
+        marginHorizontal: 15,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 2
+    },
+
+    // Google Sign-In button
+    googleButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: COLORS.cardDark,
+        paddingVertical: 18,
+        borderRadius: 30,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        marginBottom: 30,
+        minHeight: 44,
+    },
+    googleIcon: { 
+        marginRight: 10 
+    },
+    googleButtonText: {
+        color: COLORS.white,
+        fontSize: 15,
+        fontWeight: '900',
+        letterSpacing: 2
     },
 
     // Login Link

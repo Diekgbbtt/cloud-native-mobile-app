@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, SafeAreaView, Platform } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { withLayoutContext, useRouter } from "expo-router";
 import { createMaterialTopTabNavigator, MaterialTopTabBarProps } from "@react-navigation/material-top-tabs";
 import { Ionicons } from "@expo/vector-icons";
@@ -86,7 +87,9 @@ export default function TabLayout() {
             >
                 {/* These map to the files inside your app/(tabs) folder */}
                 <MaterialTopTabs.Screen name="index" options={{ title: "Feed" }} />
-                <MaterialTopTabs.Screen name="Discover" options={{ title: "Discover" }} />
+                <MaterialTopTabs.Screen name="search" options={{ title: "Search" }} />
+                <MaterialTopTabs.Screen name="friends" options={{ title: "Friends" }} />
+                <MaterialTopTabs.Screen name="discover" options={{ title: "Discover" }} />
                 <MaterialTopTabs.Screen name="profile" options={{ title: "Profile" }} />
             </MaterialTopTabs>
         </SafeAreaView>

@@ -267,7 +267,7 @@ def _ensure_dynamodb_profile(
 ):
     """Create or update a DynamoDB user profile.
     
-    Returns (user_id, profile_dict).
+    Returns (user_id, profile_dict, is_new_user_bool).
     """
     print(f"[DYNAMODB] Ensuring profile exists for: {email}")
     user_id = google_sub  # Use Google sub as the stable user ID
@@ -278,8 +278,8 @@ def _ensure_dynamodb_profile(
     ).get("Item")
 
     if existing:
-        print(f"[DYNAMODB] ✓ Existing profile found, returning it")
-        return user_id, existing
+        print(f"[DYNAMODB] ✓ Existing profile found, returning it (is_new_user=False)")
+        return user_id, existing, False
 
     print(f"[DYNAMODB] Profile not found, creating new profile")
 
@@ -313,9 +313,9 @@ def _ensure_dynamodb_profile(
     print(f"[DYNAMODB] Profile fields: username={item['username']}, email={item['email']}, first_name={item['first_name']}, last_name={item['last_name']}")
     
     users_table.put_item(Item=item)
-    print(f"[DYNAMODB] ✓ Profile created successfully")
+    print(f"[DYNAMODB] ✓ Profile created successfully (is_new_user=True)")
     print(f"[DYNAMODB] Item keys: {list(item.keys())}")
-    return user_id, item
+    return user_id, item, True
 
 
 def _get_cognito_tokens(email, password):
@@ -480,7 +480,7 @@ def lambda_handler(event, context):
 
         # Step 3: Ensure DynamoDB profile exists
         print(f"[HANDLER] ➜ Step 3: Upserting DynamoDB profile")
-        user_id, profile = _ensure_dynamodb_profile(
+        user_id, profile, is_new_user = _ensure_dynamodb_profile(
             email,
             name,
             picture,
@@ -492,6 +492,7 @@ def lambda_handler(event, context):
         )
         print(f"[HANDLER] ✓ DynamoDB profile upserted for user_id: {user_id}")
         print(f"[HANDLER] Profile keys: {list(profile.keys()) if isinstance(profile, dict) else 'NOT_DICT'}")
+        print(f"[HANDLER] is_new_user={is_new_user}")
 
         # Step 4: Get Cognito tokens
         print(f"[HANDLER] ➜ Step 4: Obtaining Cognito JWT tokens")
@@ -514,7 +515,7 @@ def lambda_handler(event, context):
             "AccessToken": tokens.get("AccessToken", ""),
             "RefreshToken": tokens.get("RefreshToken", ""),
             "ExpiresIn": tokens.get("ExpiresIn", 3600),
-            "is_new_user": False,  # TODO: track user creation vs update
+            "is_new_user": is_new_user,
         }
         print(f"[HANDLER] Response payload keys: {list(response_payload.keys())}")
 
