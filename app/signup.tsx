@@ -42,6 +42,7 @@ export default function SignUpScreen() {
     const [showTermsModal, setShowTermsModal] = useState(false);
     const [visibility, setVisibility] = useState<'private' | 'public'>('private');
     const [image, setImage] = useState<string | null>(null);
+    const [accountType, setAccountType] = useState('NORMAL');
     const [locationGranted, setLocationGranted] = useState(false);
     const [locationError, setLocationError] = useState('');
 
@@ -117,27 +118,47 @@ export default function SignUpScreen() {
 
         const hasLocation = await requestLocationPermission();
         if (!hasLocation) {
-            setError('Location permission is required to create an account. Please enable it and try again.');
+            setError('Location permission is required.');
             return;
         };
 
         const location = await Location.getCurrentPositionAsync({});
-        console.log(location.coords);
 
-        try {
-            // 1. Await the AWS Sign Up call
-            await signUp(username, email, password);
-            
-            // 2. If successful, push them directly to the Login screen!
-            // We use 'replace' instead of 'push' so they can't accidentally hit 
-            // the hardware back button and return to this filled-out form.
-            router.replace('/login');
+        if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
+                console.log("Redirecting to Subscription...");
+                
+                // Use push to keep the signup data in the background
+                router.push({
+                    pathname: '/subscription',
+                    params: { 
+                        role: accountType,
+                        username,
+                        email,
+                        password,
+                        firstName,
+                        surname,
+                        lat: location.coords.latitude,
+                        lon: location.coords.longitude
+                    }
+                });
 
-        } catch (err: any) {
-            // Catch any AWS errors (like "Username already exists")
-            setError(err.message || 'SYSTEM ERROR. INITIALIZATION FAILED.');
-        }
-    };
+                return; // <--- THIS MUST BE HERE. Nothing below this line will execute.
+            }
+
+            // 5. This block ONLY runs for 'NORMAL' users
+            try {
+                await signUp(username, email, password, {
+                    firstName,
+                    surname,
+                    accountType: 'NORMAL',
+                    lat: location.coords.latitude,
+                    lon: location.coords.longitude
+                });
+                router.replace('/login');
+            } catch (err: any) {
+                setError(err.message);
+            }
+        };
 
 
     return (
@@ -281,6 +302,36 @@ export default function SignUpScreen() {
                             </TouchableOpacity>
                         </View>
 
+                        <Text style={styles.sectionTitle}>ACCOUNT TYPE</Text>
+                        <View style={styles.roleContainer}>
+                            {[
+                                { label: 'USER', value: 'NORMAL', icon: 'person-outline' },
+                                { label: 'INFLUENCER', value: 'INFLUENCER', icon: 'star-outline' },
+                                { label: 'BUSINESS', value: 'BUSINESS', icon: 'briefcase-outline' }
+                            ].map((role) => (
+                                <TouchableOpacity
+                                    key={role.value}
+                                    style={[
+                                        styles.roleButton,
+                                        accountType === role.value && styles.selectedRoleButton
+                                    ]}
+                                    onPress={() => setAccountType(role.value)}
+                                >
+                                    <Ionicons 
+                                        name={role.icon as any} 
+                                        size={18} 
+                                        color={accountType === role.value ? COLORS.white : COLORS.lightText} 
+                                    />
+                                    <Text style={[
+                                        styles.roleButtonText,
+                                        accountType === role.value && styles.selectedRoleText
+                                    ]}>
+                                        {role.label}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+
                         <TouchableOpacity style={styles.checkboxRow} onPress={() => setAgreed(!agreed)}>
                             <Ionicons name={agreed ? 'checkbox' : 'square-outline'} size={22} color={COLORS.white} />
                             <Text style={styles.checkboxText}>
@@ -418,6 +469,46 @@ export default function SignUpScreen() {
 // BOLD & ROUNDED STYLES
 // ==========================================
 const styles = StyleSheet.create({
+
+    sectionLabel: {
+        color: COLORS.lightText,
+        fontSize: 10,
+        fontWeight: '900',
+        letterSpacing: 2,
+        marginBottom: 10,
+        marginTop: 10,
+        paddingLeft: 4,
+    },
+    roleContainer: {
+        flexDirection: 'row',
+        gap: 8,
+        marginBottom: 25,
+    },
+    roleButton: {
+        flex: 1,
+        backgroundColor: COLORS.cardDark,
+        borderRadius: 12,
+        paddingVertical: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        gap: 4,
+    },
+    selectedRoleButton: {
+        borderColor: COLORS.purple,
+        backgroundColor: 'rgba(139, 44, 255, 0.1)',
+    },
+    roleButtonText: {
+        color: COLORS.lightText,
+        fontSize: 9,
+        fontWeight: '900',
+        letterSpacing: 0.5,
+    },
+    selectedRoleText: {
+        color: COLORS.white,
+    },
+
     container: {
         flex: 1,
         backgroundColor: COLORS.background,

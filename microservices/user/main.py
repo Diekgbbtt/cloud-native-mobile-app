@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
-
+from enum import Enum
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Attr
 from fastapi import FastAPI, APIRouter, HTTPException, Request
@@ -20,6 +20,12 @@ from dynamo import (
 # Models
 # ---------------------------------------------------------
 
+class UserType(str, Enum):
+    NORMAL = "NORMAL"
+    INFLUENCER = "INFLUENCER"
+    BUSINESS = "BUSINESS"
+
+
 class RegisterRequest(BaseModel):
     user_id: str
     username: str
@@ -27,7 +33,7 @@ class RegisterRequest(BaseModel):
     location_lat: float
     location_lon: float
     event_discovery_radius_km: int
-    account_type: str
+    account_type: UserType
     profile_picture_url: str
     created_at: str | None = None
     first_name: str = ""
@@ -48,6 +54,7 @@ class ProfilePatchRequest(BaseModel):
     bio: str | None = None
     profile_picture_url: str | None = None
     event_discovery_radius_km: int | None = None
+    account_type: UserType | None = None
 
 
 # ---------------------------------------------------------
@@ -141,7 +148,7 @@ def update_profile(req: RegisterRequest):
         "location_lat": Decimal(str(req.location_lat)),
         "location_lon": Decimal(str(req.location_lon)),
         "event_discovery_radius_km": req.event_discovery_radius_km,
-        "account_type": req.account_type,
+        "account_type": req.account_type.value,
         "profile_picture_url": _normalize_media_url(req.profile_picture_url),
         "created_at": created_at,
         "first_name": req.first_name,
@@ -206,6 +213,10 @@ def patch_profile(user_id: str, updates: ProfilePatchRequest):
         if updates.event_discovery_radius_km is not None:
             update_expression_parts.append("event_discovery_radius_km = :event_discovery_radius_km")
             expression_values[":event_discovery_radius_km"] = updates.event_discovery_radius_km
+
+        if updates.account_type is not None:
+            update_expression_parts.append("account_type = :account_type")
+            expression_values[":account_type"] = updates.account_type.value
         
         # If no fields to update, return existing profile
         if not update_expression_parts:

@@ -265,7 +265,9 @@ export default function ProfileScreen() {
                 </View>
                 <View style={styles.dataRow}>
                     <Text style={styles.dataLabel}>NETWORK ROLE</Text>
-                    <Text style={styles.dataValue}>STANDARD USER</Text>
+                    <Text style={styles.dataValue}>
+                        {profileData?.account_type?.replace('_', ' ') || 'NORMAL USER'}
+                    </Text>
                 </View>
             </View>
 

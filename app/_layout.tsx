@@ -61,7 +61,7 @@ function RootLayoutNav() {
         // Wait until Auth is done checking AND our 2.5s artificial boot is finished
         if (isLoading || isBooting || !navigationState?.key) return;
 
-        const inAuthGroup = segments[0] === 'welcome' || segments[0] === 'login' || segments[0] === 'signup';
+        const inAuthGroup = segments[0] === 'welcome' || segments[0] === 'login' || segments[0] === 'signup' || segments[0] === 'subscription';
         const inCompleteProfile = segments[0] === 'complete-profile';
 
         setTimeout(() => {
