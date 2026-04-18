@@ -28,7 +28,10 @@ Panel 2 (complete-profile screen)
     → user fills: username, account_type, visibility, profile picture (optional)
     → submit triggers device location request
         → denied: alert + router.replace('/welcome'), TTL cleans stub
-        → granted: POST /user/complete-registration → status=ENABLED → /(tabs)
+        → granted:
+            ├── INFLUENCER / BUSINESS → router.push('/subscription', { ...all panel 2 params })
+            │       subscription.tsx handles payment → POST /user/complete-registration → /(tabs)
+            └── NORMAL → POST /user/complete-registration → status=ENABLED → /(tabs)
 ```
 
 Stale disabled stubs (abandoned registrations) are purged automatically by DynamoDB TTL.
@@ -72,19 +75,13 @@ visibility                          ← absent
 
 ### User Service — `main.py`
 
-**New model:**
-```python
-class CompleteRegistrationRequest(BaseModel):
-    user_id: str
-    username: str
-    account_type: UserType
-    visibility: Literal["private", "public"]
-    location_lat: float
-    location_lon: float
-    profile_picture_url: str | None = None
-```
-
 **New endpoint `POST /user/complete-registration`:**
+
+Fields accepted as individual `Body()` parameters — no new Pydantic model. A unified user-update request class is deferred to a future task.
+
+Parameters: `user_id`, `username`, `account_type: UserType`, `visibility: Literal["private","public"]`, `location_lat: float`, `location_lon: float`, `profile_picture_url: str | None = None`.
+
+Logic:
 1. `get_item` → 404 if missing, 409 if already `ENABLED`
 2. `update_item`: SET status=ENABLED, all profile fields; REMOVE ttl
 3. Return updated profile
@@ -112,10 +109,11 @@ Full redesign. Collects:
 | Visibility | 2-button toggle: PRIVATE / PUBLIC | Yes |
 | Profile picture | Image picker → presigned upload (`POST /user/media/profile-upload-url`) | No |
 
-On submit: validate form → request device location → if denied alert + navigate to `/welcome` → else `POST /user/complete-registration` → `updateUser({ is_new_user: false })` → `/(tabs)`.
+On submit: validate form → request device location → if denied alert + navigate to `/welcome` → if INFLUENCER/BUSINESS navigate to `/subscription` passing all panel 2 params → else `POST /user/complete-registration` → `updateUser({ is_new_user: false })` → `/(tabs)`.
 
 `Skip for now` removed.
 
+**`subscription.tsx`** — replace `signUp()` call with `POST /user/complete-registration` (Cognito user already exists from Lambda step).  
 **`AuthContext.tsx`** — no changes.  
 **`_layout.tsx`** — no changes.
 
@@ -129,6 +127,7 @@ On submit: validate form → request device location → if denied alert + navig
 | `microservices/user/main.py` | New endpoint, new model, visibility field on existing models |
 | `terraform/modules/apigateway/apigateway.tf` | New route |
 | `app/complete-profile.tsx` | Full redesign |
+| `app/subscription.tsx` | Replace `signUp()` with `POST /user/complete-registration` |
 | `microservices/test/test_user_service.py` | Tests for new endpoint |
 | `microservices/test/test_google_auth_lambda.py` | Tests for disabled stub logic |
 
@@ -138,4 +137,4 @@ On submit: validate form → request device location → if denied alert + navig
 
 - Authorization enforcement for disabled users on other endpoints (TTL + FE routing trust is the mitigation)
 - Credentials-based signup/login removal (separate task)
-- Account type subscription gate for INFLUENCER / BUSINESS
+- Unified user-update request class (deferred; `complete-registration` uses individual Body params for now)
