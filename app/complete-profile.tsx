@@ -154,7 +154,7 @@ export default function CompleteProfileScreen() {
                         user_id: user.user_id,
                         username,
                         account_type: accountType,
-                        visibility,
+                        visibility: visibility.toLowerCase(),
                         location_lat: String(location_lat),
                         location_lon: String(location_lon),
                         ...(profilePicturePublicUrl ? { profile_picture_url: profilePicturePublicUrl } : {}),
@@ -168,7 +168,7 @@ export default function CompleteProfileScreen() {
                 user_id: user.user_id,
                 username,
                 account_type: accountType,
-                visibility,
+                visibility: visibility.toLowerCase(),
                 location_lat,
                 location_lon,
             };
