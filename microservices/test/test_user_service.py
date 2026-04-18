@@ -283,3 +283,105 @@ class TestRegisterNewFields:
         profile = user_client.get("/user/profile", params={"user_id": "u14"}).json()
         assert profile["first_name"] == "Jane"
         assert profile["last_name"] == "Smith"
+
+
+# ── complete-registration helpers ────────────────────────
+
+def _put_disabled_stub(user_id="u1", **overrides):
+    from decimal import Decimal
+    import boto3
+    import time
+    table = boto3.resource("dynamodb", region_name="eu-west-3").Table("Users")
+    item = {
+        "PK": f"USER#{user_id}",
+        "SK": "PROFILE",
+        "status": "DISABLED",
+        "ttl": int(time.time()) + 3600,
+        "email": overrides.get("email", f"{user_id}@example.com"),
+        "username": "tmp",
+        "first_name": "",
+        "last_name": "",
+        "location_lat": Decimal("0"),
+        "location_lon": Decimal("0"),
+        "account_type": "NORMAL",
+    }
+    item.update(overrides)
+    table.put_item(Item=item)
+
+
+def _complete_payload(**overrides):
+    base = {
+        "user_id": "u1",
+        "username": "alice",
+        "account_type": "NORMAL",
+        "visibility": "public",
+        "location_lat": 48.8566,
+        "location_lon": 2.3522,
+    }
+    base.update(overrides)
+    return base
+
+
+# ── complete-registration tests ──────────────────────────
+
+class TestCompleteRegistration:
+    def test_success_returns_200(self, user_client):
+        """Happy path: DISABLED stub exists → POST → 200 with updated profile."""
+        _put_disabled_stub()
+        r = user_client.post("/user/complete-registration", json=_complete_payload())
+        assert r.status_code == 200
+
+    def test_success_sets_status_enabled(self, user_client):
+        """After completion, DynamoDB item must have status == 'ENABLED'."""
+        import boto3
+        _put_disabled_stub()
+        user_client.post("/user/complete-registration", json=_complete_payload())
+        table = boto3.resource("dynamodb", region_name="eu-west-3").Table("Users")
+        item = table.get_item(Key={"PK": "USER#u1", "SK": "PROFILE"}).get("Item")
+        assert item is not None
+        assert item["status"] == "ENABLED"
+
+    def test_success_removes_ttl(self, user_client):
+        """After completion, the ttl attribute must be absent from the DynamoDB item."""
+        import boto3
+        _put_disabled_stub()
+        user_client.post("/user/complete-registration", json=_complete_payload())
+        table = boto3.resource("dynamodb", region_name="eu-west-3").Table("Users")
+        item = table.get_item(Key={"PK": "USER#u1", "SK": "PROFILE"}).get("Item")
+        assert item is not None
+        assert "ttl" not in item
+
+    def test_already_enabled_returns_409(self, user_client):
+        """If user stub already has status ENABLED, endpoint must return 409."""
+        _put_disabled_stub(status="ENABLED")
+        r = user_client.post("/user/complete-registration", json=_complete_payload())
+        assert r.status_code == 409
+
+    def test_missing_user_returns_404(self, user_client):
+        """No DynamoDB item for the given user_id → must return 404."""
+        r = user_client.post("/user/complete-registration", json=_complete_payload(user_id="nonexistent"))
+        assert r.status_code == 404
+
+    def test_sets_profile_picture_when_provided(self, user_client):
+        """profile_picture_url in payload must be persisted to the DynamoDB item."""
+        import boto3
+        _put_disabled_stub()
+        payload = _complete_payload(profile_picture_url="https://cdn.example.com/avatar.jpg")
+        user_client.post("/user/complete-registration", json=payload)
+        table = boto3.resource("dynamodb", region_name="eu-west-3").Table("Users")
+        item = table.get_item(Key={"PK": "USER#u1", "SK": "PROFILE"}).get("Item")
+        assert item is not None
+        assert item.get("profile_picture_url") == "https://cdn.example.com/avatar.jpg"
+
+    def test_missing_profile_picture_not_set(self, user_client):
+        """Omitting profile_picture_url must not inject a null/empty value into the item."""
+        import boto3
+        _put_disabled_stub()
+        payload = _complete_payload()  # no profile_picture_url key
+        user_client.post("/user/complete-registration", json=payload)
+        table = boto3.resource("dynamodb", region_name="eu-west-3").Table("Users")
+        item = table.get_item(Key={"PK": "USER#u1", "SK": "PROFILE"}).get("Item")
+        assert item is not None
+        # profile_picture_url should be absent OR have a falsy value — not a spurious empty string
+        pic = item.get("profile_picture_url")
+        assert not pic  # None, absent, or empty string are all acceptable

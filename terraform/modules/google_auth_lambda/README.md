@@ -110,28 +110,36 @@ module "google_auth_lambda" {
   "email": "string",
   "first_name": "string (from Google given_name, default \"\")",
   "last_name": "string (from Google family_name, default \"\")",
-  "profile_picture_url": "string (from Google picture, default \"\")"
+  "profile_picture_url": "string (from Google picture field — NOT stored in DynamoDB)",
+  "is_new_user": "boolean — true if this is a new or incomplete registration (status==DISABLED), false if ENABLED"
 }
 ```
 
 ### DynamoDB profile fields (Users table)
 
+On first sign-in, a **DISABLED stub** is written. `profile_picture_url` is intentionally absent —
+it is sourced from the Google token on every sign-in and returned in the response only.
+
 | Field | Source | Default |
 |---|---|---|
 | `PK` | `USER#{google_sub}` | — |
 | `SK` | `PROFILE` | — |
-| `username` | Google `name` or email prefix | — |
+| `username` | Google `name` or email prefix (placeholder) | — |
 | `email` | Google JWT `email` | — |
 | `first_name` | Google JWT `given_name` | `""` |
 | `last_name` | Google JWT `family_name` | `""` |
 | `location_lat` | request body | `Decimal("0")` |
 | `location_lon` | request body | `Decimal("0")` |
 | `event_discovery_radius_km` | hardcoded | `20` |
-| `account_type` | hardcoded | `"USER"` |
-| `profile_picture_url` | Google JWT `picture` | `""` |
+| `account_type` | hardcoded placeholder | `"NORMAL"` |
+| `status` | hardcoded | `"DISABLED"` (becomes `"ENABLED"` after `POST /user/complete-registration`) |
+| `ttl` | `int(time.time()) + 3600` | — (removed by `complete-registration`) |
 | `auth_provider` | hardcoded | `"google"` |
 | `google_sub` | Google JWT `sub` | — |
 | `created_at` | auto-generated | UTC ISO timestamp |
+
+On subsequent sign-ins with an existing item, the stub is **never overwritten**. The handler returns
+`is_new_user=True` if `status == "DISABLED"`, `is_new_user=False` if `status == "ENABLED"`.
 
 ---
 

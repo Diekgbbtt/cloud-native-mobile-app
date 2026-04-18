@@ -57,6 +57,21 @@ class ProfilePatchRequest(BaseModel):
     account_type: UserType | None = None
 
 
+class VisibilityType(str, Enum):
+    PRIVATE = "private"
+    PUBLIC = "public"
+
+
+class CompleteRegistrationRequest(BaseModel):
+    user_id: str
+    username: str
+    account_type: UserType
+    visibility: VisibilityType
+    location_lat: float
+    location_lon: float
+    profile_picture_url: str | None = None
+
+
 # ---------------------------------------------------------
 # Router
 # ---------------------------------------------------------
@@ -159,6 +174,58 @@ def update_profile(req: RegisterRequest):
     users_table.put_item(Item=item)
     print(f"[USER_SVC] ✓ Profile upserted successfully")
     return item
+
+
+@router.post("/complete-registration")
+def complete_registration(req: CompleteRegistrationRequest):
+    """
+    Transition a DISABLED user stub to ENABLED after onboarding.
+    PK = USER#{user_id}, SK = PROFILE
+    """
+    item = users_table.get_item(
+        Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
+    ).get("Item")
+
+    if not item:
+        raise HTTPException(status_code=404, detail="User profile not found")
+
+    if item.get("status") == "ENABLED":
+        raise HTTPException(status_code=409, detail="Registration already complete")
+
+    # Build SET and REMOVE expressions
+    set_parts = [
+        "#st = :status",
+        "username = :username",
+        "account_type = :account_type",
+        "visibility = :visibility",
+        "location_lat = :lat",
+        "location_lon = :lon",
+    ]
+    expr_values: dict = {
+        ":status": "ENABLED",
+        ":username": req.username,
+        ":account_type": req.account_type.value,
+        ":visibility": req.visibility.value,
+        ":lat": Decimal(str(req.location_lat)),
+        ":lon": Decimal(str(req.location_lon)),
+    }
+    expr_names = {"#st": "status"}
+
+    if req.profile_picture_url is not None:
+        set_parts.append("profile_picture_url = :pic")
+        expr_values[":pic"] = _normalize_media_url(req.profile_picture_url)
+
+    update_expr = "SET " + ", ".join(set_parts) + " REMOVE #ttl"
+    expr_names["#ttl"] = "ttl"
+
+    response = users_table.update_item(
+        Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"},
+        UpdateExpression=update_expr,
+        ExpressionAttributeValues=expr_values,
+        ExpressionAttributeNames=expr_names,
+        ReturnValues="ALL_NEW",
+    )
+    return response.get("Attributes", {})
 
 
 @router.patch("/profile")

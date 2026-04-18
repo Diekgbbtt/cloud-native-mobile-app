@@ -68,7 +68,22 @@ The app supports two sign-in methods on the login screen:
 Standard `USER_PASSWORD_AUTH` flow via the Cognito SDK. If the account is unconfirmed (LocalStack dev accounts), a verification prompt is shown.
 
 ### Google Sign-In
-Tapping "Continue with Google" calls `GoogleSignin.signIn()` (via `@react-native-google-signin/google-signin`) and uses the returned `idToken` directly. The flow then requests foreground location permission via `expo-location`; if granted, the device's `latitude` and `longitude` are collected at `Accuracy.Balanced`, otherwise both default to `0`. The app POSTs `{ idToken, location_lat, location_lon }` to `POST /auth/google` on the API Gateway. The Lambda exchanges the Google token for Cognito tokens and returns an enriched response containing Cognito tokens (`AccessToken`, `IdToken`, `RefreshToken`) plus profile fields (`user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`). The app stores those fields in the `user` state, so all subsequent authenticated API calls work identically. The frontend no longer stores `phone` in user state.
+Tapping "Continue with Google" calls `GoogleSignin.signIn()` (via `@react-native-google-signin/google-signin`) and uses the returned `idToken` directly. The app POSTs `{ idToken, location_lat, location_lon }` to `POST /auth/google` on the API Gateway. The Lambda exchanges the Google token for Cognito tokens and returns an enriched response containing Cognito tokens (`AccessToken`, `IdToken`, `RefreshToken`) plus profile fields (`user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_new_user`). The app stores those fields in the `user` state, so all subsequent authenticated API calls work identically. The frontend no longer stores `phone` in user state.
+
+**Two-phase registration for new Google users (`is_new_user: true`):**
+
+When the Lambda returns `is_new_user: true`, the app routes to `app/complete-profile.tsx` (Panel 2) before entering the main tabs. This screen collects:
+
+1. **Username** — 3–30 characters, `[a-zA-Z0-9_-]+`
+2. **Account type** — `NORMAL` / `INFLUENCER` / `BUSINESS` (default: `NORMAL`)
+3. **Profile visibility** — `PUBLIC` / `PRIVATE` (default: `PUBLIC`)
+4. **Profile picture** — optional; uploaded via presigned S3 URL (`POST /user/media/profile-upload-url`)
+
+On submit, the screen requests foreground location permission via `expo-location`. If denied, registration is cancelled and the user is sent back to `/welcome`. If granted:
+- `NORMAL` accounts: calls `POST /user/complete-registration` directly, then navigates to `/(tabs)`.
+- `INFLUENCER` / `BUSINESS` accounts: navigates to `app/subscription.tsx` with all params; that screen calls `POST /user/complete-registration` after simulated payment, then navigates to `/(tabs)`.
+
+Both paths set `updateUser({ is_new_user: false })` in auth state upon success.
 
 Google Sign-In requires a development build (`npx expo run:ios` / `npx expo run:android`). It will not work in Expo Go because the native Google Sign-In SDK must be compiled into the app.
 

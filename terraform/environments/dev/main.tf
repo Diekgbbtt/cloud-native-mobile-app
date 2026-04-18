@@ -246,7 +246,7 @@ resource "null_resource" "api_gateway_redeploy_trigger" {
   }
 
   provisioner "local-exec" {
-    command = "aws apigateway create-deployment --rest-api-id ${module.apigateway.rest_api_id} --stage-name ${module.apigateway.dev_stage_name} --region eu-west-3 --endpoint-url http://localhost:4566 --no-cli-pager 2>&1 || echo '[REDEPLOY] API Gateway already deployed'"
+    command = "docker exec localstack-main awslocal apigateway create-deployment --rest-api-id ${module.apigateway.rest_api_id} --stage-name ${module.apigateway.dev_stage_name} --region eu-west-3 2>&1 || echo '[REDEPLOY] API Gateway redeploy failed'"
   }
 }
 

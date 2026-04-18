@@ -100,11 +100,16 @@ pytest test_google_auth_lambda.py -v
 - `body: null` (API Gateway passes null when no body is sent) returns HTTP 400, not 500 (bug fixed in handler).
 - Tokens with an invalid issuer, expired `exp`, `email_verified: false`, or missing `email` return HTTP 401.
 - Both `https://accounts.google.com` and `accounts.google.com` are valid issuers.
-- On first login, a DynamoDB profile is created at `PK=USER#{google_sub}`, `SK=PROFILE`.
+- On first login, a **DISABLED stub** is written to DynamoDB at `PK=USER#{google_sub}`, `SK=PROFILE`:
+  - `status` is set to `"DISABLED"` (user must complete onboarding before accessing the app).
+  - `ttl` is set to `int(time.time()) + 3600` (stub expires in 1 hour if onboarding is abandoned).
+  - `profile_picture_url` is **not stored** in DynamoDB; it is sourced from the Google token at every sign-in and returned in the response JSON only.
   - `first_name` / `last_name` are extracted from `given_name` / `family_name` in the JWT; absent fields default to `""`.
   - `location_lat` / `location_lon` are read from the POST body (as Decimals); absent fields default to `Decimal("0")`.
+- On subsequent logins with a **DISABLED** profile, the handler returns `is_new_user=True` and leaves the stub untouched (no overwrite, ttl preserved).
+- On subsequent logins with an **ENABLED** profile, the handler returns `is_new_user=False`.
 - On subsequent logins, the profile is not duplicated; only Cognito password is rotated.
-- Success response shape: `AccessToken`, `IdToken`, `RefreshToken`, `ExpiresIn`, `TokenType`, `user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`.
+- Success response shape: `AccessToken`, `IdToken`, `RefreshToken`, `ExpiresIn`, `TokenType`, `user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_new_user`.
 
 #### User service registration tests (`test_user_service.py` — `TestRegisterNewFields`)
 
@@ -122,3 +127,25 @@ pytest test_google_auth_lambda.py -v
 - The `phone` field is no longer part of the registration payload or response payload.
 - The optional registration fields round-trip correctly.
 - All existing registration tests continue to pass (backward-compatible defaults).
+
+#### User service complete-registration tests (`test_user_service.py` — `TestCompleteRegistration`)
+
+`POST /user/complete-registration` transitions a DISABLED user stub (created by Google SSO on first login) to ENABLED after the user completes the onboarding flow.
+
+**Request body fields:**
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `user_id` | `str` | yes | Must match an existing `USER#{user_id}` / `PROFILE` item |
+| `username` | `str` | yes | 3–30 chars (enforced in robust implementation) |
+| `account_type` | `"NORMAL"` \| `"INFLUENCER"` \| `"BUSINESS"` | yes | |
+| `visibility` | `"private"` \| `"public"` | yes | |
+| `location_lat` | `float` | yes | |
+| `location_lon` | `float` | yes | |
+| `profile_picture_url` | `str` \| `null` | no | Stored only if provided |
+
+**Behaviour contracts established by the tests:**
+- If the DynamoDB item does not exist → HTTP 404.
+- If the item exists and `status == "ENABLED"` → HTTP 409 (idempotency guard).
+- If the item exists and `status == "DISABLED"` → updates `status`, `username`, `account_type`, `visibility`, `location_lat`, `location_lon`; removes `ttl`; returns the updated profile with HTTP 200.
+- `profile_picture_url` is written to DynamoDB only when it is explicitly provided in the request payload; omitting it leaves the field absent (no null injection).

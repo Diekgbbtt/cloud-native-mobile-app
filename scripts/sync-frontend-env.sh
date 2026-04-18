@@ -100,17 +100,12 @@ fi
 
 echo "[REDEPLOY] Redeploying API Gateway ${API_GATEWAY_ID} to activate /auth/google endpoint..."
 
-export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-test}"
-export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-test}"
-
-if aws apigateway create-deployment \
+if docker exec localstack-main awslocal apigateway create-deployment \
   --rest-api-id "${API_GATEWAY_ID}" \
   --stage-name api \
-  --region eu-west-3 \
-  --endpoint-url http://localhost:4566 \
-  --no-cli-pager 2>&1 | grep -q '"id"'; then
+  --region eu-west-3 2>&1 | grep -q '"id"'; then
   echo "[REDEPLOY] ✓ API Gateway redeployed successfully"
 else
-  echo "[REDEPLOY] ⚠ API Gateway redeployment may have failed (LocalStack might be down)"
+  echo "[REDEPLOY] ⚠ API Gateway redeployment may have failed (is localstack-main running?)"
   echo "[REDEPLOY] If the app doesn't work, try running: npm run sync-env"
 fi

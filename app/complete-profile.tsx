@@ -10,11 +10,12 @@ import {
     ScrollView,
     ActivityIndicator,
     Alert,
-    Image,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 import { useAuth } from '@/app/context/AuthContext';
-import { useToast } from '@/app/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 
 const COLORS = {
@@ -25,20 +26,27 @@ const COLORS = {
     greyText: '#444444',
     lightText: '#A0A0A0',
     borderColor: '#333333',
-    success: '#06A77D',
+    error: '#D62828',
+    purpleTransparent: 'rgba(139, 44, 255, 0.15)',
 };
 
+type AccountType = 'NORMAL' | 'INFLUENCER' | 'BUSINESS';
+type Visibility = 'PUBLIC' | 'PRIVATE';
+
 export default function CompleteProfileScreen() {
-    const { user, updateUser, signOut } = useAuth();
-    const { showToast } = useToast();
+    const { user, updateUser } = useAuth();
     const router = useRouter();
 
     const [username, setUsername] = useState('');
+    const [accountType, setAccountType] = useState<AccountType>('NORMAL');
+    const [visibility, setVisibility] = useState<Visibility>('PUBLIC');
+    const [profilePictureUri, setProfilePictureUri] = useState<string | null>(null);
+    const [profilePicturePublicUrl, setProfilePicturePublicUrl] = useState<string | null>(null);
+    const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [usernameError, setUsernameError] = useState('');
 
     useEffect(() => {
-        // Pre-fill with email or name
         if (user?.first_name) {
             setUsername(user.first_name.toLowerCase());
         } else if (user?.email) {
@@ -70,10 +78,54 @@ export default function CompleteProfileScreen() {
         }
     };
 
-    const handleContinue = async () => {
-        if (!validateUsername(username)) {
-            return;
+    const handleAddPhoto = async () => {
+        if (!user?.token || !user?.user_id) return;
+
+        const result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            quality: 0.8,
+        });
+
+        if (result.canceled) return;
+
+        const asset = result.assets[0];
+        setIsUploadingPhoto(true);
+        try {
+            const uploadUrlResponse = await authenticatedFetch(
+                '/user/media/profile-upload-url',
+                user.token,
+                {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        user_id: user.user_id,
+                        file_name: 'profile.jpg',
+                        content_type: 'image/jpeg',
+                    }),
+                }
+            );
+
+            const { upload_url, public_url } = uploadUrlResponse;
+
+            const imageResponse = await fetch(asset.uri);
+            const imageBlob = await imageResponse.blob();
+
+            await fetch(upload_url, {
+                method: 'PUT',
+                body: imageBlob,
+                headers: { 'Content-Type': 'image/jpeg' },
+            });
+
+            setProfilePictureUri(asset.uri);
+            setProfilePicturePublicUrl(public_url);
+        } catch (error: any) {
+            Alert.alert('Upload Failed', error.message || 'Could not upload photo. You can continue without one.');
+        } finally {
+            setIsUploadingPhoto(false);
         }
+    };
+
+    const handleContinue = async () => {
+        if (!validateUsername(username)) return;
 
         setIsLoading(true);
         try {
@@ -81,67 +133,62 @@ export default function CompleteProfileScreen() {
                 throw new Error('User authentication data not available');
             }
 
-            console.log('[FRONTEND: CompleteProfile] Updating user profile with username:', username);
+            const { status } = await Location.requestForegroundPermissionsAsync();
+            if (status !== 'granted') {
+                Alert.alert(
+                    'Location Required',
+                    'Location access is required to complete registration. Your account setup has been cancelled.'
+                );
+                router.replace('/welcome');
+                return;
+            }
 
-            await authenticatedFetch(
-                `/user/profile`,
-                user.token,
-                {
-                    method: 'PUT',
-                    body: JSON.stringify({
+            const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+            const location_lat = loc.coords.latitude;
+            const location_lon = loc.coords.longitude;
+
+            if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
+                router.push({
+                    pathname: '/subscription',
+                    params: {
                         user_id: user.user_id,
-                        username: username,
-                        email: user.email,
-                        first_name: user.first_name || '',
-                        last_name: user.last_name || '',
-                        profile_picture_url: user.profile_picture_url || '',
-                        location_lat: 0,
-                        location_lon: 0,
-                        event_discovery_radius_km: 20,
-                        account_type: 'USER',
-                    }),
-                }
-            );
+                        username,
+                        account_type: accountType,
+                        visibility,
+                        location_lat: String(location_lat),
+                        location_lon: String(location_lon),
+                        ...(profilePicturePublicUrl ? { profile_picture_url: profilePicturePublicUrl } : {}),
+                        role: accountType,
+                    },
+                });
+                return;
+            }
 
-            console.log('[FRONTEND: CompleteProfile] ✓ Profile updated, updating auth state');
-            
-            // Update the auth context to mark user as no longer new
-            // This will trigger the routing guard in app/_layout.tsx to automatically redirect to feed
-            updateUser({
+            const body: Record<string, unknown> = {
+                user_id: user.user_id,
                 username,
-                is_new_user: false,
+                account_type: accountType,
+                visibility,
+                location_lat,
+                location_lon,
+            };
+            if (profilePicturePublicUrl) {
+                body.profile_picture_url = profilePicturePublicUrl;
+            }
+
+            await authenticatedFetch('/user/complete-registration', user.token, {
+                method: 'POST',
+                body: JSON.stringify(body),
             });
-            
-            showToast('Welcome to Bubble! 🫧', 'success');
-            // Auto-navigate after a brief delay
-            setTimeout(() => {
-                router.replace('/(tabs)');
-            }, 1000);
+
+            updateUser({ is_new_user: false });
+            router.replace('/(tabs)');
         } catch (error: any) {
-            console.error('[FRONTEND: CompleteProfile] Profile update error:', error.message);
-            showToast(error.message || 'Failed to update profile', 'error');
+            console.error('[CompleteProfile] Error:', error.message);
+            Alert.alert('Error', error.message || 'Something went wrong. Please try again.');
         } finally {
             setIsLoading(false);
         }
-    };
-
-    const handleSkip = () => {
-        Alert.alert('Skip', 'You can set your username later in your profile settings.', [
-            {
-                text: 'Cancel',
-                onPress: () => {},
-            },
-            {
-                text: 'Continue Anyway',
-                onPress: () => {
-                    // Generate a default username
-                    const defaultUsername = `user_${Math.random().toString(36).substr(2, 9)}`;
-                    setUsername(defaultUsername);
-                    // Proceed to feed
-                    router.replace('/(tabs)');
-                },
-            },
-        ]);
     };
 
     return (
@@ -149,69 +196,141 @@ export default function CompleteProfileScreen() {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.container}
         >
-            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            <ScrollView
+                contentContainerStyle={styles.scrollContent}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+            >
+                {/* Header */}
                 <View style={styles.headerSection}>
-                    {user?.profile_picture_url && (
-                        <Image
-                            source={{ uri: user.profile_picture_url }}
-                            style={styles.profilePicture}
-                        />
+                    <Text style={styles.welcomeTitle}>Complete Your Profile</Text>
+                    <Text style={styles.welcomeSubtitle}>
+                        {user?.first_name} {user?.last_name}
+                    </Text>
+                    <Text style={styles.instructions}>
+                        Just a few details to get you started on Bubble
+                    </Text>
+                </View>
+
+                {/* Profile Photo */}
+                <View style={styles.photoSection}>
+                    <TouchableOpacity
+                        style={styles.photoButton}
+                        onPress={handleAddPhoto}
+                        disabled={isUploadingPhoto || isLoading}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                        {isUploadingPhoto ? (
+                            <ActivityIndicator color={COLORS.purple} />
+                        ) : profilePictureUri ? (
+                            <Image
+                                source={{ uri: profilePictureUri }}
+                                style={styles.photoPreview}
+                                contentFit="cover"
+                            />
+                        ) : (
+                            <View style={styles.photoPlaceholder}>
+                                <Text style={styles.photoPlaceholderIcon}>+</Text>
+                                <Text style={styles.photoPlaceholderText}>Add Photo</Text>
+                            </View>
+                        )}
+                    </TouchableOpacity>
+                    {profilePictureUri && (
+                        <Text style={styles.photoSuccessText}>Photo added</Text>
                     )}
-                    <View style={styles.welcomeBox}>
-                        <Text style={styles.welcomeTitle}>Welcome to Bubble!</Text>
-                        <Text style={styles.welcomeSubtitle}>
-                            {user?.first_name} {user?.last_name}
-                        </Text>
-                        <Text style={styles.instructions}>
-                            Choose a unique @username to complete your profile
-                        </Text>
+                    <Text style={styles.photoOptionalText}>Optional</Text>
+                </View>
+
+                {/* Username */}
+                <View style={styles.fieldSection}>
+                    <Text style={styles.label}>@Username</Text>
+                    <TextInput
+                        style={[styles.input, usernameError ? styles.inputError : null]}
+                        placeholder="Enter your username"
+                        placeholderTextColor={COLORS.greyText}
+                        value={username}
+                        onChangeText={handleUsernameChange}
+                        editable={!isLoading}
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        autoCorrect={false}
+                    />
+                    {usernameError ? (
+                        <Text style={styles.errorText}>{usernameError}</Text>
+                    ) : (
+                        <Text style={styles.helperText}>3–30 characters, letters/numbers/hyphens/underscores</Text>
+                    )}
+                </View>
+
+                {/* Account Type */}
+                <View style={styles.fieldSection}>
+                    <Text style={styles.label}>Account Type</Text>
+                    <View style={styles.buttonRow}>
+                        {(['NORMAL', 'INFLUENCER', 'BUSINESS'] as AccountType[]).map((type) => (
+                            <TouchableOpacity
+                                key={type}
+                                style={[
+                                    styles.selectorButton,
+                                    accountType === type && styles.selectorButtonActive,
+                                ]}
+                                onPress={() => setAccountType(type)}
+                                disabled={isLoading}
+                                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                            >
+                                <Text
+                                    style={[
+                                        styles.selectorButtonText,
+                                        accountType === type && styles.selectorButtonTextActive,
+                                    ]}
+                                >
+                                    {type}
+                                </Text>
+                            </TouchableOpacity>
+                        ))}
                     </View>
                 </View>
 
-                <View style={styles.formSection}>
-                    <View style={styles.inputContainer}>
-                        <Text style={styles.label}>@Username</Text>
-                        <TextInput
-                            style={[
-                                styles.input,
-                                usernameError ? styles.inputError : {},
-                            ]}
-                            placeholder="Enter your username"
-                            placeholderTextColor={COLORS.greyText}
-                            value={username}
-                            onChangeText={handleUsernameChange}
-                            editable={!isLoading}
-                            autoCapitalize="none"
-                            autoComplete="off"
-                            autoCorrect={false}
-                        />
-                        {usernameError ? (
-                            <Text style={styles.errorText}>{usernameError}</Text>
-                        ) : (
-                            <Text style={styles.helperText}>3-30 characters, letters/numbers/hyphens/underscores</Text>
-                        )}
+                {/* Visibility */}
+                <View style={styles.fieldSection}>
+                    <Text style={styles.label}>Profile Visibility</Text>
+                    <View style={styles.buttonRow}>
+                        {(['PUBLIC', 'PRIVATE'] as Visibility[]).map((v) => (
+                            <TouchableOpacity
+                                key={v}
+                                style={[
+                                    styles.selectorButton,
+                                    styles.visibilityButton,
+                                    visibility === v && styles.selectorButtonActive,
+                                ]}
+                                onPress={() => setVisibility(v)}
+                                disabled={isLoading}
+                                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                            >
+                                <Text
+                                    style={[
+                                        styles.selectorButtonText,
+                                        visibility === v && styles.selectorButtonTextActive,
+                                    ]}
+                                >
+                                    {v}
+                                </Text>
+                            </TouchableOpacity>
+                        ))}
                     </View>
-
-                    <TouchableOpacity
-                        style={[styles.continueButton, isLoading && styles.buttonDisabled]}
-                        onPress={handleContinue}
-                        disabled={isLoading}
-                    >
-                        {isLoading ? (
-                            <ActivityIndicator color={COLORS.white} />
-                        ) : (
-                            <Text style={styles.continueButtonText}>Continue to Bubble</Text>
-                        )}
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={styles.skipButton}
-                        onPress={handleSkip}
-                        disabled={isLoading}
-                    >
-                        <Text style={styles.skipButtonText}>Skip for now</Text>
-                    </TouchableOpacity>
                 </View>
+
+                {/* Submit */}
+                <TouchableOpacity
+                    style={[styles.continueButton, isLoading && styles.buttonDisabled]}
+                    onPress={handleContinue}
+                    disabled={isLoading}
+                >
+                    {isLoading ? (
+                        <ActivityIndicator color={COLORS.white} />
+                    ) : (
+                        <Text style={styles.continueButtonText}>Continue to Bubble</Text>
+                    )}
+                </TouchableOpacity>
             </ScrollView>
         </KeyboardAvoidingView>
     );
@@ -223,35 +342,26 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.background,
     },
     scrollContent: {
-        paddingHorizontal: 20,
-        paddingVertical: 40,
+        paddingHorizontal: 24,
+        paddingTop: 48,
+        paddingBottom: 40,
     },
     headerSection: {
         alignItems: 'center',
-        marginBottom: 40,
-    },
-    profilePicture: {
-        width: 100,
-        height: 100,
-        borderRadius: 50,
-        marginBottom: 20,
-        borderWidth: 2,
-        borderColor: COLORS.purple,
-    },
-    welcomeBox: {
-        alignItems: 'center',
+        marginBottom: 32,
     },
     welcomeTitle: {
         fontSize: 28,
         fontWeight: '900',
         color: COLORS.white,
         marginBottom: 8,
+        textAlign: 'center',
     },
     welcomeSubtitle: {
         fontSize: 16,
         fontWeight: '600',
         color: COLORS.lightText,
-        marginBottom: 12,
+        marginBottom: 8,
     },
     instructions: {
         fontSize: 14,
@@ -259,11 +369,53 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         lineHeight: 20,
     },
-    formSection: {
-        marginTop: 20,
+    photoSection: {
+        alignItems: 'center',
+        marginBottom: 28,
     },
-    inputContainer: {
-        marginBottom: 30,
+    photoButton: {
+        width: 96,
+        height: 96,
+        borderRadius: 48,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        overflow: 'hidden',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: COLORS.surface,
+    },
+    photoPreview: {
+        width: 96,
+        height: 96,
+        borderRadius: 48,
+    },
+    photoPlaceholder: {
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    photoPlaceholderIcon: {
+        fontSize: 28,
+        color: COLORS.purple,
+        lineHeight: 32,
+    },
+    photoPlaceholderText: {
+        fontSize: 11,
+        color: COLORS.lightText,
+        marginTop: 2,
+    },
+    photoSuccessText: {
+        fontSize: 12,
+        color: COLORS.purple,
+        marginTop: 6,
+        fontWeight: '600',
+    },
+    photoOptionalText: {
+        fontSize: 11,
+        color: COLORS.greyText,
+        marginTop: 4,
+    },
+    fieldSection: {
+        marginBottom: 24,
     },
     label: {
         fontSize: 14,
@@ -280,20 +432,51 @@ const styles = StyleSheet.create({
         fontSize: 16,
         color: COLORS.white,
         backgroundColor: COLORS.surface,
-        height: 60,
+        height: 56,
     },
     inputError: {
-        borderColor: '#D62828',
+        borderColor: COLORS.error,
     },
     errorText: {
         fontSize: 12,
-        color: '#D62828',
-        marginTop: 8,
+        color: COLORS.error,
+        marginTop: 6,
     },
     helperText: {
         fontSize: 12,
         color: COLORS.lightText,
-        marginTop: 8,
+        marginTop: 6,
+    },
+    buttonRow: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+    selectorButton: {
+        flex: 1,
+        paddingVertical: 12,
+        borderRadius: 16,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        backgroundColor: COLORS.surface,
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 44,
+    },
+    visibilityButton: {
+        flex: 1,
+    },
+    selectorButtonActive: {
+        borderColor: COLORS.purple,
+        backgroundColor: COLORS.purpleTransparent,
+    },
+    selectorButtonText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: COLORS.lightText,
+        letterSpacing: 0.5,
+    },
+    selectorButtonTextActive: {
+        color: COLORS.purple,
     },
     continueButton: {
         backgroundColor: COLORS.purple,
@@ -301,7 +484,8 @@ const styles = StyleSheet.create({
         paddingVertical: 16,
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: 12,
+        marginTop: 8,
+        minHeight: 54,
     },
     buttonDisabled: {
         opacity: 0.6,
@@ -311,17 +495,5 @@ const styles = StyleSheet.create({
         fontWeight: '800',
         color: COLORS.white,
         letterSpacing: 0.5,
-    },
-    skipButton: {
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-        borderRadius: 20,
-        paddingVertical: 14,
-        alignItems: 'center',
-    },
-    skipButtonText: {
-        fontSize: 14,
-        fontWeight: '700',
-        color: COLORS.lightText,
     },
 });

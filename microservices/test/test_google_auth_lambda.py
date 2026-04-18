@@ -207,6 +207,10 @@ class TestNewUserCreation:
         assert item["username"] == "janedoe"
 
     def test_new_user_picture_stored_in_profile(self, handler):
+        """profile_picture_url must NOT be stored in the DynamoDB item.
+        The response JSON may still carry it (sourced from the Google token),
+        but the persisted DynamoDB stub must omit it entirely.
+        """
         token = make_google_jwt(
             sub="pic-sub", email="pic@example.com", picture="https://pic.example.com/avatar.jpg"
         )
@@ -216,7 +220,7 @@ class TestNewUserCreation:
         item = db.Table("Users").get_item(
             Key={"PK": "USER#pic-sub", "SK": "PROFILE"}
         ).get("Item")
-        assert item["profile_picture_url"] == "https://pic.example.com/avatar.jpg"
+        assert "profile_picture_url" not in item
 
 
 class TestExistingUserLogin:
@@ -607,3 +611,135 @@ class TestEnrichedResponse:
         assert resp["statusCode"] == 200
         body = json.loads(resp["body"])
         assert "phone" not in body
+
+
+# ---------------------------------------------------------------------------
+# DISABLED stub behaviour — new user journey
+# ---------------------------------------------------------------------------
+
+class TestDisabledStub:
+    """Tests for the _ensure_dynamodb_profile DISABLED-stub behaviour.
+
+    New contract:
+    - First sign-in writes a stub with status="DISABLED" and a ttl of now+3600.
+    - The stub must NOT contain profile_picture_url.
+    - A second call for a DISABLED user returns is_new_user=True (not yet onboarded).
+    - A second call for an ENABLED user returns is_new_user=False.
+    - Calling the handler a second time for a DISABLED user does NOT overwrite the
+      existing stub (the ttl value stays exactly the same).
+    """
+
+    def test_new_stub_has_status_disabled(self, handler):
+        """After first sign-in the DynamoDB item's status field must equal 'DISABLED'."""
+        token = make_google_jwt(sub="stub-disabled-sub", email="stubdisabled@example.com")
+        handler.lambda_handler(_auth_event(token), {})
+
+        db = boto3.resource("dynamodb", region_name="eu-west-3")
+        item = db.Table("Users").get_item(
+            Key={"PK": "USER#stub-disabled-sub", "SK": "PROFILE"}
+        ).get("Item")
+        assert item is not None
+        assert item.get("status") == "DISABLED"
+
+    def test_new_stub_has_ttl(self, handler):
+        """After first sign-in the DynamoDB item must contain a numeric ttl ~= now+3600."""
+        before = int(time.time())
+        token = make_google_jwt(sub="stub-ttl-sub", email="stubttl@example.com")
+        handler.lambda_handler(_auth_event(token), {})
+        after = int(time.time())
+
+        db = boto3.resource("dynamodb", region_name="eu-west-3")
+        item = db.Table("Users").get_item(
+            Key={"PK": "USER#stub-ttl-sub", "SK": "PROFILE"}
+        ).get("Item")
+        assert item is not None
+        ttl = item.get("ttl")
+        assert ttl is not None, "ttl field is missing from the DynamoDB stub"
+        ttl = int(ttl)
+        assert (before + 3600) <= ttl <= (after + 3600 + 2), (
+            f"ttl={ttl} is not in the expected range [{before + 3600}, {after + 3602}]"
+        )
+
+    def test_new_stub_omits_profile_picture_url(self, handler):
+        """After first sign-in the DynamoDB stub must NOT contain profile_picture_url."""
+        token = make_google_jwt(
+            sub="stub-nopic-sub",
+            email="stubnopic@example.com",
+            picture="https://google.example.com/photo.jpg",
+        )
+        handler.lambda_handler(_auth_event(token), {})
+
+        db = boto3.resource("dynamodb", region_name="eu-west-3")
+        item = db.Table("Users").get_item(
+            Key={"PK": "USER#stub-nopic-sub", "SK": "PROFILE"}
+        ).get("Item")
+        assert item is not None
+        assert "profile_picture_url" not in item, (
+            "profile_picture_url must not be stored in the DynamoDB stub"
+        )
+
+    def test_existing_disabled_returns_is_new_user_true(self, handler):
+        """When a DISABLED stub already exists the handler must return is_new_user=True."""
+        token = make_google_jwt(sub="stub-isnew-sub", email="stubisnew@example.com")
+        # First call — creates the DISABLED stub
+        handler.lambda_handler(_auth_event(token), {})
+        # Second call — DISABLED stub exists; user has not completed onboarding
+        resp = handler.lambda_handler(_auth_event(token), {})
+        assert resp["statusCode"] == 200
+        body = json.loads(resp["body"])
+        assert body.get("is_new_user") is True, (
+            "is_new_user must be True when the existing DynamoDB profile has status=DISABLED"
+        )
+
+    def test_existing_disabled_not_overwritten(self, handler):
+        """Calling the handler twice for a DISABLED user must NOT overwrite the stub.
+
+        Verified by comparing the ttl value: the second call must not replace the
+        item with a fresh ttl.
+        """
+        token = make_google_jwt(sub="stub-noover-sub", email="stubnoover@example.com")
+        # First call — creates stub; capture the original ttl
+        handler.lambda_handler(_auth_event(token), {})
+
+        db = boto3.resource("dynamodb", region_name="eu-west-3")
+        item_first = db.Table("Users").get_item(
+            Key={"PK": "USER#stub-noover-sub", "SK": "PROFILE"}
+        ).get("Item")
+        assert item_first is not None
+        original_ttl = int(item_first["ttl"])
+
+        # Brief sleep so that a re-write would produce a different ttl
+        time.sleep(1)
+
+        # Second call — must return as-is without touching the stub
+        handler.lambda_handler(_auth_event(token), {})
+
+        item_second = db.Table("Users").get_item(
+            Key={"PK": "USER#stub-noover-sub", "SK": "PROFILE"}
+        ).get("Item")
+        assert item_second is not None
+        assert int(item_second["ttl"]) == original_ttl, (
+            "ttl changed between calls — the DISABLED stub was overwritten"
+        )
+
+    def test_existing_enabled_returns_is_new_user_false(self, handler):
+        """When an ENABLED profile already exists the handler must return is_new_user=False."""
+        # Pre-seed an ENABLED profile directly in DynamoDB
+        db = boto3.resource("dynamodb", region_name="eu-west-3")
+        db.Table("Users").put_item(Item={
+            "PK": "USER#stub-enabled-sub",
+            "SK": "PROFILE",
+            "email": "stubenabled@example.com",
+            "status": "ENABLED",
+            "username": "stubenabled",
+            "auth_provider": "google",
+            "google_sub": "stub-enabled-sub",
+        })
+
+        token = make_google_jwt(sub="stub-enabled-sub", email="stubenabled@example.com")
+        resp = handler.lambda_handler(_auth_event(token), {})
+        assert resp["statusCode"] == 200
+        body = json.loads(resp["body"])
+        assert body.get("is_new_user") is False, (
+            "is_new_user must be False when the existing DynamoDB profile has status=ENABLED"
+        )
