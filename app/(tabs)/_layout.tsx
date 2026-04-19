@@ -108,6 +108,7 @@ export default function TabLayout() {
                 {/* These map to the files inside your app/(tabs) folder */}
                 <MaterialTopTabs.Screen name="index" options={{ title: "Feed" }} />
                 <MaterialTopTabs.Screen name="Discover" options={{ title: "Discover" }} />
+                <MaterialTopTabs.Screen name="Newsletter" options={{ title: "Newsletter" }} />
                 <MaterialTopTabs.Screen name="search" options={{ title: "Search" }} />
             </MaterialTopTabs>
         </SafeAreaView>
