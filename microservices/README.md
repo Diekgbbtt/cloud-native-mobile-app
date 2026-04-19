@@ -79,6 +79,7 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_google_auth_lambda.py` | Google Auth Lambda (`terraform/modules/google_auth_lambda/lambda/google_auth/handler.py`) |
 | `test_ws_connect_handler.py` | WebSocket connection handler Lambda (`terraform/modules/websocket_api/lambda/ws_connect_handler/handler.py`) |
 | `test_notification_query_lambda.py` | Notification query Lambda (`terraform/modules/notification_lambdas/lambda/notification_query_lambda/handler.py`) |
+| `test_device_token_lambda.py` | Device token Lambda (`terraform/modules/notification_lambdas/lambda/device_token_lambda/handler.py`) |
 
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
 
@@ -234,3 +235,25 @@ pytest test_notification_query_lambda.py -v
 - Response shape: `{"ws_url": str, "session_token": str, "notifications": list}`.
 - Response always includes `Content-Type: application/json` header.
 - `WS_URL` env var is passed through as `ws_url` in the response body.
+
+---
+
+#### Device token Lambda tests (`test_device_token_lambda.py`)
+
+`test_device_token_lambda.py` tests the Lambda at `terraform/modules/notification_lambdas/lambda/device_token_lambda/handler.py` directly (not via FastAPI). It stores an Expo push token for a user/platform pair in the Users DynamoDB table.
+
+Run only the Lambda tests:
+
+```bash
+pytest test_device_token_lambda.py -v
+```
+
+**Behaviour contracts established by the tests:**
+
+- `user_id` is extracted from `event["requestContext"]["authorizer"]["claims"]["sub"]`.
+- Both `expo_token` and `platform` are required; omitting either returns HTTP 400.
+- `platform` must be exactly `"ios"` or `"android"`; any other value (e.g. `"web"`) returns HTTP 400 with `"platform must be ios or android"` in the error message.
+- A malformed JSON body returns HTTP 400 `"Invalid JSON"` (not a 500).
+- A `null`/`None` body is treated the same as an empty body and returns HTTP 400 (missing required fields).
+- Successful registration writes `PK=USER#{user_id}`, `SK=DEVICE_TOKEN#{platform}`, `expo_token`, and `registered_at` (ISO 8601 UTC, ending in `Z`) to the Users table and returns HTTP 200 `{"ok": true}`.
+- A second registration for the same user/platform pair overwrites the existing record (upsert via `put_item`).
