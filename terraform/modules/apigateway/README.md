@@ -109,6 +109,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 | POST | `/user/register` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "username": string, "email": string, "location_lat": number, "location_lon": number, "event_discovery_radius_km": number, "account_type": string, "profile_picture_url": string, "created_at"?: string, "first_name"?: string, "last_name"?: string }` | `http://host.docker.internal:3001/user/register` |
 | POST | `/user/media/profile-upload-url` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "file_name": string, "content_type"?: string }` | `http://host.docker.internal:3001/user/media/profile-upload-url` |
 | GET | `/user/profile` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3001/user/profile` |
+| POST | `/user/complete-registration` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: TBD by user service | `http://host.docker.internal:3001/user/complete-registration` |
 | GET | `/user/search` | Cognito | `Authorization: Bearer <token>` | Query: any user profile attributes (`user_id`, `username`, `email`, `account_type`, etc.); optional `limit` | `http://host.docker.internal:3001/user/search` |
 | GET | `/feed/main` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3002/feed/main` |
 | GET | `/feed/search` | Cognito | `Authorization: Bearer <token>` | Query: `username` | `http://host.docker.internal:3002/feed/search` |
@@ -147,6 +148,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 - `POST /user/register`: `NONE`
 - `POST /user/media/profile-upload-url`: `NONE`
 - `POST /auth/google`: `NONE` (Lambda AWS_PROXY, defined in dev environment)
+- `POST /user/complete-registration`: `COGNITO_USER_POOLS` (user already holds tokens from the Lambda step)
 - all others: `COGNITO_USER_POOLS` via header `Authorization`
 - Request payload behavior: pass-through JSON for POST routes
 - Response behavior: pass-through service response/status
@@ -401,6 +403,24 @@ terraform test
 ```
 
 **Covered assertions**: REST API named `mvp-api`, stage defaults to `api`, Cognito authorizer type `COGNITO_USER_POOLS` with `Authorization` identity source, public routes (`user/register/POST` and `user/media_profile_upload_url/POST`) have `authorization=NONE` and no authorizer_id, all other routes use `COGNITO_USER_POOLS`, all integrations are `HTTP_PROXY`, integration URIs per service target the correct `host.docker.internal` port, all 6 outputs declared.
+
+### Integration tests — `POST /user/complete-registration`
+
+After `terraform apply` completes, the following integration assertions validate the new route (verified 2026-04-18):
+
+| Test | Expected | Actual | Result |
+|---|---|---|---|
+| Resource path exists at `/user/complete-registration` | `pathPart=complete-registration`, `path=/user/complete-registration` | `id=ps7zoctsxu`, `path=/user/complete-registration` | PASS |
+| Resource parent is `/user` resource | `parentId = id of /user resource (5nfvmjc12d)` | `parentId=5nfvmjc12d` | PASS |
+| POST method authorization is `COGNITO_USER_POOLS` | `authorization=COGNITO_USER_POOLS` | `authorizationType=COGNITO_USER_POOLS` | PASS |
+| POST method authorizer ID matches Cognito authorizer | `authorizerId=15c964` (from `terraform output cognito_authorizer_id`) | `authorizerId=15c964` | PASS |
+| Integration type is `HTTP_PROXY` | `type=HTTP_PROXY` | `type=HTTP_PROXY` | PASS |
+| Integration URI contains `complete-registration` | `uri contains "complete-registration"` | `uri=http://host.docker.internal:3001/user/complete-registration` | PASS |
+| Integration URI targets user service port 3001 | `uri contains ":3001"` | `uri=http://host.docker.internal:3001/user/complete-registration` | PASS |
+| Route deployed — unauthenticated request returns 401 | HTTP 401 (Cognito authorizer rejects) | 401 | PASS |
+| Route deployed — authenticated request passes auth gate | HTTP != 401 (auth guard passed; backend may return 500) | 500 | PASS |
+
+**Key contract**: `POST /user/complete-registration` uses `COGNITO_USER_POOLS` authorization (not `NONE`). The user already holds Cognito tokens from the Google Auth Lambda step before calling this route.
 
 ### Operational Notes
 

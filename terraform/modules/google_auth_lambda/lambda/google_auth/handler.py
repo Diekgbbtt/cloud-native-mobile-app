@@ -266,7 +266,15 @@ def _ensure_dynamodb_profile(
     location_lon=None,
 ):
     """Create or update a DynamoDB user profile.
-    
+
+    Behaviour:
+    - New user (no existing item): write a DISABLED stub with a 1-hour TTL.
+      profile_picture_url is intentionally NOT stored — it lives in Google's
+      identity layer and must be fetched from the token at sign-in time.
+    - Existing DISABLED stub: return as-is; is_new_user=True (user has not yet
+      completed the onboarding flow).
+    - Existing ENABLED profile: return as-is; is_new_user=False.
+
     Returns (user_id, profile_dict, is_new_user_bool).
     """
     print(f"[DYNAMODB] Ensuring profile exists for: {email}")
@@ -278,10 +286,11 @@ def _ensure_dynamodb_profile(
     ).get("Item")
 
     if existing:
-        print(f"[DYNAMODB] ✓ Existing profile found, returning it (is_new_user=False)")
-        return user_id, existing, False
+        is_new_user = existing.get("status") != "ENABLED"
+        print(f"[DYNAMODB] Existing profile found, status={existing.get('status')}, is_new_user={is_new_user}")
+        return user_id, existing, is_new_user
 
-    print(f"[DYNAMODB] Profile not found, creating new profile")
+    print(f"[DYNAMODB] Profile not found, creating DISABLED stub")
 
     def _to_decimal(value):
         """Convert a string/number to Decimal, defaulting to Decimal('0') on failure."""
@@ -302,18 +311,20 @@ def _ensure_dynamodb_profile(
         "location_lat": _to_decimal(location_lat),
         "location_lon": _to_decimal(location_lon),
         "event_discovery_radius_km": 20,
-        "account_type": "USER",
-        "profile_picture_url": picture or "",
+        "account_type": "NORMAL",
+        # profile_picture_url is NOT stored — sourced from Google token at sign-in time
         "created_at": datetime.now(timezone.utc).isoformat(),
         "auth_provider": "google",
         "google_sub": google_sub,
+        "status": "DISABLED",
+        "ttl": int(time.time()) + 3600,
     }
-    
-    print(f"[DYNAMODB] Writing profile item: PK={item['PK']}, SK={item['SK']}")
+
+    print(f"[DYNAMODB] Writing DISABLED stub: PK={item['PK']}, SK={item['SK']}")
     print(f"[DYNAMODB] Profile fields: username={item['username']}, email={item['email']}, first_name={item['first_name']}, last_name={item['last_name']}")
-    
+
     users_table.put_item(Item=item)
-    print(f"[DYNAMODB] ✓ Profile created successfully (is_new_user=True)")
+    print(f"[DYNAMODB] DISABLED stub created (is_new_user=True)")
     print(f"[DYNAMODB] Item keys: {list(item.keys())}")
     return user_id, item, True
 

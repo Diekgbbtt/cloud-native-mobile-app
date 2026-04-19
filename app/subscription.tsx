@@ -1,8 +1,9 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, SafeAreaView, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, SafeAreaView, ScrollView, Alert } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/app/context/AuthContext';
+import { authenticatedFetch } from '@/utils/apiClient';
 
 const COLORS = {
     background: '#000000',
@@ -16,24 +17,36 @@ const COLORS = {
 
 export default function SubscriptionScreen() {
     const router = useRouter();
-    const { signUp } = useAuth();
-    const params = useLocalSearchParams(); 
+    const { user, updateUser } = useAuth();
+    const params = useLocalSearchParams();
     const role = params.role as string;
 
     const handlePaymentAndSignUp = async () => {
         try {
-            // After successful "payment" simulation, trigger actual sign up
-            await signUp(params.username as string, params.email as string, params.password as string, {
-                firstName: params.firstName,
-                surname: params.surname,
-                accountType: role,
-                lat: parseFloat(params.lat as string) || 0,
-                lon: parseFloat(params.lon as string) || 0
-            });
-            
-            router.replace('/login');
-        } catch (error) {
-            console.error("Registration from subscription failed:", error);
+            if (!user?.token || !user?.user_id) {
+                throw new Error('User authentication data not available');
+            }
+            await authenticatedFetch(
+                '/user/complete-registration',
+                user.token,
+                {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        user_id: params.user_id as string,
+                        username: params.username as string,
+                        account_type: params.account_type as string,
+                        visibility: params.visibility as string,
+                        location_lat: parseFloat(params.location_lat as string),
+                        location_lon: parseFloat(params.location_lon as string),
+                        ...(params.profile_picture_url ? { profile_picture_url: params.profile_picture_url as string } : {}),
+                    }),
+                }
+            );
+            updateUser({ is_new_user: false });
+            router.replace('/(tabs)');
+        } catch (error: any) {
+            console.error('Registration from subscription failed:', error);
+            Alert.alert('Registration Failed', error.message || 'Please try again.');
         }
     };
 

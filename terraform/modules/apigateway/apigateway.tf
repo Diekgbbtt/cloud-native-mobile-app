@@ -23,6 +23,10 @@ locals {
           path    = "profile"
           methods = ["GET", "PUT", "PATCH", "DELETE"]
         }
+        complete_registration = {
+          path    = "complete-registration"
+          methods = ["POST"]
+        }
       }
     }
     feed = {

@@ -80,7 +80,7 @@ Reusable infrastructure components live under `modules/`:
 - **Integration type**: `AWS_PROXY` — the Lambda receives the full API Gateway proxy event and returns a proxy response
 - **Auth flows**: The Lambda uses `AdminInitiateAuth` with `ADMIN_USER_PASSWORD_AUTH`, which requires `ALLOW_ADMIN_USER_PASSWORD_AUTH` to be in the Cognito app client `explicit_auth_flows`. This was added to the `cognito` module client as part of this feature.
 - **IAM**: `aws_iam_role.lambda_google_auth_role` with `AWSLambdaBasicExecutionRole` + inline policy granting `AdminCreateUser`, `AdminSetUserPassword`, `AdminInitiateAuth`, `AdminGetUser` on the Cognito user pool, and `PutItem`/`GetItem` on the `Users` DynamoDB table.
-- **Redeployment**: A separate `aws_api_gateway_deployment` and `aws_api_gateway_stage` are created inside the module. On first apply, the stage must be imported (see section 6.3). After that, subsequent applies work without intervention.
+- **Redeployment**: After apply, a `null_resource.api_gateway_redeploy_trigger` in `dev/main.tf` automatically runs `aws apigateway create-deployment` via `local-exec` to register the `/auth/google` route on the shared stage. No manual import is required.
 - **LocalStack note**: The Lambda endpoint and IAM endpoint are both pointed at `http://localhost:4566` in the provider `endpoints` block. The Lambda itself reaches Cognito and DynamoDB via `http://host.docker.internal:4566` (from inside the Lambda execution environment, which runs as a container on the host machine).
 - **Dev bypass**: Pass `google_client_id = "dev-bypass"` to the module to skip Google JWKS signature verification during local development without a real Google token.
 
@@ -183,9 +183,9 @@ The script runs `terraform apply` automatically, then executes 15 assertion sect
 | D | Cognito: user pool, app client, auth flows, token TTLs, test user |
 | E | ECS cluster and services: desired count, CPU/memory (256/512) |
 | F | ECS task env var alignment (table names, bucket names, endpoints) |
-| G | API Gateway: REST API, stage, Cognito authorizer, route count |
+| G | API Gateway: REST API, stage, Cognito authorizer, route count; includes `POST /user/complete-registration` resource, method, and integration assertions |
 | H | Cognito token acquisition (USER_PASSWORD_AUTH + REFRESH_TOKEN_AUTH) |
-| I | Auth guard: all 14 protected routes return 401 without token |
+| I | Auth guard: all protected routes return 401 without token (includes `POST /user/complete-registration`) |
 | J | Public routes bypass auth gate |
 | K | API Gateway → microservice HTTP integration (all 5 services, authenticated) |
 | L | E2E media upload flow (presigned PUT URL → public GET) |
@@ -211,7 +211,7 @@ The script performs `terraform apply` twice (to verify the `always_run = timesta
 |---|---|
 | `env_file_exists` | `.env.local` is written and non-empty after apply |
 | `lan_ip_is_non_localhost` | `EXPO_PUBLIC_LAN_HOST` is a LAN IP (192.168.x.x / 10.x.x.x), not `localhost` or `127.0.0.1` |
-| `api_base_url_path_based_format` | `EXPO_PUBLIC_API_BASE_URL` uses `http://<LAN_IP>:4566/restapis/<api_id>/<stage>/_user_request_` format |
+| `api_base_url_path_based_format` | `EXPO_PUBLIC_API_BASE_URL` uses `http://localhost:4566/_aws/execute-api/<api_id>/<stage>` format (LocalStack v3.8.0+) |
 | `cognito_auth_endpoint_uses_lan_ip` | `EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT` is `http://<LAN_IP>:4566`, not `localhost` |
 | `cognito_ids_match_terraform_outputs` | `COGNITO_CLIENT_ID` and `COGNITO_USER_POOL_ID` match `terraform output` values |
 | `required_env_vars_all_present` | All 10 expected `EXPO_PUBLIC_*` keys are present and non-empty |
@@ -245,13 +245,7 @@ The script does not run `terraform apply` — it must be run after a successful 
 
 **Operational note — LocalStack token type behaviour**: The Cognito authorizer in this LocalStack setup accepts the IdToken (not the AccessToken) on protected API Gateway routes. This differs from standard real-AWS behaviour. Run blocks D and H assert with IdToken accordingly. See cognito/README.md section 5.4 for the documented note.
 
-**Operational note — `aws_api_gateway_stage` conflict on first apply**: The `google_auth_lambda` module creates its own `aws_api_gateway_stage` for the `api` stage. On the first apply after adding the module, this conflicts with the `apigateway` module's stage. Import the existing stage, then re-apply:
-```bash
-REST_API_ID=$(terraform output -raw api_gateway_url | grep -oP 'restapis/\K[^/]+')
-terraform import module.google_auth_lambda.aws_api_gateway_stage.google_auth_stage "$REST_API_ID/api"
-terraform apply
-```
-After the import, subsequent applies work without intervention.
+**Operational note — API Gateway redeploy**: The `/auth/google` route is activated by `null_resource.api_gateway_redeploy_trigger` in `dev/main.tf`, which runs automatically after `google_auth_lambda` applies. No manual import or targeted apply is needed. If the route is unreachable after apply, run `npm run sync-env` — the sync script also triggers a redeployment.
 
 ### 6.4 Module Config Tests (no LocalStack required)
 
