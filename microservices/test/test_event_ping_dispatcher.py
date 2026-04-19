@@ -1,0 +1,114 @@
+import os, sys, json, time, boto3, pytest
+from unittest.mock import patch, MagicMock
+from botocore.exceptions import ClientError
+
+HANDLER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../terraform/modules/notification_lambdas/lambda/event_ping_dispatcher"))
+
+@pytest.fixture()
+def epd_handler():
+    if HANDLER_DIR not in sys.path:
+        sys.path.insert(0, HANDLER_DIR)
+    for mod in list(sys.modules):
+        if mod == "handler":
+            del sys.modules[mod]
+    import handler as h
+    return h
+
+@pytest.fixture()
+def social_graph():
+    return boto3.resource("dynamodb", region_name="eu-west-3").Table("SocialGraph")
+
+@pytest.fixture()
+def connections():
+    return boto3.resource("dynamodb", region_name="eu-west-3").Table("Connections")
+
+@pytest.fixture()
+def users():
+    return boto3.resource("dynamodb", region_name="eu-west-3").Table("Users")
+
+@pytest.fixture()
+def notifications():
+    return boto3.resource("dynamodb", region_name="eu-west-3").Table("Notifications")
+
+def _sqs_event(records):
+    return {"Records": [{"body": json.dumps(r)} for r in records]}
+
+def _seed_friend(social_graph, creator_id, friend_id):
+    social_graph.put_item(Item={"PK": f"USER#{creator_id}", "SK": f"FRIEND#{friend_id}", "status": "FRIENDS"})
+
+def _seed_active_connection(connections, friend_id, conn_id):
+    connections.put_item(Item={"PK": f"CONNECTION#{conn_id}", "SK": f"USER#{friend_id}", "status": "ACTIVE", "ttl": int(time.time()) + 1800})
+
+def _seed_device_token(users, user_id, token):
+    users.put_item(Item={"PK": f"USER#{user_id}", "SK": "DEVICE_TOKEN#ios", "expo_token": token})
+
+class TestEventPingDispatcher:
+    def test_no_records_returns_200(self, epd_handler):
+        assert epd_handler.lambda_handler({"Records": []}, {})["statusCode"] == 200
+
+    def test_notification_written_for_connected_friend(self, epd_handler, social_graph, connections, notifications):
+        _seed_friend(social_graph, "creator1", "friend1")
+        _seed_active_connection(connections, "friend1", "conn-abc")
+        with patch("handler._post_to_connection", return_value=True):
+            epd_handler.lambda_handler(_sqs_event([{"event_id": "e1", "creator_user_id": "creator1"}]), {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friend1")).get("Items", [])
+        assert len(items) == 1
+        assert items[0]["reference_id"] == "e1"
+        assert items[0]["type"] == "EVENT_PING"
+
+    def test_push_sent_when_no_active_connection(self, epd_handler, social_graph, users, notifications):
+        _seed_friend(social_graph, "creator2", "friend2")
+        _seed_device_token(users, "friend2", "ExpoToken[tok]")
+        mock_send = MagicMock(return_value="ticket-123")
+        with patch("handler._send_push", mock_send):
+            epd_handler.lambda_handler(_sqs_event([{"event_id": "e2", "creator_user_id": "creator2"}]), {})
+        assert mock_send.called
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friend2")).get("Items", [])
+        assert items[0]["receipt_id"] == "ticket-123"
+        assert items[0]["delivery_verified"] == False
+
+    def test_notification_written_without_receipt_when_no_token(self, epd_handler, social_graph, notifications):
+        _seed_friend(social_graph, "creator3", "friend3")
+        epd_handler.lambda_handler(_sqs_event([{"event_id": "e3", "creator_user_id": "creator3"}]), {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friend3")).get("Items", [])
+        assert len(items) == 1
+        assert "receipt_id" not in items[0]
+
+    def test_pending_friend_excluded_from_dispatch(self, epd_handler, social_graph, notifications):
+        social_graph.put_item(Item={"PK": "USER#creator4", "SK": "FRIEND#friend4", "status": "PENDING"})
+        epd_handler.lambda_handler(_sqs_event([{"event_id": "e4", "creator_user_id": "creator4"}]), {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friend4")).get("Items", [])
+        assert items == []
+
+    def test_target_friend_id_bypasses_social_graph(self, epd_handler, notifications):
+        ev = _sqs_event([{"event_id": "e5", "target_friend_id": "directfriend"}])
+        epd_handler.lambda_handler(ev, {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#directfriend")).get("Items", [])
+        assert len(items) == 1
+
+    def test_missing_event_id_record_skipped(self, epd_handler):
+        result = epd_handler.lambda_handler(_sqs_event([{"creator_user_id": "c"}]), {})
+        assert result["statusCode"] == 200
+
+    def test_bad_record_body_does_not_crash(self, epd_handler):
+        result = epd_handler.lambda_handler({"Records": [{"body": "not json"}]}, {})
+        assert result["statusCode"] == 200
+
+    def test_push_failure_does_not_abort_remaining_friends(self, epd_handler, social_graph, users, notifications):
+        _seed_friend(social_graph, "creator5", "fa")
+        _seed_friend(social_graph, "creator5", "fb")
+        _seed_device_token(users, "fa", "ExpoToken[fa]")
+        _seed_device_token(users, "fb", "ExpoToken[fb]")
+        call_count = {"n": 0}
+        def failing_first(token, data):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                raise Exception("Expo down")
+            return "ticket-fb"
+        with patch("handler._send_push", side_effect=failing_first):
+            epd_handler.lambda_handler(_sqs_event([{"event_id": "e6", "creator_user_id": "creator5"}]), {})
+        # Both friends should have notifications despite first push failing
+        fa_items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#fa")).get("Items", [])
+        fb_items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#fb")).get("Items", [])
+        assert len(fa_items) == 1
+        assert len(fb_items) == 1

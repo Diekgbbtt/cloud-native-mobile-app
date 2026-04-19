@@ -80,6 +80,8 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_ws_connect_handler.py` | WebSocket connection handler Lambda (`terraform/modules/websocket_api/lambda/ws_connect_handler/handler.py`) |
 | `test_notification_query_lambda.py` | Notification query Lambda (`terraform/modules/notification_lambdas/lambda/notification_query_lambda/handler.py`) |
 | `test_device_token_lambda.py` | Device token Lambda (`terraform/modules/notification_lambdas/lambda/device_token_lambda/handler.py`) |
+| `test_newsletter_scheduler.py` | Newsletter scheduler Lambda (`terraform/modules/notification_lambdas/lambda/newsletter_scheduler/handler.py`) |
+| `test_event_ping_dispatcher.py` | Event ping dispatcher Lambda (`terraform/modules/notification_lambdas/lambda/event_ping_dispatcher/handler.py`) |
 
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
 
@@ -257,3 +259,54 @@ pytest test_device_token_lambda.py -v
 - A `null`/`None` body is treated the same as an empty body and returns HTTP 400 (missing required fields).
 - Successful registration writes `PK=USER#{user_id}`, `SK=DEVICE_TOKEN#{platform}`, `expo_token`, and `registered_at` (ISO 8601 UTC, ending in `Z`) to the Users table and returns HTTP 200 `{"ok": true}`.
 - A second registration for the same user/platform pair overwrites the existing record (upsert via `put_item`).
+
+---
+
+#### Event ping dispatcher Lambda tests (`test_event_ping_dispatcher.py`)
+
+`test_event_ping_dispatcher.py` tests the Lambda at `terraform/modules/notification_lambdas/lambda/event_ping_dispatcher/handler.py` directly (not via FastAPI). It is SQS-triggered and fans out EVENT_PING notifications to a creator's friends via WebSocket or Expo push.
+
+Run only the Lambda tests:
+
+```bash
+pytest test_event_ping_dispatcher.py -v
+```
+
+**Behaviour contracts established by the tests:**
+
+- An empty `Records` list returns `{"statusCode": 200}` immediately (no-op).
+- Each SQS record body must be valid JSON with at least `event_id`; malformed JSON or missing `event_id` is silently skipped — the handler never crashes.
+- If `target_friend_id` is present in the body, dispatch goes only to that user (social-graph query is bypassed entirely).
+- If only `creator_user_id` is present, the SocialGraph table is queried (`PK=USER#{creator_user_id}`, `FilterExpression status=FRIENDS`); only items with `status="FRIENDS"` are included — `PENDING` or other statuses are excluded.
+- Per-friend dispatch: first checks the Connections table via `UserConnectionsIndex` GSI (`SK=USER#{friend_id}`, `status=ACTIVE`). If an active connection exists, `PostToConnection` is called (first connection ID used). A `GoneException` (410) from API Gateway Management is silently swallowed.
+- If no active WebSocket connection exists, the Users table is checked for `PK=USER#{friend_id}`, `SK=DEVICE_TOKEN#ios`. If an Expo token is found, a push is sent via `https://exp.host/--/api/v2/push/send`; the returned `data.id` is stored as `receipt_id`.
+- A Notification record is always written regardless of delivery path: `PK=USER#{friend_id}`, `SK=NOTIF#{ts_ms}`, `type=EVENT_PING`, `reference_id=event_id`. `receipt_id` and `delivery_verified=False` are added only when a push ticket was obtained.
+- If no WebSocket connection and no device token are found, the notification record is still written (without `receipt_id`).
+- A per-friend exception (e.g. Expo API down) must not abort fan-out for remaining friends — each friend dispatch is independently wrapped in try/except.
+- The handler always returns `{"statusCode": 200}`.
+
+---
+
+#### Newsletter scheduler Lambda tests (`test_newsletter_scheduler.py`)
+
+`test_newsletter_scheduler.py` tests the Lambda at `terraform/modules/notification_lambdas/lambda/newsletter_scheduler/handler.py` directly (not via FastAPI). It is triggered by an EventBridge cron at 8:25am UTC daily.
+
+Run only the Lambda tests:
+
+```bash
+pytest test_newsletter_scheduler.py -v
+```
+
+**Behaviour contracts established by the tests:**
+
+- All items with `SK="NEWSLETTER_SELECTION"` are fetched from the Users table via the `SKIndex` GSI.
+- For each subscribed user, the `friends` list is read and the Events table is queried via `CreatorTimeIndex` GSI for each friend's events with `start_time` between `now - 24h` and `now`.
+- If a `NEWSLETTER_SELECTION` item exists but has no `friends` key, it is treated as an empty list (no crash, no message).
+- If a user's friends list is empty, no SQS message is sent.
+- If all friend events fall outside the 24-hour look-back window (too old or in the future), no SQS message is sent.
+- If at least one friend has a recent event, exactly one SQS message is sent to `NEWSLETTER_QUEUE_URL` per subscribed user.
+- Events from multiple friends are aggregated into a single message per user (one message, many items).
+- Multiple subscribed users each receive their own independent SQS message.
+- The `user_id` field in the SQS payload is the raw user ID — the `USER#` prefix is stripped.
+- The SQS message body is valid JSON with shape `{"user_id": str, "newsletter_items": list}`.
+- The handler always returns `{"statusCode": 200}`.
