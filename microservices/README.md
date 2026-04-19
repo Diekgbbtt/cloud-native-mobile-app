@@ -77,6 +77,7 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_dailypost_service.py` | dailypost |
 | `test_social_service.py` | social |
 | `test_google_auth_lambda.py` | Google Auth Lambda (`terraform/modules/google_auth_lambda/lambda/google_auth/handler.py`) |
+| `test_ws_connect_handler.py` | WebSocket connection handler Lambda (`terraform/modules/websocket_api/lambda/ws_connect_handler/handler.py`) |
 
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
 
@@ -128,6 +129,32 @@ pytest test_google_auth_lambda.py -v
 - The optional registration fields round-trip correctly.
 - All existing registration tests continue to pass (backward-compatible defaults).
 
+#### Event service create-event tests (`test_event_service.py` — `TestCreateEvent`)
+
+`POST /event/create` now requires `creator_user_id` and publishes an SQS notification after a successful DynamoDB write.
+
+**Request body fields:**
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `event_id` | `str` | yes | Unique event identifier |
+| `scope` | `str` | yes | `"public"` or `"private"` |
+| `start_time` | `str` | yes | ISO 8601 timestamp |
+| `creator_user_id` | `str` | yes | ID of the user creating the event; stored as `creator_id` in DynamoDB |
+| `cover_image_url` | `str \| null` | no | Public URL or `s3://` URI (normalized to HTTP on write) |
+
+**Behaviour contracts established by the tests:**
+- `creator_user_id` is a required field; omitting it yields HTTP 422.
+- `creator_id` is persisted on the DynamoDB item (`PK=EVENT#{event_id}`, `SK=METADATA`) and returned in the response.
+- After a successful PutItem, a JSON message `{"event_id": ..., "creator_user_id": ...}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`.
+- SQS publish failures are caught and logged; the HTTP response is always 200 when DynamoDB write succeeds.
+
+**conftest.py additions:**
+- `SQS_ENDPOINT` is cleared from environment (same pattern as `DYNAMODB_ENDPOINT`).
+- `aws_mocks` fixture now creates: `Events` table with `CreatorTimeIndex` GSI (hash=`creator_id`, range=`start_time`) and `EventScopeStartIndex` GSI; `Users` table with `SKIndex` GSI; `Connections` table with `UserConnectionsIndex` GSI; `Notifications` plain table; SQS queues `newsletter-queue` and `events-notification-queue` with their URLs injected into `EVENTS_NOTIFICATION_QUEUE_URL` and `NEWSLETTER_QUEUE_URL`.
+
+---
+
 #### User service complete-registration tests (`test_user_service.py` — `TestCompleteRegistration`)
 
 `POST /user/complete-registration` transitions a DISABLED user stub (created by Google SSO on first login) to ENABLED after the user completes the onboarding flow.
@@ -149,3 +176,33 @@ pytest test_google_auth_lambda.py -v
 - If the item exists and `status == "ENABLED"` → HTTP 409 (idempotency guard).
 - If the item exists and `status == "DISABLED"` → updates `status`, `username`, `account_type`, `visibility`, `location_lat`, `location_lon`; removes `ttl`; returns the updated profile with HTTP 200.
 - `profile_picture_url` is written to DynamoDB only when it is explicitly provided in the request payload; omitting it leaves the field absent (no null injection).
+
+---
+
+#### WebSocket connection handler Lambda tests (`test_ws_connect_handler.py`)
+
+`test_ws_connect_handler.py` tests the Lambda at `terraform/modules/websocket_api/lambda/ws_connect_handler/handler.py` directly (not via FastAPI). It:
+- Adds the handler directory to `sys.path` and reloads `handler.py` inside the moto context so module-level boto3 clients bind to the mock.
+- Uses the `Connections` table already created by `conftest.py`'s `aws_mocks` fixture (PK/SK + `UserConnectionsIndex` GSI).
+
+Run only the Lambda tests:
+
+```bash
+pytest test_ws_connect_handler.py -v
+```
+
+**Behaviour contracts established by the tests:**
+
+`$connect` route (`_handle_connect`):
+- Missing or empty `token` query parameter → HTTP 401 `"Missing token"`.
+- Token with no matching `SESSION#<token>` record → HTTP 401 `"Invalid or expired token"`.
+- Token with `status != "PENDING"` (e.g. already `"ACTIVE"`) → HTTP 401 `"Token already used"`.
+- Token with `ttl` in the past → HTTP 401 `"Token expired"`.
+- Valid `PENDING` token with future TTL → HTTP 200; a `CONNECTION#{connection_id}` / `{SK}` record is written with `status="ACTIVE"` and `ttl ~= now+1800`; the `SESSION#<token>` record is deleted.
+
+`$disconnect` route (`_handle_disconnect`):
+- Known connection → all `CONNECTION#<connection_id>` records deleted; HTTP 200.
+- Unknown connection (no records) → HTTP 200 (idempotent, no error).
+
+`$default` route (`_handle_heartbeat`):
+- Known connection → `ttl` updated to `now+1800`; HTTP 200.
