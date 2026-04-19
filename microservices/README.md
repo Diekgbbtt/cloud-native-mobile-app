@@ -78,6 +78,7 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_social_service.py` | social |
 | `test_google_auth_lambda.py` | Google Auth Lambda (`terraform/modules/google_auth_lambda/lambda/google_auth/handler.py`) |
 | `test_ws_connect_handler.py` | WebSocket connection handler Lambda (`terraform/modules/websocket_api/lambda/ws_connect_handler/handler.py`) |
+| `test_notification_query_lambda.py` | Notification query Lambda (`terraform/modules/notification_lambdas/lambda/notification_query_lambda/handler.py`) |
 
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
 
@@ -185,10 +186,11 @@ pytest test_google_auth_lambda.py -v
 - Adds the handler directory to `sys.path` and reloads `handler.py` inside the moto context so module-level boto3 clients bind to the mock.
 - Uses the `Connections` table already created by `conftest.py`'s `aws_mocks` fixture (PK/SK + `UserConnectionsIndex` GSI).
 
-Run only the Lambda tests:
+Run only these Lambda tests:
 
 ```bash
 pytest test_ws_connect_handler.py -v
+pytest test_notification_query_lambda.py -v
 ```
 
 **Behaviour contracts established by the tests:**
@@ -206,3 +208,29 @@ pytest test_ws_connect_handler.py -v
 
 `$default` route (`_handle_heartbeat`):
 - Known connection → `ttl` updated to `now+1800`; HTTP 200.
+
+---
+
+#### Notification query Lambda tests (`test_notification_query_lambda.py`)
+
+`test_notification_query_lambda.py` tests the Lambda at `terraform/modules/notification_lambdas/lambda/notification_query_lambda/handler.py` directly (not via FastAPI). It handles both `GET /bff/load` and `GET /notification/list` REST routes.
+
+Run only the Lambda tests:
+
+```bash
+pytest test_notification_query_lambda.py -v
+```
+
+**Behaviour contracts established by the tests:**
+
+- `user_id` is extracted from `event["requestContext"]["authorizer"]["claims"]["sub"]`; missing or empty sub defaults to `""` (graceful, returns HTTP 200).
+- A completely absent `requestContext` key also returns HTTP 200 (all `.get()` calls are safe).
+- Each invocation writes one `SESSION#{uuid}` / `USER#{user_id}` record to the Connections table with `status="PENDING"` and `ttl = now + 60`.
+- TTL is within `[now+55, now+65]` (60-second window tested).
+- Each invocation generates a distinct UUID session token (no collisions between calls for the same user).
+- The Notifications table is queried by `PK = USER#{user_id}`; the full items list is returned verbatim.
+- If no notifications exist for the user, `notifications` is `[]`.
+- Notifications for one user are never returned to a different user.
+- Response shape: `{"ws_url": str, "session_token": str, "notifications": list}`.
+- Response always includes `Content-Type: application/json` header.
+- `WS_URL` env var is passed through as `ws_url` in the response body.
