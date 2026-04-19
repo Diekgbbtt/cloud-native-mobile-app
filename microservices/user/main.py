@@ -116,7 +116,7 @@ def register(req: RegisterRequest):
         "location_lat": Decimal(str(req.location_lat)),
         "location_lon": Decimal(str(req.location_lon)),
         "event_discovery_radius_km": req.event_discovery_radius_km,
-        "account_type": req.account_type,
+        "account_type": req.account_type.value,
         "profile_picture_url": _normalize_media_url(req.profile_picture_url),
         "created_at": created_at,
         "first_name": req.first_name,
@@ -250,22 +250,6 @@ def patch_profile(user_id: str, updates: ProfilePatchRequest):
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Failed to update profile: {str(e)}")
-
-
-@router.get("/profile")
-def profile(user_id: str):
-    """
-    Fetch a user's profile.
-    """
-    resp = users_table.get_item(
-        Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
-    )
-    item = resp.get("Item")
-    if not item:
-        raise HTTPException(status_code=404, detail="User profile not found")
-    if "profile_picture_url" in item:
-        item["profile_picture_url"] = _normalize_media_url(item["profile_picture_url"])
-    return item
 
 
 @router.get("/profile")

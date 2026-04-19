@@ -1,26 +1,45 @@
+import uuid
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from fastapi import FastAPI, APIRouter
+from boto3.dynamodb.conditions import Attr, Key
+from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dynamo import (
+    events_table,
     users_table,
     social_graph_table,
-    events_table,
     s3,
     event_media_bucket,
     media_public_base_url,
 )
+
+MAX_EVENTS_PER_DAY = 5
 
 
 # ---------------------------------------------------------
 # Models
 # ---------------------------------------------------------
 
-class EventCreateRequest(BaseModel):
+class PingCreateRequest(BaseModel):
+    user_id: str
+    title: str                       # max 50 chars
+    description: str | None = None  # max 50 words
+    location: str
+    start_time: str                  # ISO 8601
+    event_type: str                  # "SPONTANEOUS" | "LONG_PLAN"
+
+
+class RSVPRequest(BaseModel):
+    user_id: str
     event_id: str
-    scope: str
-    start_time: str
-    cover_image_url: str | None = None
+    response: str   # "ATTEND" | "MAYBE" | "DECLINE"
+
+
+class DeleteEventRequest(BaseModel):
+    user_id: str
+    event_id: str
 
 
 class EventMediaUploadUrlRequest(BaseModel):
@@ -30,10 +49,21 @@ class EventMediaUploadUrlRequest(BaseModel):
 
 
 # ---------------------------------------------------------
-# Router 
+# Router
 # ---------------------------------------------------------
 
 router = APIRouter(prefix="/event")
+
+
+# ---------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------
+
+def _get_window_start() -> datetime:
+    """8:30 AM UTC — start of the current daily window."""
+    now = datetime.now(timezone.utc)
+    today_830 = now.replace(hour=8, minute=30, second=0, microsecond=0)
+    return today_830 if now >= today_830 else today_830 - timedelta(days=1)
 
 
 def _public_media_url(bucket_name: str, object_key: str) -> str:
@@ -43,48 +73,292 @@ def _public_media_url(bucket_name: str, object_key: str) -> str:
 def _normalize_media_url(value: str | None) -> str | None:
     if not value:
         return value
-
     if value.startswith("s3://"):
         bucket_and_key = value.removeprefix("s3://")
         if "/" not in bucket_and_key:
             return value
         bucket_name, object_key = bucket_and_key.split("/", 1)
         return _public_media_url(bucket_name, object_key)
-
     return value
 
 
-@router.post("/create")
-def create_event(req: EventCreateRequest):
-    """
-    Create an event with basic metadata.
-    PK = EVENT#<event_id>
-    SK = METADATA
-    """
-    item = {
-        "PK": f"EVENT#{req.event_id}",
-        "SK": "METADATA",
-        "event_scope": req.scope,
-        "start_time": req.start_time,
-        "cover_image_url": _normalize_media_url(req.cover_image_url),
-    }
+def _count_user_events_in_window(user_id: str, window_start: datetime) -> int:
+    resp = events_table.scan(
+        FilterExpression=(
+            Attr("created_by").eq(user_id) &
+            Attr("SK").eq("METADATA") &
+            Attr("created_at").gte(window_start.isoformat())
+        )
+    )
+    return len(resp.get("Items", []))
 
+
+def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool:
+    """
+    Visibility rules:
+    - SPONTANEOUS: created in the current window (created_at >= window_start).
+    - LONG_PLAN: visible from 8:30 AM on the event day until the event start_time.
+    """
+    event_type = item.get("event_type", "SPONTANEOUS")
+
+    if event_type == "SPONTANEOUS":
+        return item.get("created_at", "") >= window_start.isoformat()
+
+    # LONG_PLAN
+    start_time_str = item.get("start_time")
+    if not start_time_str:
+        return False
+    try:
+        start_time = datetime.fromisoformat(start_time_str)
+        if start_time.tzinfo is None:
+            start_time = start_time.replace(tzinfo=timezone.utc)
+        # 8:30 AM UTC on the event's day
+        event_day_830 = start_time.replace(hour=8, minute=30, second=0, microsecond=0)
+        return event_day_830 <= now < start_time
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------
+
+@router.post("/ping")
+def create_ping(req: PingCreateRequest):
+    """
+    Create a spontaneous or long-plan event.
+    Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
+    """
+    if len(req.title) > 50:
+        raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
+    if req.description:
+        if len(req.description.strip().split()) > 50:
+            raise HTTPException(status_code=400, detail="Description must be 50 words or less.")
+
+    window_start = _get_window_start()
+    used = _count_user_events_in_window(req.user_id, window_start)
+    if used >= MAX_EVENTS_PER_DAY:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily event limit reached ({MAX_EVENTS_PER_DAY}/day). Resets at 8:30 AM UTC."
+        )
+
+    event_id = str(uuid.uuid4())
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    item = {
+        "PK": f"EVENT#{event_id}",
+        "SK": "METADATA",
+        "event_id": event_id,
+        "title": req.title,
+        "description": req.description,
+        "location": req.location,
+        "start_time": req.start_time,
+        "event_type": req.event_type,
+        "created_by": req.user_id,
+        "created_at": created_at,
+    }
     events_table.put_item(Item=item)
     return item
 
 
+@router.post("/rsvp")
+def rsvp_event(req: RSVPRequest):
+    """
+    Record a user's RSVP for an event (ATTEND / MAYBE / DECLINE).
+    - Storing the RSVP dismisses the event from both Feed and Newsletter for this user.
+    - ATTEND and MAYBE also add the user as a participant (for future group chat).
+    """
+    if req.response not in ("ATTEND", "MAYBE", "DECLINE"):
+        raise HTTPException(status_code=400, detail="response must be ATTEND, MAYBE, or DECLINE")
+
+    rsvp_item = {
+        "PK": f"USER#{req.user_id}#RSVP",
+        "SK": f"EVENT#{req.event_id}",
+        "event_id": req.event_id,
+        "user_id": req.user_id,
+        "response": req.response,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    events_table.put_item(Item=rsvp_item)
+
+    # Add as participant if attending or maybe
+    if req.response in ("ATTEND", "MAYBE"):
+        participant_item = {
+            "PK": f"EVENT#{req.event_id}",
+            "SK": f"PARTICIPANT#{req.user_id}",
+            "event_id": req.event_id,
+            "user_id": req.user_id,
+            "response": req.response,
+            "joined_at": datetime.now(timezone.utc).isoformat(),
+        }
+        events_table.put_item(Item=participant_item)
+
+    return {"status": "ok", "event_id": req.event_id, "response": req.response}
+
+
+@router.get("/friends-events")
+async def friends_events(user_id: str):
+    """
+    Returns visible events from friends that the user hasn't responded to yet.
+
+    Visibility:
+    - SPONTANEOUS: created in the current 8:30 AM window.
+    - LONG_PLAN: visible from 8:30 AM on the event day until the event's start_time.
+
+    Events the user has already RSVPed to (any response) are excluded.
+    """
+    # 1. Get user's existing RSVPs to exclude already-responded events
+    rsvp_resp = events_table.query(
+        KeyConditionExpression=(
+            Key("PK").eq(f"USER#{user_id}#RSVP") &
+            Key("SK").begins_with("EVENT#")
+        )
+    )
+    responded_ids: set[str] = {item["event_id"] for item in rsvp_resp.get("Items", [])}
+
+    # 2. Get friend list directly from SocialGraph (same DB, no inter-service HTTP)
+    graph_resp = social_graph_table.query(
+        KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+        FilterExpression=Attr("status").eq("FRIENDS"),
+    )
+    friend_ids: list[str] = [
+        item["SK"].removeprefix("FRIEND#")
+        for item in graph_resp.get("Items", [])
+        if item.get("SK", "").startswith("FRIEND#")
+    ]
+
+    if not friend_ids:
+        return {"count": 0, "items": []}
+
+    # 3. Collect visible, non-responded events from all friends
+    now = datetime.now(timezone.utc)
+    window_start = _get_window_start()
+    all_events: list[dict] = []
+
+    for friend_id in friend_ids:
+        scan_resp = events_table.scan(
+            FilterExpression=(
+                Attr("created_by").eq(friend_id) &
+                Attr("SK").eq("METADATA")
+            )
+        )
+        for item in scan_resp.get("Items", []):
+            event_id = item.get("event_id", "")
+            if event_id in responded_ids:
+                continue
+            if _is_event_visible(item, now, window_start):
+                all_events.append(item)
+
+    # Enrich each event with the creator's username
+    creator_ids = {item.get("created_by") for item in all_events if item.get("created_by")}
+    creator_usernames: dict[str, str] = {}
+    for creator_id in creator_ids:
+        resp = users_table.get_item(Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"})
+        profile = resp.get("Item")
+        if profile:
+            creator_usernames[creator_id] = profile.get("username", creator_id)
+
+    for item in all_events:
+        creator_id = item.get("created_by", "")
+        item["created_by_username"] = creator_usernames.get(creator_id, creator_id)
+
+    all_events.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"count": len(all_events), "items": all_events}
+
+
+@router.delete("/delete")
+async def delete_event(req: DeleteEventRequest):
+    """Delete an event. Only the creator can delete it."""
+    resp = events_table.get_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
+    item = resp.get("Item")
+    if not item:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if item.get("created_by") != req.user_id:
+        raise HTTPException(status_code=403, detail="Only the creator can delete this event")
+    events_table.delete_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
+    return {"status": "deleted", "event_id": req.event_id}
+
+
+@router.get("/my-events")
+async def my_events(user_id: str):
+    """Returns the current user's own currently-visible events."""
+    now = datetime.now(timezone.utc)
+    window_start = _get_window_start()
+    scan_resp = events_table.scan(
+        FilterExpression=(
+            Attr("created_by").eq(user_id) &
+            Attr("SK").eq("METADATA")
+        )
+    )
+    visible = [
+        item for item in scan_resp.get("Items", [])
+        if _is_event_visible(item, now, window_start)
+    ]
+    visible.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"count": len(visible), "items": visible}
+
+
+@router.get("/user-events")
+async def user_events(creator_id: str, viewer_id: str):
+    """
+    Returns visible events created by creator_id, annotated with the viewer's
+    RSVP response (viewer_rsvp: ATTEND | MAYBE | DECLINE | null).
+    Used on profile pages so the viewer can see events and their own RSVP status.
+    """
+    now = datetime.now(timezone.utc)
+    window_start = _get_window_start()
+
+    # Viewer's existing RSVPs
+    rsvp_resp = events_table.query(
+        KeyConditionExpression=(
+            Key("PK").eq(f"USER#{viewer_id}#RSVP") &
+            Key("SK").begins_with("EVENT#")
+        )
+    )
+    rsvp_map: dict[str, str] = {
+        item["event_id"]: item["response"]
+        for item in rsvp_resp.get("Items", [])
+    }
+
+    scan_resp = events_table.scan(
+        FilterExpression=(
+            Attr("created_by").eq(creator_id) &
+            Attr("SK").eq("METADATA")
+        )
+    )
+    result = []
+    for item in scan_resp.get("Items", []):
+        if not _is_event_visible(item, now, window_start):
+            continue
+        event_id = item.get("event_id", "")
+        result.append({**item, "viewer_rsvp": rsvp_map.get(event_id)})
+
+    result.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"count": len(result), "items": result}
+
+
+@router.get("/daily-count")
+def daily_event_count(user_id: str):
+    """Returns events used today and remaining quota."""
+    window_start = _get_window_start()
+    used = _count_user_events_in_window(user_id, window_start)
+    return {
+        "used": used,
+        "remaining": max(0, MAX_EVENTS_PER_DAY - used),
+        "limit": MAX_EVENTS_PER_DAY,
+    }
+
+
 @router.get("/details")
 def event_details(event_id: str):
-    """
-    Fetch event details.
-    PK = EVENT#<event_id>
-    SK = METADATA
-    """
     resp = events_table.get_item(
         Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"}
     )
     item = resp.get("Item")
-    if item and "cover_image_url" in item:
+    if not item:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if "cover_image_url" in item:
         item["cover_image_url"] = _normalize_media_url(item["cover_image_url"])
     return item
 
@@ -92,7 +366,6 @@ def event_details(event_id: str):
 @router.post("/media/upload-url")
 def event_upload_url(req: EventMediaUploadUrlRequest):
     object_key = f"{req.event_id}/{req.file_name}"
-
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",
         Params={
@@ -102,7 +375,6 @@ def event_upload_url(req: EventMediaUploadUrlRequest):
         },
         ExpiresIn=900,
     )
-
     return {
         "bucket": event_media_bucket,
         "object_key": object_key,
@@ -117,6 +389,12 @@ def event_upload_url(req: EventMediaUploadUrlRequest):
 # ---------------------------------------------------------
 
 app = FastAPI(title="Event Service")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(router)
 
 

@@ -66,9 +66,21 @@ locals {
     event = {
       path = "event"
       endpoints = {
-        create = {
-          path    = "create"
+        ping = {
+          path    = "ping"
           methods = ["POST"]
+        }
+        rsvp = {
+          path    = "rsvp"
+          methods = ["POST"]
+        }
+        friends_events = {
+          path    = "friends-events"
+          methods = ["GET"]
+        }
+        daily_count = {
+          path    = "daily-count"
+          methods = ["GET"]
         }
         media_upload_url = {
           path    = "media/upload-url"
@@ -77,6 +89,18 @@ locals {
         detail = {
           path    = "details"
           methods = ["GET"]
+        }
+        my_events = {
+          path    = "my-events"
+          methods = ["GET"]
+        }
+        user_events = {
+          path    = "user-events"
+          methods = ["GET"]
+        }
+        delete_event = {
+          path    = "delete"
+          methods = ["DELETE"]
         }
       }
     }

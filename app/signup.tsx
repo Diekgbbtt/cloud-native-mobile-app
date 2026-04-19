@@ -104,7 +104,7 @@ export default function SignUpScreen() {
         email &&
         dob &&
         password &&
-        passwordStrength === 3 &&
+        passwordStrength >= 2 &&
         agreed;
 
     const handleSignUp = async () => {

@@ -65,7 +65,7 @@ password : TestPass123A
 The app supports two sign-in methods on the login screen:
 
 ### Username / password (Cognito)
-Standard `USER_PASSWORD_AUTH` flow via the Cognito SDK. If the account is unconfirmed (LocalStack dev accounts), a verification prompt is shown.
+Standard `USER_PASSWORD_AUTH` flow via the Cognito SDK. After login, the app decodes the Cognito `IdToken` (base64) to extract the `sub` claim as the user's `user_id`. If no profile exists yet, the user is routed to the complete-profile screen. Unconfirmed accounts (LocalStack dev edge case) show a verification prompt instead of an error. Signup accepts "Acceptable" strength passwords or higher.
 
 ### Google Sign-In
 Tapping "Continue with Google" calls `GoogleSignin.signIn()` (via `@react-native-google-signin/google-signin`) and uses the returned `idToken` directly. The flow then requests foreground location permission via `expo-location`; if granted, the device's `latitude` and `longitude` are collected at `Accuracy.Balanced`, otherwise both default to `0`. The app POSTs `{ idToken, location_lat, location_lon }` to `POST /auth/google` on the API Gateway. The Lambda exchanges the Google token for Cognito tokens and returns an enriched response containing Cognito tokens (`AccessToken`, `IdToken`, `RefreshToken`) plus profile fields (`user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`). The app stores those fields in the `user` state, so all subsequent authenticated API calls work identically. The frontend no longer stores `phone` in user state.
@@ -86,3 +86,46 @@ After the first `npx expo run:ios`/`npx expo run:android`, subsequent JS-only ch
 **Env vars used:**
 - `EXPO_PUBLIC_API_BASE_URL` — base URL for the `/auth/google` Lambda endpoint (auto-populated by `terraform apply`)
 
+---
+
+## Daily Post
+
+Each user may publish one post per daily window. The window opens at **8:30 AM UTC** and resets the next day at the same time.
+
+After composing a post, a share modal lists the user's friends. The post is only created on the server when **SEND** is tapped — tapping **CANCEL** closes the modal without posting anything.
+
+The Feed and Newsletter tabs are locked behind a "VISION / OBSCURED" overlay until the user has posted in the current window. All deadline times are shown in UTC to match the server-side window logic.
+
+---
+
+## Events (Ping)
+
+Users can create up to **5 events per daily window** (resets at 8:30 AM UTC).
+
+**Spontaneous** events appear in friends' feeds immediately and stay visible for the rest of the current window.
+
+**Long Plan** events become visible to friends at **8:30 AM UTC on the event day** and disappear once the event's start time passes.
+
+Friends can respond to events with **Attend**, **Maybe**, or **Decline**. Once a response is recorded, the event is removed from both the Feed and Newsletter tabs — no refresh needed.
+
+The Create Event screen shows a live quota bar (`X / 5 EVENTS REMAINING TODAY`) and blocks the form entirely when the daily limit is reached. The Ping button in the Feed/Newsletter floating deck shows the remaining count and is disabled at zero.
+
+---
+
+## Seed data
+
+`terraform apply` seeds the following via `terraform/environments/dev/seed/`:
+
+**Users**: `100` (alice), `200` (bob), `300` (charlie), `999` (test user)
+
+**Friendships**: All seeded users are friends with each other, including the test user (`999 ↔ 100, 200, 300`).
+
+**Static events** (`events.json` — visible from their scheduled future date):
+- `seed-long-001` — Rooftop drinks, by alice, visible from 2026-04-25
+- `seed-long-002` — Morning run in the park, by bob, visible from 2026-04-26
+- `seed-long-003` — Dinner at Lucia, by alice, visible from 2026-04-27
+
+**Live events** (`seed.sh` — seeded with today's timestamps, immediately visible after `terraform apply`):
+- Coffee at Blue Bottle — SPONTANEOUS, by alice
+- Lunchtime run — SPONTANEOUS, by bob
+- Evening drinks — LONG_PLAN (until 22:00 UTC), by alice

@@ -74,4 +74,38 @@ seed_table Chat /seed/data/chats.json
 seed_table DailyPosts /seed/data/dailyposts.json
 seed_table DailyPosts /seed/data/dailypost_deliveries.json
 
+# =====================================================
+# Live events — dynamic timestamps so they are
+# immediately visible in the feed after seeding.
+# SPONTANEOUS: created_at = 08:30 UTC today (window start).
+# LONG_PLAN:   start_time = 22:00 UTC today, visible all day.
+# Created by user 100 (alice) and user 200 (bob) who are
+# friends with user 300 (charlie) and with the test user
+# (friendships added in seed_cognito_test_user in seed.tf).
+# =====================================================
+
+TODAY=$(date -u +%Y-%m-%d)
+NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+WINDOW_START="${TODAY}T08:30:00Z"
+
+echo "Seeding live events for $TODAY..."
+
+aws dynamodb put-item \
+  --endpoint-url $ENDPOINT \
+  --table-name Events \
+  --item "{\"PK\":{\"S\":\"EVENT#live-spont-001\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-spont-001\"},\"title\":{\"S\":\"Coffee at Blue Bottle\"},\"description\":{\"S\":\"Quick catch-up before work, who's in?\"},\"location\":{\"S\":\"Blue Bottle Coffee, Langstrasse, Zurich\"},\"start_time\":{\"S\":\"${TODAY}T10:00:00Z\"},\"event_type\":{\"S\":\"SPONTANEOUS\"},\"created_by\":{\"S\":\"100\"},\"created_at\":{\"S\":\"$WINDOW_START\"}}" \
+  --region eu-west-3
+
+aws dynamodb put-item \
+  --endpoint-url $ENDPOINT \
+  --table-name Events \
+  --item "{\"PK\":{\"S\":\"EVENT#live-spont-002\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-spont-002\"},\"title\":{\"S\":\"Lunchtime run\"},\"description\":{\"S\":\"30 min easy pace along the river. Meet at the bridge.\"},\"location\":{\"S\":\"Limmat River, Zurich\"},\"start_time\":{\"S\":\"${TODAY}T12:00:00Z\"},\"event_type\":{\"S\":\"SPONTANEOUS\"},\"created_by\":{\"S\":\"200\"},\"created_at\":{\"S\":\"$WINDOW_START\"}}" \
+  --region eu-west-3
+
+aws dynamodb put-item \
+  --endpoint-url $ENDPOINT \
+  --table-name Events \
+  --item "{\"PK\":{\"S\":\"EVENT#live-long-001\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-long-001\"},\"title\":{\"S\":\"Evening drinks\"},\"description\":{\"S\":\"Unwinding after a long week. All welcome.\"},\"location\":{\"S\":\"Hiltl Bar, Zurich\"},\"start_time\":{\"S\":\"${TODAY}T22:00:00Z\"},\"event_type\":{\"S\":\"LONG_PLAN\"},\"created_by\":{\"S\":\"100\"},\"created_at\":{\"S\":\"$WINDOW_START\"}}" \
+  --region eu-west-3
+
 echo "Seeding completed"

@@ -98,7 +98,7 @@ export default function CompleteProfileScreen() {
                         location_lat: 0,
                         location_lon: 0,
                         event_discovery_radius_km: 20,
-                        account_type: 'USER',
+                        account_type: 'NORMAL',
                     }),
                 }
             );
@@ -133,11 +133,36 @@ export default function CompleteProfileScreen() {
             },
             {
                 text: 'Continue Anyway',
-                onPress: () => {
-                    // Generate a default username
+                onPress: async () => {
+                    if (!user?.user_id || !user?.token) {
+                        router.replace('/(tabs)');
+                        return;
+                    }
                     const defaultUsername = `user_${Math.random().toString(36).substr(2, 9)}`;
-                    setUsername(defaultUsername);
-                    // Proceed to feed
+                    try {
+                        await authenticatedFetch(
+                            `/user/profile`,
+                            user.token,
+                            {
+                                method: 'PUT',
+                                body: JSON.stringify({
+                                    user_id: user.user_id,
+                                    username: defaultUsername,
+                                    email: user.email,
+                                    first_name: user.first_name || '',
+                                    last_name: user.last_name || '',
+                                    profile_picture_url: user.profile_picture_url || '',
+                                    location_lat: 0,
+                                    location_lon: 0,
+                                    event_discovery_radius_km: 20,
+                                    account_type: 'NORMAL',
+                                }),
+                            }
+                        );
+                        updateUser({ username: defaultUsername, is_new_user: false });
+                    } catch {
+                        // Non-fatal: still proceed to app; user can fix username in settings
+                    }
                     router.replace('/(tabs)');
                 },
             },

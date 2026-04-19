@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity, TextInput,
     KeyboardAvoidingView, Platform, ScrollView, Image,
-    Alert, ActivityIndicator,
+    Alert, ActivityIndicator, Modal, FlatList, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -14,6 +14,7 @@ const COLORS = {
     background: '#000000',
     cardDark: '#111111',
     purple: '#8B2CFF',
+    purpleDim: '#2A1045',
     white: '#FFFFFF',
     greyText: '#444444',
     lightText: '#A0A0A0',
@@ -21,57 +22,103 @@ const COLORS = {
     green: '#22C55E',
 };
 
+const MAX_RECIPIENTS = 15;
+
 const API_BASE_URL = getApiBaseUrl();
 
-/** Returns true if the 8:30 AM posting window is currently open (i.e. >= 8:30 AM today). */
+/** Returns true if the 8:30 AM posting window is currently open (i.e. >= 8:30 AM UTC). */
 function isPostingWindowOpen(): boolean {
     const now = new Date();
     const open = new Date();
-    open.setHours(8, 30, 0, 0);
+    open.setUTCHours(8, 30, 0, 0);
     return now >= open;
 }
 
-/** "8:30 AM Apr 5" — the next window opening time. */
+/** "8:30 AM Apr 5" — the next window opening time (always shown in UTC). */
 function nextWindowLabel(): string {
     const d = new Date();
-    d.setDate(d.getDate() + 1);
-    d.setHours(8, 30, 0, 0);
+    d.setUTCDate(d.getUTCDate() + 1);
+    d.setUTCHours(8, 30, 0, 0);
     return (
-        d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) +
+        d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) +
         ' ' +
-        d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
     );
 }
 
-/** "8:29 AM Apr 5" — the deadline of the current window. */
+/** "8:29 AM Apr 5" — the deadline of the current window (always shown in UTC). */
 function deadlineLabel(): string {
     const d = new Date();
-    d.setDate(d.getDate() + 1);
-    d.setHours(8, 29, 0, 0);
+    d.setUTCDate(d.getUTCDate() + 1);
+    d.setUTCHours(8, 29, 0, 0);
     return (
-        d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) +
+        d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) +
         ' ' +
-        d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
     );
 }
 
-/** Convert "HH:MM" string to a full ISO timestamp for today. */
-function timeInputToISO(hhMM: string): string {
-    const [h, m] = hhMM.split(':').map(Number);
-    const d = new Date();
-    d.setHours(isNaN(h) ? 12 : h, isNaN(m) ? 0 : m, 0, 0);
-    return d.toISOString();
+interface FriendItem {
+    friend_id: string;
+    username: string;
+    display_name: string;
+    profile_picture_url?: string;
 }
 
-interface EventEntry {
-    title: string;
-    time: string; // "HH:MM"
+// ---------------------------------------------------------------------------
+// Friend row inside the share modal
+// ---------------------------------------------------------------------------
+function FriendRow({
+    item,
+    selected,
+    disabled,
+    onToggle,
+}: {
+    item: FriendItem;
+    selected: boolean;
+    disabled: boolean;
+    onToggle: () => void;
+}) {
+    const initials = item.display_name
+        .split(' ')
+        .map(w => w[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2);
+
+    return (
+        <TouchableOpacity
+            style={[styles.friendRow, selected && styles.friendRowSelected]}
+            onPress={onToggle}
+            disabled={disabled && !selected}
+            activeOpacity={0.7}
+        >
+            {item.profile_picture_url ? (
+                <Image source={{ uri: item.profile_picture_url }} style={styles.friendAvatar} />
+            ) : (
+                <View style={[styles.friendAvatar, styles.friendAvatarPlaceholder]}>
+                    <Text style={styles.friendAvatarInitials}>{initials}</Text>
+                </View>
+            )}
+            <View style={styles.friendInfo}>
+                <Text style={styles.friendName}>{item.display_name}</Text>
+                <Text style={styles.friendUsername}>@{item.username}</Text>
+            </View>
+            <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
+                {selected && <Ionicons name="checkmark" size={14} color={COLORS.white} />}
+            </View>
+        </TouchableOpacity>
+    );
 }
 
+// ---------------------------------------------------------------------------
+// Main screen
+// ---------------------------------------------------------------------------
 export default function CreatePostScreen() {
     const router = useRouter();
     const { user } = useAuth();
-    const userId = (user as any)?.userId || (user as any)?.sub || '999';
+    const { height: screenHeight } = useWindowDimensions();
+    const userId = user?.user_id;
 
     const [caption, setCaption] = useState('');
     const [mediaUri, setMediaUri] = useState<string | null>(null);
@@ -81,24 +128,22 @@ export default function CreatePostScreen() {
     const [alreadyPosted, setAlreadyPosted] = useState(false);
     const [windowOpen] = useState(isPostingWindowOpen);
 
-    // Events planned for the day
-    const [events, setEvents] = useState<EventEntry[]>([]);
-    const [addingEvent, setAddingEvent] = useState(false);
-    const [newEventTitle, setNewEventTitle] = useState('');
-    const [newEventTime, setNewEventTime] = useState('');
+
+    // Share modal
+    const [showShareModal, setShowShareModal] = useState(false);
+    const [friends, setFriends] = useState<FriendItem[]>([]);
+    const [selectedFriends, setSelectedFriends] = useState<Set<string>>(new Set());
+    const [loadingFriends, setLoadingFriends] = useState(false);
+    const [sharing, setSharing] = useState(false);
 
     useEffect(() => {
         async function checkAlreadyPosted() {
             try {
                 const res = await fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, {
-                    headers: { Authorization: user?.token },
+                    headers: { Authorization: `Bearer ${user?.token}` },
                 });
                 const data = await res.json();
-                const today = new Date().toDateString();
-                const posted = (data.items ?? []).some(
-                    (p: any) => new Date(p.created_at).toDateString() === today
-                );
-                setAlreadyPosted(posted);
+                setAlreadyPosted((data.items ?? []).length > 0);
             } catch {
                 // allow posting if check fails
             }
@@ -127,7 +172,7 @@ export default function CreatePostScreen() {
 
             const res = await fetch(`${API_BASE_URL}/dailypost/media/upload-url`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: user?.token },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
                 body: JSON.stringify({ user_id: userId, file_name: fileName, content_type: contentType }),
             });
             const { upload_url, public_url } = await res.json();
@@ -139,48 +184,153 @@ export default function CreatePostScreen() {
         }
     }
 
-    function confirmAddEvent() {
-        if (!newEventTitle.trim()) return;
-        setEvents(prev => [...prev, { title: newEventTitle.trim(), time: newEventTime.trim() || '12:00' }]);
-        setNewEventTitle('');
-        setNewEventTime('');
-        setAddingEvent(false);
+    function toggleFriend(id: string) {
+        setSelectedFriends((prev: Set<string>) => {
+            const next = new Set<string>(prev);
+            if (next.has(id)) {
+                next.delete(id);
+            } else if (next.size < MAX_RECIPIENTS) {
+                next.add(id);
+            }
+            return next;
+        });
     }
 
-    function removeEvent(idx: number) {
-        setEvents(prev => prev.filter((_, i) => i !== idx));
+    async function loadFriends() {
+        setLoadingFriends(true);
+        try {
+            const res = await fetch(`${API_BASE_URL}/social/friends?user_id=${userId}`, {
+                headers: { Authorization: `Bearer ${user?.token}` },
+            });
+            if (!res.ok) { setFriends([]); return; }
+            const data = await res.json();
+            const friendList: { friend_id: string }[] = data.friends ?? [];
+
+            // Enrich with profiles in parallel
+            const profileResults = await Promise.allSettled(
+                friendList.map((f: { friend_id: string }) =>
+                    fetch(`${API_BASE_URL}/user/profile?user_id=${f.friend_id}`, {
+                        headers: { Authorization: `Bearer ${user?.token}` },
+                    }).then(r => r.ok ? r.json() : null)
+                )
+            );
+
+            const enriched: FriendItem[] = friendList.map((f: { friend_id: string }, i: number) => {
+                const result = profileResults[i];
+                const p = result.status === 'fulfilled' ? result.value : null;
+                const first = p?.first_name ?? '';
+                const last = p?.last_name ?? '';
+                return {
+                    friend_id: f.friend_id,
+                    username: p?.username ?? f.friend_id,
+                    display_name: (first + ' ' + last).trim() || (p?.username ?? f.friend_id),
+                    profile_picture_url: p?.profile_picture_url,
+                };
+            });
+            setFriends(enriched);
+        } catch {
+            setFriends([]);
+        } finally {
+            setLoadingFriends(false);
+        }
     }
 
     async function publish() {
         if (!caption.trim()) return;
+        if (!userId) {
+            Alert.alert('Error', 'Not signed in. Please restart the app.');
+            return;
+        }
         setPublishing(true);
         try {
-            const uploadedUrl = await uploadMedia();
-            const res = await fetch(`${API_BASE_URL}/dailypost/create`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: user?.token },
-                body: JSON.stringify({
-                    user_id: userId,
-                    post: caption.trim(),
-                    events: events.map(ev => ({
-                        title: ev.title,
-                        start_time: timeInputToISO(ev.time),
-                        scope: 'PERSONAL',
-                    })),
-                    media_url: uploadedUrl,
-                    media_type: mediaType,
-                }),
-            });
-            if (!res.ok) throw new Error(`Status ${res.status}`);
-            router.back();
-        } catch {
-            Alert.alert('Error', 'Could not publish post. Is the dailypost service running?');
+            // Just load friends and open the modal — post is not created yet
+            setSelectedFriends(new Set());
+            await loadFriends();
+            setShowShareModal(true);
+        } catch (err: any) {
+            Alert.alert('Error', err?.message ?? 'Something went wrong.');
         } finally {
             setPublishing(false);
         }
     }
 
+    async function sendShare() {
+        if (!userId) {
+            setShowShareModal(false);
+            return;
+        }
+        setSharing(true);
+        try {
+            // Step 1: create the post
+            const uploadedUrl = await uploadMedia();
+            const res = await fetch(`${API_BASE_URL}/dailypost/create`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify({
+                    user_id: userId,
+                    post: caption.trim(),
+                    media_url: uploadedUrl,
+                    media_type: mediaType,
+                }),
+            });
+            if (res.status === 409) {
+                setAlreadyPosted(true);
+                setShowShareModal(false);
+                router.back();
+                return;
+            }
+            if (res.status === 403) {
+                setShowShareModal(false);
+                Alert.alert('Too Early', 'The posting window opens at 8:30 AM UTC.');
+                return;
+            }
+            if (!res.ok) {
+                let detail = `HTTP ${res.status}`;
+                try { const errBody = await res.json(); detail = errBody?.detail ?? detail; } catch {}
+                throw new Error(detail);
+            }
+            const postData = await res.json();
+            const postId = postData.post_id;
+
+            // Step 2: share with selected + random fill
+            const selected = Array.from(selectedFriends);
+            const remaining = MAX_RECIPIENTS - selected.length;
+            const unselected = friends
+                .filter((f: FriendItem) => !selectedFriends.has(f.friend_id))
+                .map((f: FriendItem) => f.friend_id)
+                .sort(() => Math.random() - 0.5)
+                .slice(0, remaining);
+            const allRecipients = [...selected, ...unselected];
+
+            if (allRecipients.length > 0) {
+                await fetch(`${API_BASE_URL}/dailypost/share`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                    body: JSON.stringify({
+                        post_id: postId,
+                        sender_id: userId,
+                        friend_ids: allRecipients,
+                    }),
+                });
+            }
+
+            setShowShareModal(false);
+            router.back();
+        } catch (err: any) {
+            Alert.alert('Error', err?.message ?? 'Could not publish post. Is the dailypost service running?');
+        } finally {
+            setSharing(false);
+        }
+    }
+
+    function cancelShare() {
+        setShowShareModal(false);
+        // Post has NOT been created — user returns to the edit screen
+    }
+
     const canPost = windowOpen && !alreadyPosted;
+    const selectedCount = selectedFriends.size;
+    const atLimit = selectedCount >= MAX_RECIPIENTS;
 
     return (
         <View style={styles.container}>
@@ -253,64 +403,6 @@ export default function CreatePostScreen() {
                         />
                     </View>
 
-                    {/* Events section */}
-                    <View style={styles.eventsSection}>
-                        <View style={styles.eventsSectionHeader}>
-                            <Text style={styles.label}>EVENTS TODAY</Text>
-                            {canPost && (
-                                <TouchableOpacity onPress={() => setAddingEvent(true)} style={styles.addEventBtn}>
-                                    <Ionicons name="add" size={16} color={COLORS.purple} />
-                                    <Text style={styles.addEventBtnText}>ADD</Text>
-                                </TouchableOpacity>
-                            )}
-                        </View>
-
-                        {events.length === 0 && !addingEvent && (
-                            <Text style={styles.eventsEmpty}>NO EVENTS ADDED YET.</Text>
-                        )}
-
-                        {events.map((ev, idx) => (
-                            <View key={idx} style={styles.eventChip}>
-                                <Ionicons name="flash-outline" size={13} color={COLORS.purple} />
-                                <Text style={styles.eventChipTitle}>{ev.title.toUpperCase()}</Text>
-                                <Text style={styles.eventChipTime}>{ev.time}</Text>
-                                {canPost && (
-                                    <TouchableOpacity onPress={() => removeEvent(idx)} style={{ marginLeft: 8 }}>
-                                        <Ionicons name="close-circle" size={16} color={COLORS.greyText} />
-                                    </TouchableOpacity>
-                                )}
-                            </View>
-                        ))}
-
-                        {addingEvent && (
-                            <View style={styles.addEventForm}>
-                                <TextInput
-                                    style={styles.addEventInput}
-                                    placeholder="EVENT TITLE"
-                                    placeholderTextColor={COLORS.greyText}
-                                    value={newEventTitle}
-                                    onChangeText={setNewEventTitle}
-                                    autoFocus
-                                />
-                                <TextInput
-                                    style={[styles.addEventInput, { width: 90 }]}
-                                    placeholder="HH:MM"
-                                    placeholderTextColor={COLORS.greyText}
-                                    value={newEventTime}
-                                    onChangeText={setNewEventTime}
-                                    keyboardType="numbers-and-punctuation"
-                                    maxLength={5}
-                                />
-                                <TouchableOpacity style={styles.addEventConfirm} onPress={confirmAddEvent}>
-                                    <Ionicons name="checkmark" size={18} color={COLORS.background} />
-                                </TouchableOpacity>
-                                <TouchableOpacity style={styles.addEventCancel} onPress={() => { setAddingEvent(false); setNewEventTitle(''); setNewEventTime(''); }}>
-                                    <Ionicons name="close" size={18} color={COLORS.lightText} />
-                                </TouchableOpacity>
-                            </View>
-                        )}
-                    </View>
-
                 </ScrollView>
 
                 <View style={styles.footer}>
@@ -347,6 +439,113 @@ export default function CreatePostScreen() {
                 </View>
 
             </KeyboardAvoidingView>
+
+            {/* ----------------------------------------------------------------
+                Share modal — choose up to 15 friends to receive this dispatch
+            ---------------------------------------------------------------- */}
+            <Modal
+                visible={showShareModal}
+                transparent
+                animationType="fade"
+                onRequestClose={cancelShare}
+                statusBarTranslucent
+            >
+                <View style={styles.modalBackdrop}>
+                    <View style={[styles.modalCard, { maxHeight: screenHeight * 0.72 }]}>
+
+                        {/* Modal header */}
+                        <View style={styles.modalHeader}>
+                            <View style={styles.modalTitleRow}>
+                                <Ionicons name="flash" size={18} color={COLORS.purple} />
+                                <Text style={styles.modalTitle}>WHO GETS YOUR DISPATCH?</Text>
+                            </View>
+                            <Text style={styles.modalSubtitle}>
+                                Pick up to {MAX_RECIPIENTS} friends. Remaining slots are filled randomly.
+                            </Text>
+
+                            {/* Selection counter pill */}
+                            <View style={styles.counterRow}>
+                                <View style={[
+                                    styles.counterPill,
+                                    atLimit && styles.counterPillFull,
+                                ]}>
+                                    <Text style={[
+                                        styles.counterText,
+                                        atLimit && styles.counterTextFull,
+                                    ]}>
+                                        {selectedCount} / {MAX_RECIPIENTS} SELECTED
+                                    </Text>
+                                </View>
+                                {atLimit && (
+                                    <Text style={styles.limitNote}>MAX REACHED</Text>
+                                )}
+                            </View>
+                        </View>
+
+                        <View style={styles.modalDivider} />
+
+                        {/* Friend list */}
+                        {loadingFriends ? (
+                            <View style={styles.modalLoading}>
+                                <ActivityIndicator size="large" color={COLORS.purple} />
+                                <Text style={styles.modalLoadingText}>LOADING FRIENDS...</Text>
+                            </View>
+                        ) : friends.length === 0 ? (
+                            <View style={styles.modalEmpty}>
+                                <Ionicons name="people-outline" size={40} color={COLORS.greyText} />
+                                <Text style={styles.modalEmptyText}>NO FRIENDS YET</Text>
+                                <Text style={styles.modalEmptySubtext}>
+                                    Add friends to choose who sees your dispatch.
+                                </Text>
+                            </View>
+                        ) : (
+                            <FlatList<FriendItem>
+                                data={friends}
+                                keyExtractor={(item: FriendItem) => item.friend_id}
+                                renderItem={({ item }: { item: FriendItem }) => (
+                                    <FriendRow
+                                        item={item}
+                                        selected={selectedFriends.has(item.friend_id)}
+                                        disabled={atLimit}
+                                        onToggle={() => toggleFriend(item.friend_id)}
+                                    />
+                                )}
+                                style={styles.friendList}
+                                showsVerticalScrollIndicator={false}
+                                contentContainerStyle={{ paddingVertical: 8 }}
+                            />
+                        )}
+
+                        <View style={styles.modalDivider} />
+
+                        {/* Modal footer */}
+                        <View style={styles.modalFooter}>
+                            <TouchableOpacity
+                                style={[styles.modalSendButton, sharing && styles.buttonDisabled]}
+                                onPress={sendShare}
+                                disabled={sharing}
+                            >
+                                {sharing ? (
+                                    <ActivityIndicator color={COLORS.white} />
+                                ) : (
+                                    <>
+                                        <Ionicons name="send" size={16} color={COLORS.white} style={{ marginRight: 8 }} />
+                                        <Text style={styles.modalSendText}>SEND</Text>
+                                    </>
+                                )}
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={styles.modalSkipButton}
+                                onPress={cancelShare}
+                                disabled={sharing}
+                            >
+                                <Text style={styles.modalSkipText}>CANCEL</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </View>
     );
 }
@@ -398,26 +597,6 @@ const styles = StyleSheet.create({
     },
     disabledInput: { opacity: 0.4 },
 
-    eventsSection: { marginBottom: 30 },
-    eventsSectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-    addEventBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: COLORS.purple, borderRadius: 10, paddingVertical: 4, paddingHorizontal: 10 },
-    addEventBtnText: { color: COLORS.purple, fontSize: 11, fontWeight: '900', letterSpacing: 1 },
-    eventsEmpty: { color: COLORS.greyText, fontSize: 12, fontWeight: '700', letterSpacing: 1, paddingVertical: 8 },
-    eventChip: {
-        flexDirection: 'row', alignItems: 'center', gap: 8,
-        backgroundColor: COLORS.cardDark, borderRadius: 12, borderWidth: 1, borderColor: COLORS.borderColor,
-        paddingVertical: 10, paddingHorizontal: 14, marginBottom: 8,
-    },
-    eventChipTitle: { flex: 1, color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 0.5 },
-    eventChipTime: { color: COLORS.lightText, fontSize: 11, fontWeight: '700' },
-    addEventForm: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
-    addEventInput: {
-        flex: 1, backgroundColor: COLORS.cardDark, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 14,
-        color: COLORS.white, fontSize: 13, fontWeight: '700', borderWidth: 1, borderColor: COLORS.borderColor,
-    },
-    addEventConfirm: { backgroundColor: COLORS.purple, borderRadius: 10, padding: 10 },
-    addEventCancel: { borderWidth: 1, borderColor: COLORS.borderColor, borderRadius: 10, padding: 10 },
-
     footer: {
         padding: 20, paddingBottom: Platform.OS === 'ios' ? 40 : 20,
         borderTopWidth: 2, borderTopColor: COLORS.borderColor, backgroundColor: COLORS.background,
@@ -429,4 +608,199 @@ const styles = StyleSheet.create({
     },
     buttonDisabled: { backgroundColor: COLORS.cardDark, borderColor: COLORS.borderColor, opacity: 0.7 },
     buttonText: { color: COLORS.background, fontSize: 15, fontWeight: '900', letterSpacing: 2 },
+
+    // -------------------------------------------------------------------------
+    // Modal
+    // -------------------------------------------------------------------------
+    modalBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.88)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 20,
+    },
+    modalCard: {
+        width: '100%',
+        maxWidth: 480,
+        backgroundColor: COLORS.cardDark,
+        borderRadius: 28,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        overflow: 'hidden',
+    },
+    modalHeader: {
+        paddingHorizontal: 20,
+        paddingTop: 24,
+        paddingBottom: 16,
+    },
+    modalTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 8,
+    },
+    modalTitle: {
+        fontSize: 16,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 1.5,
+    },
+    modalSubtitle: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: COLORS.lightText,
+        lineHeight: 18,
+        marginBottom: 14,
+    },
+    counterRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    counterPill: {
+        backgroundColor: '#1A1A1A',
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        borderRadius: 20,
+        paddingVertical: 5,
+        paddingHorizontal: 12,
+    },
+    counterPillFull: {
+        backgroundColor: COLORS.purpleDim,
+        borderColor: COLORS.purple,
+    },
+    counterText: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 1.5,
+    },
+    counterTextFull: {
+        color: COLORS.purple,
+    },
+    limitNote: {
+        fontSize: 10,
+        fontWeight: '900',
+        color: COLORS.purple,
+        letterSpacing: 2,
+    },
+    modalDivider: {
+        height: 1,
+        backgroundColor: COLORS.borderColor,
+    },
+    friendList: {
+        flexGrow: 0,
+    },
+    friendRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 20,
+        paddingVertical: 12,
+        gap: 14,
+    },
+    friendRowSelected: {
+        backgroundColor: '#18102A',
+    },
+    friendAvatar: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+    },
+    friendAvatarPlaceholder: {
+        backgroundColor: '#2A1045',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    friendAvatarInitials: {
+        fontSize: 14,
+        fontWeight: '900',
+        color: COLORS.purple,
+    },
+    friendInfo: {
+        flex: 1,
+    },
+    friendName: {
+        fontSize: 14,
+        fontWeight: '800',
+        color: COLORS.white,
+        marginBottom: 2,
+    },
+    friendUsername: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: COLORS.lightText,
+    },
+    checkbox: {
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    checkboxSelected: {
+        backgroundColor: COLORS.purple,
+        borderColor: COLORS.purple,
+    },
+    modalLoading: {
+        paddingVertical: 40,
+        alignItems: 'center',
+        gap: 12,
+    },
+    modalLoadingText: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+    },
+    modalEmpty: {
+        paddingVertical: 36,
+        alignItems: 'center',
+        gap: 10,
+    },
+    modalEmptyText: {
+        fontSize: 13,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+    },
+    modalEmptySubtext: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: COLORS.greyText,
+        textAlign: 'center',
+        paddingHorizontal: 24,
+    },
+    modalFooter: {
+        padding: 16,
+        gap: 10,
+    },
+    modalSendButton: {
+        backgroundColor: COLORS.purple,
+        borderRadius: 24,
+        paddingVertical: 16,
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    modalSendText: {
+        fontSize: 13,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 1.5,
+    },
+    modalSkipButton: {
+        borderRadius: 24,
+        paddingVertical: 12,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+    },
+    modalSkipText: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+    },
 });

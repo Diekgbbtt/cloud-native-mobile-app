@@ -13,6 +13,17 @@ import { getApiBaseUrl } from '@/constants/apiUrl';
 
 const isExpoGo = Constants.appOwnership === 'expo';
 
+/** Decode a JWT payload without verifying the signature. */
+function decodeJwtPayload(token: string): Record<string, any> {
+    try {
+        const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64 + '=='.slice(0, (4 - (base64.length % 4)) % 4);
+        return JSON.parse(atob(padded));
+    } catch {
+        return {};
+    }
+}
+
 const CLIENT_ID = process.env.EXPO_PUBLIC_COGNITO_CLIENT_ID;
 const USER_POOL_ID = process.env.EXPO_PUBLIC_COGNITO_USER_POOL_ID;
 
@@ -61,21 +72,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 AuthParameters: { USERNAME: usernameOrEmail, PASSWORD: password },
             });
             const response = await cognitoClient.send(command);
-            const token = response.AuthenticationResult?.IdToken;
-            setUser({ username: usernameOrEmail, token });
+            const token = response.AuthenticationResult?.IdToken ?? '';
+            const payload = decodeJwtPayload(token);
+            const sub = payload.sub as string;
+
+            // Check if a profile already exists for this user
+            let is_new_user = false;
+            try {
+                const profileRes = await fetch(
+                    `${getApiBaseUrl()}/user/profile?user_id=${sub}`,
+                    { headers: { Authorization: `Bearer ${token}` } }
+                );
+                is_new_user = !profileRes.ok; // 404 → no profile yet
+            } catch {
+                // If the check fails, assume existing user and let them in
+            }
+
+            setUser({
+                user_id: sub,
+                email: payload.email ?? usernameOrEmail,
+                username: usernameOrEmail,
+                token,
+                is_new_user,
+            });
             return { success: true };
 
         } catch (error: any) {
-            console.error("Login failed:", error);
-
-            // THE FIX: Catch BOTH standard Cognito errors AND LocalStack's specific text
+            // Expected: unconfirmed user — handled silently, UI shows verification screen
             if (
                 error.name === "UserNotConfirmedException" ||
-                (error.name === "NotAuthorizedException" && error.message?.includes("UNCONFIRMED"))
+                (error.name === "NotAuthorizedException" && (
+                    error.message?.includes("UNCONFIRMED") ||
+                    error.message?.includes("Invalid status")
+                ))
             ) {
                 return { success: false, needsVerification: true };
             }
 
+            console.error("Login failed:", error);
             Alert.alert("Login Failed", error.message);
             return { success: false };
         } finally {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
     View,
     Text,
@@ -7,9 +7,9 @@ import {
     ActivityIndicator,
     Image,
     Alert,
-    SafeAreaView,
     ScrollView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { useToast } from '@/app/context/ToastContext';
@@ -25,6 +25,8 @@ const COLORS = {
     lightText: '#A0A0A0',
     borderColor: '#333333',
     error: '#EF4444',
+    offWhite: '#F4F4F4',
+    black: '#000000',
 };
 
 interface PublicProfile {
@@ -36,7 +38,74 @@ interface PublicProfile {
     created_at?: string;
 }
 
+interface DailyPostEvent {
+    title: string;
+    start_time: string;
+}
+
+interface DailyPost {
+    post_id: string;
+    user_id: string;
+    post: string;
+    media_url?: string;
+    media_type?: string;
+    events: DailyPostEvent[];
+    created_at: string;
+}
+
 type FriendshipStatus = 'NONE' | 'FRIENDS' | 'PENDING_SENT' | 'PENDING_RECEIVED';
+
+interface ProfileEvent {
+    event_id: string;
+    title: string;
+    description?: string;
+    location: string;
+    start_time: string;
+    event_type: string;
+    created_by: string;
+    created_at: string;
+    viewer_rsvp?: string | null;
+}
+
+function FriendPostCard({ post }: { post: DailyPost }) {
+    return (
+        <View style={styles.postCard}>
+            <View style={styles.postCardHeader}>
+                <Ionicons name="flash" size={14} color={COLORS.purple} />
+                <Text style={styles.postCardLabel}>TODAY'S DISPATCH</Text>
+                <Text style={styles.postCardTime}>
+                    {new Date(post.created_at).toLocaleTimeString('en-US', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                    })}
+                </Text>
+            </View>
+            {post.media_url ? (
+                <Image source={{ uri: post.media_url }} style={styles.postImage} />
+            ) : null}
+            <View style={styles.postBody}>
+                <Text style={styles.postCaption}>{post.post}</Text>
+                {post.events && post.events.length > 0 && (
+                    <View style={styles.eventsSection}>
+                        <Text style={styles.eventsLabel}>EVENTS TODAY</Text>
+                        {post.events.map((ev, idx) => (
+                            <View key={idx} style={styles.eventRow}>
+                                <Ionicons name="flash-outline" size={12} color={COLORS.purple} />
+                                <Text style={styles.eventTitle}>{ev.title.toUpperCase()}</Text>
+                                <Text style={styles.eventTime}>
+                                    {new Date(ev.start_time).toLocaleTimeString('en-US', {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                    })}
+                                </Text>
+                            </View>
+                        ))}
+                    </View>
+                )}
+            </View>
+        </View>
+    );
+}
 
 export default function PublicProfileScreen() {
     const { id } = useLocalSearchParams();
@@ -48,6 +117,10 @@ export default function PublicProfileScreen() {
     const [friendStatus, setFriendStatus] = useState<FriendshipStatus>('NONE');
     const [isLoading, setIsLoading] = useState(true);
     const [isActionLoading, setIsActionLoading] = useState(false);
+    const [friendPost, setFriendPost] = useState<DailyPost | null>(null);
+    const [postLoading, setPostLoading] = useState(false);
+    const [profileEvents, setProfileEvents] = useState<ProfileEvent[]>([]);
+    const [eventsLoading, setEventsLoading] = useState(false);
 
     const targetUserId = Array.isArray(id) ? id[0] : id;
     const isOwnProfile = user?.user_id === targetUserId && !!user?.user_id;
@@ -56,48 +129,72 @@ export default function PublicProfileScreen() {
         loadProfileData();
     }, [targetUserId]);
 
+    const fetchProfileEvents = async (status: FriendshipStatus) => {
+        if ((status !== 'FRIENDS' && !isOwnProfile) || !user?.user_id || !user?.token || !targetUserId) return;
+        setEventsLoading(true);
+        try {
+            const res = await authenticatedFetch(
+                `/event/user-events?creator_id=${targetUserId}&viewer_id=${user.user_id}`,
+                user.token
+            );
+            setProfileEvents(res.items ?? []);
+        } catch {
+            setProfileEvents([]);
+        } finally {
+            setEventsLoading(false);
+        }
+    };
+
+    const fetchFriendPost = async (status: FriendshipStatus) => {
+        if (status !== 'FRIENDS' || !user?.user_id || !user?.token || !targetUserId) return;
+
+        setPostLoading(true);
+        try {
+            const data = await authenticatedFetch(
+                `/dailypost/profile-post?viewer_id=${user.user_id}&target_user_id=${targetUserId}`,
+                user.token
+            );
+            setFriendPost(data.post ?? null);
+        } catch {
+            setFriendPost(null);
+        } finally {
+            setPostLoading(false);
+        }
+    };
+
     const loadProfileData = async () => {
         setIsLoading(true);
         try {
-            console.log('[FRONTEND: Profile] Loading profile for user:', targetUserId);
-
             if (!user?.user_id || !user?.token) {
                 throw new Error('User authentication data not available');
             }
 
-            // Fetch public profile
-            console.log('[FRONTEND: Profile] Fetching profile from API');
             const profileData = await authenticatedFetch(
                 `/user/profile?user_id=${targetUserId}`,
                 user.token
             );
-
-            console.log('[FRONTEND: Profile] Profile data:', JSON.stringify(profileData, null, 2));
             setProfile(profileData);
 
-            // Fetch friendship status (only if viewing someone else's profile)
+            let resolvedStatus: FriendshipStatus = 'NONE';
             if (!isOwnProfile && user?.user_id && targetUserId) {
                 try {
-                    console.log('[FRONTEND: Profile] Fetching friendship status');
                     const statusData = await authenticatedFetch(
                         `/social/status?user_id=${user.user_id}&other_user_id=${targetUserId}`,
                         user.token
                     );
-
-                    console.log('[FRONTEND: Profile] Friendship status:', statusData);
-                    const status = (statusData.status || 'NONE') as FriendshipStatus;
-                    setFriendStatus(status);
-                    console.log('[FRONTEND: Profile] ✓ Status set to:', status);
-                } catch (statusError: any) {
-                    console.warn('[FRONTEND: Profile] Failed to load status, defaulting to NONE:', statusError.message);
-                    // Default to NONE if status fetch fails
+                    resolvedStatus = (statusData.status || 'NONE') as FriendshipStatus;
+                    setFriendStatus(resolvedStatus);
+                } catch {
                     setFriendStatus('NONE');
                 }
-            } else if (isOwnProfile) {
-                console.log('[FRONTEND: Profile] Viewing own profile, skipping status fetch');
             }
+
+            // Fetch friend's daily post and events
+            await Promise.all([
+                fetchFriendPost(resolvedStatus),
+                fetchProfileEvents(resolvedStatus),
+            ]);
         } catch (error: any) {
-            console.error('[FRONTEND: Profile] Load error:', error.message);
             showToast(error.message || 'Failed to load profile', 'error');
         } finally {
             setIsLoading(false);
@@ -109,8 +206,6 @@ export default function PublicProfileScreen() {
 
         setIsActionLoading(true);
         try {
-            console.log('[FRONTEND: Profile] Sending friend request to:', targetUserId);
-
             await authenticatedFetch(
                 `/social/request`,
                 user.token,
@@ -123,17 +218,13 @@ export default function PublicProfileScreen() {
                 }
             );
 
-            console.log('[FRONTEND: Profile] ✓ Friend request sent');
             setFriendStatus('PENDING_SENT');
             showToast('Friend request sent!', 'success');
         } catch (error: any) {
-            // Handle 409 Conflict: Friendship or request already exists
             if (error.message && error.message.includes('409')) {
-                console.warn('[FRONTEND: Profile] Friend request already exists (409), updating UI state');
                 setFriendStatus('PENDING_SENT');
                 showToast('Request already sent!', 'info', 2000);
             } else {
-                console.error('[FRONTEND: Profile] Add friend error:', error.message);
                 showToast(error.message || 'Failed to send friend request', 'error');
             }
         } finally {
@@ -146,8 +237,6 @@ export default function PublicProfileScreen() {
 
         setIsActionLoading(true);
         try {
-            console.log('[FRONTEND: Profile] Cancelling friend request to:', targetUserId);
-
             await authenticatedFetch(
                 `/social/friendship`,
                 user.token,
@@ -160,11 +249,10 @@ export default function PublicProfileScreen() {
                 }
             );
 
-            console.log('[FRONTEND: Profile] ✓ Friend request cancelled');
             setFriendStatus('NONE');
+            setFriendPost(null);
             showToast('Request cancelled', 'success');
         } catch (error: any) {
-            console.error('[FRONTEND: Profile] Cancel request error:', error.message);
             showToast(error.message || 'Failed to cancel request', 'error');
         } finally {
             setIsActionLoading(false);
@@ -176,8 +264,6 @@ export default function PublicProfileScreen() {
 
         setIsActionLoading(true);
         try {
-            console.log('[FRONTEND: Profile] Accepting friend request from:', targetUserId);
-
             await authenticatedFetch(
                 `/social/accept`,
                 user.token,
@@ -190,15 +276,28 @@ export default function PublicProfileScreen() {
                 }
             );
 
-            console.log('[FRONTEND: Profile] ✓ Friend request accepted');
             setFriendStatus('FRIENDS');
             showToast('Friend request accepted!', 'success');
+            // Now that they're friends, try to fetch the post
+            await fetchFriendPost('FRIENDS');
         } catch (error: any) {
-            console.error('[FRONTEND: Profile] Accept request error:', error.message);
             showToast(error.message || 'Failed to accept request', 'error');
         } finally {
             setIsActionLoading(false);
         }
+    };
+
+    const handleEventRsvp = async (eventId: string, response: 'ATTEND' | 'MAYBE') => {
+        if (!user?.user_id || !user?.token) return;
+        setProfileEvents(prev => prev.map(e =>
+            e.event_id === eventId ? { ...e, viewer_rsvp: response } : e
+        ));
+        try {
+            await authenticatedFetch(`/event/rsvp`, user.token, {
+                method: 'POST',
+                body: JSON.stringify({ user_id: user.user_id, event_id: eventId, response }),
+            });
+        } catch {}
     };
 
     const handleRemoveFriend = async () => {
@@ -226,11 +325,10 @@ export default function PublicProfileScreen() {
                                 }
                             );
 
-                            console.log('[FRONTEND: Profile] ✓ Friend removed');
                             setFriendStatus('NONE');
+                            setFriendPost(null);
                             showToast('Friend removed', 'success');
                         } catch (error: any) {
-                            console.error('[FRONTEND: Profile] Remove friend error:', error);
                             showToast(error.message || 'Failed to remove friend', 'error');
                         } finally {
                             setIsActionLoading(false);
@@ -407,6 +505,101 @@ export default function PublicProfileScreen() {
                         </>
                     )}
                 </View>
+
+                {/* Friend's Daily Post — only shown when friends and window is open */}
+                {!isOwnProfile && friendStatus === 'FRIENDS' && (
+                    <View style={styles.postSection}>
+                        <View style={styles.postSectionHeader}>
+                            <Ionicons name="newspaper-outline" size={16} color={COLORS.lightText} />
+                            <Text style={styles.postSectionTitle}>DAILY DISPATCH</Text>
+                        </View>
+
+                        {postLoading ? (
+                            <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
+                        ) : friendPost ? (
+                            <FriendPostCard post={friendPost} />
+                        ) : (
+                            <View style={styles.noPostBox}>
+                                <Ionicons name="time-outline" size={28} color={COLORS.greyText} />
+                                <Text style={styles.noPostText}>NO DISPATCH YET TODAY</Text>
+                                <Text style={styles.noPostSubtext}>
+                                    Posts are visible from 8:30 AM each day.
+                                </Text>
+                            </View>
+                        )}
+                    </View>
+                )}
+
+                {/* Events created by this user */}
+                {(isOwnProfile || friendStatus === 'FRIENDS') && (
+                    <View style={styles.postSection}>
+                        <View style={styles.postSectionHeader}>
+                            <Ionicons name="flash-outline" size={16} color={COLORS.lightText} />
+                            <Text style={styles.postSectionTitle}>LIVE PINGS</Text>
+                        </View>
+                        {eventsLoading ? (
+                            <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
+                        ) : profileEvents.length === 0 ? (
+                            <View style={styles.noPostBox}>
+                                <Ionicons name="flash-outline" size={28} color={COLORS.greyText} />
+                                <Text style={styles.noPostText}>NO ACTIVE PINGS</Text>
+                            </View>
+                        ) : (
+                            profileEvents.map(ev => {
+                                const isAttending = ev.viewer_rsvp === 'ATTEND' || ev.viewer_rsvp === 'MAYBE';
+                                return (
+                                    <View key={ev.event_id} style={styles.eventCard}>
+                                        <View style={[styles.eventCardHeader, { borderBottomColor: COLORS.borderColor }]}>
+                                            <View style={[styles.eventDot, { backgroundColor: ev.event_type === 'SPONTANEOUS' ? COLORS.purple : COLORS.lightText }]} />
+                                            <Text style={styles.eventCardType}>
+                                                {ev.event_type === 'SPONTANEOUS' ? 'LIVE PING // SPONTANEOUS' : 'PING // LONG PLAN'}
+                                            </Text>
+                                        </View>
+                                        <View style={styles.eventCardBody}>
+                                            <Text style={styles.eventCardTitle}>{ev.title.toUpperCase()}</Text>
+                                            {ev.description ? (
+                                                <Text style={styles.eventCardDesc}>{ev.description}</Text>
+                                            ) : null}
+                                            <View style={styles.eventCardMeta}>
+                                                <Ionicons name="location-outline" size={12} color={COLORS.lightText} />
+                                                <Text style={styles.eventCardMetaText}>{ev.location.toUpperCase()}</Text>
+                                                <Text style={[styles.eventCardMetaText, { marginLeft: 10 }]}>
+                                                    {new Date(ev.start_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })} UTC
+                                                    {ev.event_type === 'LONG_PLAN' && ` · ${new Date(ev.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
+                                                </Text>
+                                            </View>
+                                            {!isOwnProfile && (
+                                                isAttending ? (
+                                                    <View style={styles.attendingBadge}>
+                                                        <Ionicons name="checkmark-circle" size={14} color={COLORS.purple} />
+                                                        <Text style={styles.attendingText}>YOU ARE ATTENDING THIS</Text>
+                                                    </View>
+                                                ) : (
+                                                    <View style={styles.eventRsvpRow}>
+                                                        <TouchableOpacity
+                                                            style={styles.eventAttendBtn}
+                                                            onPress={() => handleEventRsvp(ev.event_id, 'ATTEND')}
+                                                        >
+                                                            <Text style={styles.eventAttendText}>ATTEND</Text>
+                                                        </TouchableOpacity>
+                                                        <TouchableOpacity
+                                                            style={styles.eventMaybeBtn}
+                                                            onPress={() => handleEventRsvp(ev.event_id, 'MAYBE')}
+                                                        >
+                                                            <Text style={styles.eventMaybeText}>MAYBE</Text>
+                                                        </TouchableOpacity>
+                                                    </View>
+                                                )
+                                            )}
+                                        </View>
+                                    </View>
+                                );
+                            })
+                        )}
+                    </View>
+                )}
+
+                <View style={{ height: 40 }} />
             </ScrollView>
         </SafeAreaView>
     );
@@ -585,4 +778,152 @@ const styles = StyleSheet.create({
         height: 1,
         backgroundColor: COLORS.borderColor,
     },
+
+    // Daily Post section
+    postSection: {
+        marginHorizontal: 16,
+        marginTop: 8,
+    },
+    postSectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 12,
+    },
+    postSectionTitle: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+    },
+    postCard: {
+        backgroundColor: COLORS.offWhite,
+        borderRadius: 20,
+        overflow: 'hidden',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    postCardHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: '#DDDDDD',
+    },
+    postCardLabel: {
+        flex: 1,
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.greyText,
+        letterSpacing: 1.5,
+    },
+    postCardTime: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: COLORS.lightText,
+    },
+    postImage: {
+        width: '100%',
+        height: 300,
+        resizeMode: 'cover',
+    },
+    postBody: {
+        padding: 16,
+    },
+    postCaption: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: COLORS.black,
+        lineHeight: 24,
+        marginBottom: 12,
+    },
+    eventsSection: {
+        borderTopWidth: 1,
+        borderTopColor: '#DDDDDD',
+        paddingTop: 12,
+        gap: 8,
+    },
+    eventsLabel: {
+        fontSize: 10,
+        fontWeight: '900',
+        color: COLORS.greyText,
+        letterSpacing: 2,
+        marginBottom: 4,
+    },
+    eventRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    eventTitle: {
+        flex: 1,
+        fontSize: 12,
+        fontWeight: '800',
+        color: COLORS.black,
+        letterSpacing: 0.5,
+    },
+    eventTime: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: COLORS.greyText,
+        letterSpacing: 1,
+    },
+    noPostBox: {
+        alignItems: 'center',
+        paddingVertical: 32,
+        gap: 10,
+        backgroundColor: COLORS.surface,
+        borderRadius: 20,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    noPostText: {
+        fontSize: 13,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 1.5,
+    },
+    noPostSubtext: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: COLORS.greyText,
+        textAlign: 'center',
+        paddingHorizontal: 20,
+    },
+
+    eventCard: {
+        backgroundColor: COLORS.surface, borderRadius: 20, overflow: 'hidden',
+        borderWidth: 2, borderColor: COLORS.borderColor, marginBottom: 12,
+    },
+    eventCardHeader: {
+        flexDirection: 'row', alignItems: 'center', gap: 8,
+        paddingHorizontal: 16, paddingVertical: 12,
+        borderBottomWidth: 1, borderBottomColor: COLORS.borderColor,
+    },
+    eventDot: { width: 8, height: 8, borderRadius: 4 },
+    eventCardType: { fontSize: 11, fontWeight: '900', color: COLORS.lightText, letterSpacing: 1.5 },
+    eventCardBody: { padding: 16 },
+    eventCardTitle: { fontSize: 18, fontWeight: '900', color: COLORS.white, letterSpacing: -0.5, marginBottom: 6 },
+    eventCardDesc: { fontSize: 13, fontWeight: '600', color: COLORS.lightText, lineHeight: 18, marginBottom: 10 },
+    eventCardMeta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 16 },
+    eventCardMetaText: { fontSize: 11, fontWeight: '700', color: COLORS.lightText, letterSpacing: 0.5 },
+    attendingBadge: {
+        flexDirection: 'row', alignItems: 'center', gap: 6,
+        backgroundColor: 'rgba(139,44,255,0.12)', borderRadius: 12,
+        paddingVertical: 10, paddingHorizontal: 14,
+    },
+    attendingText: { fontSize: 12, fontWeight: '900', color: COLORS.purple, letterSpacing: 1 },
+    eventRsvpRow: { flexDirection: 'row', gap: 10 },
+    eventAttendBtn: {
+        flex: 1, paddingVertical: 12, borderRadius: 14,
+        backgroundColor: COLORS.purple, alignItems: 'center',
+    },
+    eventAttendText: { fontSize: 12, fontWeight: '900', color: COLORS.white, letterSpacing: 1.5 },
+    eventMaybeBtn: {
+        flex: 1, paddingVertical: 12, borderRadius: 14,
+        borderWidth: 2, borderColor: COLORS.borderColor, alignItems: 'center',
+    },
+    eventMaybeText: { fontSize: 12, fontWeight: '900', color: COLORS.lightText, letterSpacing: 1.5 },
 });

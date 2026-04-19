@@ -99,7 +99,7 @@ export default function ProfileScreen() {
     const [profileData, setProfileData] = useState<any>(null);
     const [profileLoading, setProfileLoading] = useState(false);
 
-    const userId = user?.user_id || '999';
+    const userId = user?.user_id;
     const avatarUri = profileData?.profile_picture_url || user?.profile_picture_url || 'https://i.pravatar.cc/150?img=11';
     const displayName = profileData?.first_name && profileData?.last_name 
         ? `${profileData.first_name} ${profileData.last_name}` 
