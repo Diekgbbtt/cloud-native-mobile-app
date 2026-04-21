@@ -23,6 +23,7 @@ provider "aws" {
   endpoints {
     dynamodb                = "http://localhost:4566"
     apigateway              = "http://localhost:4566"
+    apigatewayv2            = "http://localhost:4566"
     cognitoidentity         = "http://localhost:4566"
     cognitoidentityprovider = "http://localhost:4566"
     ecs                     = "http://localhost:4566"
@@ -31,6 +32,8 @@ provider "aws" {
     lambda                  = "http://localhost:4566"
     iam                     = "http://localhost:4566"
     sts                     = "http://localhost:4566"
+    sqs                     = "http://localhost:4566"
+    cloudwatchevents        = "http://localhost:4566"
   }
 }
 
@@ -215,18 +218,49 @@ module "apigateway" {
   }
 
   # Placeholder for external integration dependencies - set below after google_auth_lambda is declared
-  external_integration_arns        = []
-  external_module_depends_on       = []
+  external_integration_arns  = []
+  external_module_depends_on = []
+}
+
+module "websocket_api" {
+  source     = "../../modules/websocket_api"
+  depends_on = [module.dynamodb]
+
+  connections_table = "Connections"
+  dynamodb_endpoint = "http://host.docker.internal:4566"
+  aws_region        = "eu-west-3"
+}
+
+module "notification_lambdas" {
+  source     = "../../modules/notification_lambdas"
+  depends_on = [module.dynamodb, module.apigateway, module.websocket_api]
+
+  dynamodb_endpoint       = "http://host.docker.internal:4566"
+  sqs_endpoint            = "http://host.docker.internal:4566"
+  aws_region              = "eu-west-3"
+  connections_table       = "Connections"
+  notifications_table     = "Notifications"
+  users_table             = "Users"
+  events_table            = "Events"
+  social_graph_table      = "SocialGraph"
+  rest_api_id             = module.apigateway.rest_api_id
+  root_resource_id        = module.apigateway.root_resource_id
+  cognito_authorizer_id   = module.apigateway.cognito_authorizer_id
+  stage_name              = module.apigateway.dev_stage_name
+  # LocalStack WebSocket clients connect on port 4510 (internal WS server)
+  ws_url                  = "ws://localhost:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
+  # Full path required by LocalStack apigatewaymanagementapi for post_to_connection
+  ws_execute_api_endpoint = "http://host.docker.internal:4566/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
 }
 
 module "google_auth_lambda" {
-  source = "../../modules/google_auth_lambda"
-  depends_on = [module.dynamodb, module.apigateway]  # Ensure Users table and API Gateway exist
+  source     = "../../modules/google_auth_lambda"
+  depends_on = [module.dynamodb, module.apigateway] # Ensure Users table and API Gateway exist
 
   cognito_user_pool_id  = module.cognito.cognito_user_pool_id
   cognito_user_pool_arn = module.cognito.cognito_user_pool_arn
   cognito_client_id     = module.cognito.cognito_client_id
-  google_client_id      = "dev-bypass"  # Use dev bypass for LocalStack testing
+  google_client_id      = "dev-bypass" # Use dev bypass for LocalStack testing
   users_table           = "Users"
   dynamodb_endpoint     = "http://host.docker.internal:4566"
   cognito_endpoint      = "http://host.docker.internal:4566"
@@ -236,13 +270,13 @@ module "google_auth_lambda" {
   stage_name            = module.apigateway.dev_stage_name
 }
 
-# Force API Gateway to redeploy after Google Auth Lambda integration is added.
-# This ensures the /auth/google endpoint is properly registered in the API Gateway stage.
+# Force API Gateway to redeploy after Lambda integrations are added.
 resource "null_resource" "api_gateway_redeploy_trigger" {
-  depends_on = [module.google_auth_lambda]
+  depends_on = [module.google_auth_lambda, module.notification_lambdas]
 
   triggers = {
-    google_auth_lambda_arn = module.google_auth_lambda.lambda_invoke_arn
+    google_auth_lambda_arn        = module.google_auth_lambda.lambda_invoke_arn
+    notification_lambdas_bff_load = module.notification_lambdas.newsletter_queue_url
   }
 
   provisioner "local-exec" {
@@ -333,9 +367,9 @@ module "microservice_feed" {
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE              = "Users"
-    CONTENT_TABLE            = "Content"
-    DAILYPOST_SERVICE_URL    = "http://host.docker.internal:${local.microservices.dailypost.port}"
+    USERS_TABLE           = "Users"
+    CONTENT_TABLE         = "Content"
+    DAILYPOST_SERVICE_URL = "http://host.docker.internal:${local.microservices.dailypost.port}"
   }
 }
 
@@ -356,9 +390,9 @@ module "microservice_newsletter" {
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE              = "Users"
-    SOCIAL_GRAPH_TABLE       = "SocialGraph"
-    DAILYPOST_SERVICE_URL    = "http://host.docker.internal:${local.microservices.dailypost.port}"
+    USERS_TABLE           = "Users"
+    SOCIAL_GRAPH_TABLE    = "SocialGraph"
+    DAILYPOST_SERVICE_URL = "http://host.docker.internal:${local.microservices.dailypost.port}"
   }
 }
 
@@ -373,18 +407,20 @@ module "microservice_event" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME          = local.microservices.event.service_name
-    SERVICE_PORT          = tostring(local.microservices.event.port)
-    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
-    S3_ENDPOINT           = "http://host.docker.internal:4566"
-    AWS_REGION            = "eu-west-3"
-    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
-    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE           = "Users"
-    SOCIAL_GRAPH_TABLE    = "SocialGraph"
-    EVENTS_TABLE          = "Events"
-    EVENT_MEDIA_BUCKET    = module.media_storage.event_media_bucket
-    MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
+    SERVICE_NAME                  = local.microservices.event.service_name
+    SERVICE_PORT                  = tostring(local.microservices.event.port)
+    DYNAMODB_ENDPOINT             = "http://host.docker.internal:4566"
+    S3_ENDPOINT                   = "http://host.docker.internal:4566"
+    AWS_REGION                    = "eu-west-3"
+    AWS_ACCESS_KEY_ID             = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY         = "NO_CREDENTIALS_REQUIRED"
+    USERS_TABLE                   = "Users"
+    SOCIAL_GRAPH_TABLE            = "SocialGraph"
+    EVENTS_TABLE                  = "Events"
+    EVENT_MEDIA_BUCKET            = module.media_storage.event_media_bucket
+    MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
+    EVENTS_NOTIFICATION_QUEUE_URL = module.notification_lambdas.events_notification_queue_url
+    SQS_ENDPOINT                  = "http://host.docker.internal:4566"
   }
 }
 
@@ -421,19 +457,19 @@ module "microservice_dailypost" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME                  = local.microservices.dailypost.service_name
-    SERVICE_PORT                  = tostring(local.microservices.dailypost.port)
-    DYNAMODB_ENDPOINT             = "http://host.docker.internal:4566"
-    S3_ENDPOINT                   = "http://host.docker.internal:4566"
-    AWS_REGION                    = "eu-west-3"
-    AWS_ACCESS_KEY_ID             = "NO_CREDENTIALS_REQUIRED"
-    AWS_SECRET_ACCESS_KEY         = "NO_CREDENTIALS_REQUIRED"
-    DAILY_POSTS_TABLE             = "DailyPosts"
-    DAILYPOST_MEDIA_BUCKET        = module.media_storage.dailypost_media_bucket
-    MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
-    EVENT_SERVICE_URL             = "http://host.docker.internal:${local.microservices.event.port}"
-    SOCIAL_SERVICE_URL            = "http://host.docker.internal:${local.microservices.social.port}"
-    USER_SERVICE_URL              = "http://host.docker.internal:${local.microservices.user.port}"
+    SERVICE_NAME           = local.microservices.dailypost.service_name
+    SERVICE_PORT           = tostring(local.microservices.dailypost.port)
+    DYNAMODB_ENDPOINT      = "http://host.docker.internal:4566"
+    S3_ENDPOINT            = "http://host.docker.internal:4566"
+    AWS_REGION             = "eu-west-3"
+    AWS_ACCESS_KEY_ID      = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY  = "NO_CREDENTIALS_REQUIRED"
+    DAILY_POSTS_TABLE      = "DailyPosts"
+    DAILYPOST_MEDIA_BUCKET = module.media_storage.dailypost_media_bucket
+    MEDIA_PUBLIC_BASE_URL  = module.media_storage.media_public_base_url
+    EVENT_SERVICE_URL      = "http://host.docker.internal:${local.microservices.event.port}"
+    SOCIAL_SERVICE_URL     = "http://host.docker.internal:${local.microservices.social.port}"
+    USER_SERVICE_URL       = "http://host.docker.internal:${local.microservices.user.port}"
   }
 }
 
@@ -526,4 +562,14 @@ output "dailypost_media_bucket" {
 output "dailypost_media_url_pattern" {
   description = "Daily post media URL pattern: <base>/<bucket>/<user_id>/<filename>"
   value       = "${module.media_storage.media_public_base_url}/${module.media_storage.dailypost_media_bucket}/{user_id}/{filename}"
+}
+
+output "ws_api_id" {
+  description = "WebSocket API Gateway ID"
+  value       = module.websocket_api.ws_api_id
+}
+
+output "websocket_url" {
+  description = "WebSocket URL for frontend clients"
+  value       = "ws://localhost:4566/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
 }

@@ -8,6 +8,7 @@ _ddb_kw = dict(
     aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "NO_CREDENTIALS_REQUIRED"),
     aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
 )
+_creds_kw = {k: v for k, v in _ddb_kw.items() if k != "endpoint_url"}
 _dynamodb = boto3.resource("dynamodb", **_ddb_kw)
 _social_graph = _dynamodb.Table(os.environ.get("SOCIAL_GRAPH_TABLE", "SocialGraph"))
 _connections = _dynamodb.Table(os.environ.get("CONNECTIONS_TABLE", "Connections"))
@@ -39,7 +40,7 @@ def _get_device_token(user_id):
 
 
 def _post_to_connection(connection_id, data):
-    client = boto3.client("apigatewaymanagementapi", endpoint_url=_WS_EXECUTE_API_ENDPOINT, **_ddb_kw)
+    client = boto3.client("apigatewaymanagementapi", endpoint_url=_WS_EXECUTE_API_ENDPOINT, **_creds_kw)
     try:
         client.post_to_connection(ConnectionId=connection_id, Data=json.dumps(data).encode())
         return True

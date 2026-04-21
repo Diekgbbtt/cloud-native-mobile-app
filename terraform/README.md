@@ -67,6 +67,8 @@ Reusable infrastructure components live under `modules/`:
 | `media_storage/` | S3 buckets with CORS and public-read policies |
 | `microservices/` | Microservice infrastructure (ECS task + service per domain) |
 | `google_auth_lambda/` | Google OAuth token-exchange Lambda (`POST /auth/google`) and its API Gateway wiring |
+| `websocket_api/` | API Gateway v2 WebSocket API (`bubble-ws`) with `$connect`/`$disconnect`/`$default` routes and `ws_connect_handler` Lambda |
+| `notification_lambdas/` | 6 notification Lambdas, 2 SQS queues, 3 EventBridge rules, and 3 REST API routes (`/bff/load`, `/notification/list`, `/user/device-token`) |
 
 ---
 
@@ -247,18 +249,60 @@ The script does not run `terraform apply` — it must be run after a successful 
 
 **Operational note — API Gateway redeploy**: The `/auth/google` route is activated by `null_resource.api_gateway_redeploy_trigger` in `dev/main.tf`, which runs automatically after `google_auth_lambda` applies. No manual import or targeted apply is needed. If the route is unreachable after apply, run `npm run sync-env` — the sync script also triggers a redeployment.
 
-### 6.4 Module Config Tests (no LocalStack required)
+### 6.4 WebSocket API + Notification Lambdas Test (requires LocalStack running + terraform applied)
 
-Each module has a `.tftest.hcl` file asserting plan-time configuration contracts. Requires Terraform 1.6+.
+An integration test suite that validates the `websocket_api` and `notification_lambdas` modules.
+Run after `terraform apply` has completed in `terraform/environments/dev`.
+
+Tests are executed inline by the `terraform-tester` agent using `docker exec localstack-main awslocal` commands and cover:
+
+| Area | Assertions |
+|---|---|
+| WebSocket API | `bubble-ws` API exists with `WEBSOCKET` protocol and `$request.body.action` route selection; stage `ws` has `auto_deploy=true`; `$connect`/`$disconnect`/`$default` routes wired to integration |
+| ws_connect_handler Lambda | `Active`, runtime `python3.11`, env vars `CONNECTIONS_TABLE`/`DYNAMODB_ENDPOINT` aligned |
+| WS lifecycle | SESSION token seeded → `$connect` writes `CONNECTION#<id>` with `status=ACTIVE` and consumes SESSION → `$disconnect` removes record; `UserConnectionsIndex` GSI returns connection |
+| SQS queues | `newsletter-queue` and `events-notification-queue` exist, `MessageRetentionPeriod=86400`, events queue ARN confirmed |
+| 6 notification Lambdas | All `Active`, runtime `python3.11`, env vars aligned (`CONNECTIONS_TABLE`, `WS_URL`, `WS_EXECUTE_API_ENDPOINT`, table names, queue URLs) |
+| EventBridge rules | 3 rules enabled: `cron(25 8 * * ? *)`, `cron(30 8 * * ? *)`, `rate(5 minutes)`; targets confirmed |
+| SQS ESM | `events-notification-queue` → `event-ping-dispatcher`, `batch_size=10`, `Enabled` |
+| REST API routes | `/bff/load` GET, `/notification/list` GET, `/user/device-token` POST exist with `COGNITO_USER_POOLS` auth |
+| Guard tests | All three new routes return HTTP 401 without Bearer token |
+| DynamoDB GSIs | `Users.SKIndex` (hash=SK, ALL), `Events.CreatorTimeIndex` (hash=creator_id, range=start_time, ALL), `Connections.UserConnectionsIndex` (hash=SK, ALL) |
+| device_token_lambda integration | Direct invocation with `expo_token`+`platform` returns 200 and writes `DEVICE_TOKEN#ios` to Users table |
+| Regression | `/auth/google` and `google_auth` Lambda still present and functional |
+
+**Prerequisites**: LocalStack Pro container named `localstack-main` must be running. See section 1.1.
+
+### 6.5 Module Config Tests (no LocalStack required)
+
+Each module has a `.tftest.hcl` file asserting plan-time configuration contracts.
+
+**Prerequisite**: OpenTofu 1.8 or later. Install via `brew install opentofu` (macOS).
+The `notification_lambdas` module uses `mock_provider` and `mock_resource` blocks
+(available from OpenTofu 1.8 / Terraform 1.7) to mock IAM role ARNs, Lambda ARNs,
+EventBridge rule ARNs, SQS queue ARNs, and the `aws_api_gateway_resource` data
+source — so no live AWS or LocalStack connection is required.
 
 ```bash
-cd terraform/modules/dynamodb   && terraform test
-cd terraform/modules/cognito    && terraform test
-cd terraform/modules/media_storage && terraform test
-cd terraform/modules/apigateway && terraform test
-cd terraform/modules/microservices/user && terraform test
-cd terraform/environments/dev   && terraform test -filter=tests/config_validation.tftest.hcl
+cd terraform/modules/dynamodb              && tofu init && tofu test
+cd terraform/modules/cognito               && tofu init && tofu test
+cd terraform/modules/media_storage         && tofu init && tofu test
+cd terraform/modules/apigateway            && tofu init && tofu test
+cd terraform/modules/microservices/user    && tofu init && tofu test
+cd terraform/modules/notification_lambdas  && tofu init && tofu test
+cd terraform/modules/websocket_api         && tofu init && tofu test
+cd terraform/environments/dev              && tofu test -filter=tests/config_validation.tftest.hcl
 ```
+
+| Module | Test file | Run blocks | Key contracts |
+|---|---|---|---|
+| `dynamodb` | `tests/dynamodb_config.tftest.hcl` | 6 | Table names, PK/SK keys, billing mode, Events GSI |
+| `cognito` | `tests/cognito_config.tftest.hcl` | — | User pool, client, auth flows |
+| `media_storage` | `tests/media_storage_config.tftest.hcl` | — | Bucket names, CORS, public-read policy |
+| `apigateway` | `tests/apigateway_config.tftest.hcl` | 8 | REST API name, stage, Cognito authorizer, route auth, HTTP_PROXY integrations |
+| `microservices/user` | `tests/user_service_config.tftest.hcl` | 6 | FARGATE, awsvpc, CPU 256/memory 512, desired_count |
+| `notification_lambdas` | `tests/notification_lambdas_config.tftest.hcl` | 24 | SQS names/retention, 6 Lambda names/runtime/handler, env var wiring, EventBridge schedules, SQS ESM batch_size, API Gateway auth/integration |
+| `websocket_api` | `tests/websocket_api_config.tftest.hcl` | 10 | API name/protocol/route-selection, stage auto_deploy, AWS_PROXY integration, 3 route keys, Lambda name/runtime/handler, env var wiring, Lambda permission, IAM role name, outputs non-null |
 
 ---
 

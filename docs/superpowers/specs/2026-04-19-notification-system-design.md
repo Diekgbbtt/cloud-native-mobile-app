@@ -542,3 +542,264 @@ sequenceDiagram
 | Connections table cleared on every `terraform apply` | Dev environment | Consistent with existing seed behaviour; open connections invalidated on apply |
 | APNs delivers only the most recent queued notification per app | Platform | Multiple offline notifications may coalesce; Notifications DynamoDB table is the recovery source via `GET /notification/list` |
 | SQS MessageRetentionPeriod = 1 day | Design | Notifications for users offline > 24h are dropped from queues; Notifications table retains the record for manual fetch |
+
+---
+
+## 10. Implementation-Discovered Limitations
+
+These limitations were identified during end-to-end testing against LocalStack and are not apparent from the design alone. They affect both local development and production readiness.
+
+### 10.1 Push Notifications Require a Development Build — Expo Go Is Completely Unsupported
+
+**Scope**: Any environment (LocalStack dev, staging, production)
+
+Since Expo SDK 53, `getExpoPushTokenAsync()` (from `expo-notifications`) is **not available in Expo Go**. This project uses SDK 54. Expo Go cannot receive remote push notifications in any app state — foreground, background, or closed — and cannot generate an `ExpoPushToken`. Attempting to call `getExpoPushTokenAsync()` in Expo Go will fail.
+
+A **development build** is required to use the push path end-to-end. A development build can be created with:
+```bash
+eas build --profile development --platform ios   # or android
+```
+
+This produces an installable `.ipa`/`.apk` that includes your native modules and is registered for APNs/FCM with Expo's shared certificates. It does not require an App Store submission.
+
+**Practical implication**: The push fallback path (`event_ping_dispatcher` → Expo Push API → APNs/FCM → device) is only testable with a development (or production) build installed on a **physical device**. In the Expo Go workflow, only the WebSocket delivery path can be exercised. The push path can be validated in isolation without a device by inspecting the Expo Push API response ticket (`status: ok`) and confirming the `NOTIF#` record in the Notifications DynamoDB table has a `receipt_id`.
+
+---
+
+### 10.2 LocalStack WebSocket Clients Must Connect on Port 4510, Not 4566
+
+**Scope**: LocalStack dev environment only
+
+LocalStack runs its internal WebSocket server on port **4510**, separate from the main HTTP endpoint on port 4566. Connecting to `ws://localhost:4566/_aws/execute-api/<id>/ws` returns HTTP 500 with the error `URL rule '' must start with a slash`.
+
+The `ws_url` variable passed to `notification_query_lambda` (and surfaced to the frontend via `EXPO_PUBLIC_WS_URL`) must use port 4510:
+```
+ws://localhost:4510/_aws/execute-api/<api-id>/ws
+```
+
+This is already correct in `dev/main.tf`. The limitation only matters if debugging manually or writing new integration tests — always connect to port 4510, not 4566.
+
+The `WS_EXECUTE_API_ENDPOINT` env var used internally by Lambdas for `PostToConnection` still uses port 4566 (HTTP, not WS) because it is a management API call, not a WebSocket client connection.
+
+---
+
+### 10.3 LocalStack `PostToConnection` Requires the Full `/_aws/execute-api` Path
+
+**Scope**: LocalStack dev environment only
+
+LocalStack's `apigatewaymanagementapi` client (`boto3.client("apigatewaymanagementapi", endpoint_url=...)`) requires a specific URL format for `PostToConnection` to work. The bare hostname `http://host.docker.internal:4566` is rejected with:
+
+```
+BadRequestException: URL format does not work with 'apigatewaymanagementapi',
+please use either:
+  'http(s)://{api-id}.execute-api.{domain}/{stage}'
+  or 'http(s)://{domain}/_aws/execute-api/{api-id}/{stage}'
+```
+
+The correct value for `WS_EXECUTE_API_ENDPOINT` is:
+```
+http://host.docker.internal:4566/_aws/execute-api/<ws-api-id>/ws
+```
+
+This is already wired in `dev/main.tf`. If the API GW v2 resource is recreated (e.g. after `terraform destroy`), the api-id changes and the endpoint must be updated via a new `terraform apply`.
+
+---
+
+### 10.4 SQS → Lambda Event Source Mapping Has a ~2.5-Minute Polling Delay in LocalStack
+
+**Scope**: LocalStack dev environment only
+
+In real AWS, SQS event source mappings trigger the connected Lambda within ~1 second of a message arriving. In LocalStack Pro, the internal SQS poller has a significantly longer delay — observed at approximately **2–3 minutes** during testing.
+
+This means:
+- `POST /event/create` enqueues a message → `event_ping_dispatcher` will not fire for 2–3 minutes.
+- Integration tests that wait only 10–30 seconds for WebSocket delivery will time out.
+
+**Workaround for testing**: Invoke `event_ping_dispatcher` directly via `awslocal lambda invoke` after creating the event, bypassing the SQS poller entirely:
+
+```bash
+docker exec localstack-main awslocal lambda invoke \
+  --function-name event-ping-dispatcher \
+  --region eu-west-3 \
+  --payload '{"Records":[{"body":"{\"event_id\":\"<id>\",\"creator_user_id\":\"<creator>\"}","messageId":"test","receiptHandle":"test"}]}' \
+  /dev/null
+```
+
+This limitation does not affect production; it is a LocalStack-specific dev constraint.
+
+---
+
+### 10.5 API Gateway Cognito Authorizer Requires IdToken, Not AccessToken
+
+**Scope**: Any environment using Cognito-protected REST routes
+
+The REST API Gateway Cognito authorizer validates the token in the `Authorization: Bearer <token>` header as a **Cognito IdToken**. The AccessToken is a different JWT (different claims, different `token_use` value) and is rejected with HTTP 401.
+
+When calling any protected REST endpoint (including `GET /bff/load`), use:
+```python
+AuthenticationResult["IdToken"]   # correct
+AuthenticationResult["AccessToken"]  # rejected — 401
+```
+
+The IdToken has a 1-hour validity. After expiry, re-authenticate via `initiate_auth` to get a new one.
+
+---
+
+### 10.6 Session Token Has a 60-Second Validity Window
+
+**Scope**: All environments
+
+The PENDING session record written by `notification_query_lambda` to the Connections table has `ttl = now + 60s`. The `ws_connect_handler` rejects tokens whose TTL is in the past.
+
+If more than 60 seconds elapse between the `GET /bff/load` call and the WebSocket `$connect` handshake, the connection is rejected with HTTP 401 ("Token expired"). The frontend must initiate the WebSocket connection promptly after receiving the BFF response.
+
+In slow or throttled dev environments, call `GET /bff/load` immediately before opening the WebSocket — do not cache the session token across page loads or app resumptions.
+
+---
+
+### 10.7 Newsletter Service Integration Is Incomplete
+
+**Scope**: This implementation
+
+The newsletter notification path (newsletter_scheduler → newsletter_dispatcher → WebSocket/push) is fully implemented in `notification_lambdas` but is **not yet wired to the newsletter microservice** (port 3003). The newsletter scheduler queries the Events and SocialGraph tables directly; it does not call the newsletter microservice. There is no integration between the newsletter microservice's existing subscription/selection logic and the new notification flow.
+
+End-to-end testing of newsletter notifications (scheduled delivery at 8:30am) is not yet possible without additional integration work between `newsletter_scheduler` and the newsletter microservice's data model.
+
+---
+
+## 11. Testing Options
+
+This section maps each testable scenario to the environment that can exercise it, given the constraints in section 10.
+
+### 11.1 Test Surface Matrix
+
+| Scenario | iOS Simulator (local) | iPhone + Expo Go | iPhone + dev build | Android emulator |
+|---|---|---|---|---|
+| WebSocket delivery — foreground | ✅ | ❌ no push, no WS (Expo Go limitation) | ✅ | ✅ |
+| WebSocket delivery — background | ❌ app suspended | ❌ | ✅ | ✅ |
+| Push fallback — background | ❌ no APNs on simulator | ❌ Expo Go unsupported (SDK 54) | ✅ physical device only | ✅ emulator supports FCM |
+| Push fallback — closed | ❌ | ❌ | ✅ physical device only | ✅ |
+| NOTIF# persistence + BFF load recovery | ✅ | ❌ | ✅ | ✅ |
+| Newsletter dispatch (scheduled) | ✅ via direct Lambda invoke | ❌ | ✅ | ✅ |
+
+**Current practical scope**: only the iOS Simulator column is available without additional setup. This covers foreground WebSocket delivery and NOTIF# persistence — the core real-time path.
+
+---
+
+### 11.2 Locally Emulated Device — iOS Simulator
+
+**What is testable**: WebSocket delivery in foreground, NOTIF# persistence, BFF load recovery.
+
+**What is not testable**: push fallback path (no APNs on iOS Simulator), background delivery.
+
+#### Environment setup
+
+```bash
+# 1. Start LocalStack and apply infrastructure
+cd terraform/environments/dev
+terraform apply
+
+# 2. Start the app on the simulator
+cd <project root>
+npm run ios   # syncs .env.local then launches on the default booted simulator
+```
+
+The `npm run ios` command re-runs `sync-frontend-env.sh` before launching, which writes the correct `EXPO_PUBLIC_WS_URL` (port 4510) and `EXPO_PUBLIC_BFF_LOAD_URL` to `.env.local`.
+
+#### Two-simulator setup (sender + receiver)
+
+To have two simulator instances — one as the event creator and one as the receiver — boot both simulators before launching:
+
+```bash
+# Boot a second simulator
+xcrun simctl boot "iPhone 16 Pro"
+open -a Simulator
+
+# Start the Expo dev server (serves both simulators from one Metro bundler)
+npm run start
+```
+
+Each simulator connects to the same Metro bundler. Log in with different accounts on each. Because the notification fan-out is driven by `creator_user_id` in the SQS message (not the authenticated caller's token), the simplest alternative is to leave the event creation to the e2e test script rather than a second simulator.
+
+#### Running the foreground notification E2E test
+
+The script `scripts/e2e_notification_foreground.py` exercises the full foreground path without requiring a second simulator instance. Run it **while the app is open in the foreground** on the simulator.
+
+```bash
+# Using npm
+npm run test:notification -- your@email.com
+
+# Or directly
+python3 scripts/e2e_notification_foreground.py your@email.com
+```
+
+`your@email.com` must be the email of the account currently logged in on the simulator (must not be `test.user@example.com`, which the script uses as the event creator).
+
+**What the script does:**
+
+| Step | Action |
+|---|---|
+| 1 | Looks up Cognito sub for `<your-email>` and for the seeded creator (`test.user@example.com`) via `admin_get_user` |
+| 2 | Checks the Connections table for an active WebSocket connection for your user — warns if the app is not connected |
+| 3 | Seeds a bidirectional `FRIENDS` relationship in SocialGraph: `seeded_user ↔ your_user` |
+| 4 | Authenticates as the seeded user (`test.user@example.com`) and obtains an IdToken |
+| 5 | Calls `POST /event/create` with `creator_user_id = seeded_sub` |
+| 6 | Invokes `event_ping_dispatcher` directly via `awslocal lambda invoke` to bypass the ~2–3 min LocalStack SQS polling delay |
+| 7 | Queries the Notifications table and confirms a `NOTIF#` record with `type=EVENT_PING` and `reference_id=<event_id>` was written |
+
+**Expected output (happy path):**
+
+```
+================================================================
+  Foreground Notification E2E Test
+================================================================
+  Receiver (simulator):  your@email.com
+  Creator  (seeded):     test.user@example.com
+
+[1] Resolving Cognito subs...
+  ✅ PASS  receiver sub resolved  (8b365915...)
+  ✅ PASS  creator sub resolved   (8b365915...)
+
+[2] Checking active WebSocket connection for simulator user...
+  ✅ PASS  app has active WebSocket connection  (conn_id=facc46a6)
+
+[3] Seeding bidirectional friendship...
+  ✅ PASS  creator → receiver FRIENDS
+  ✅ PASS  receiver → creator FRIENDS
+
+[4] Authenticating as seeded creator...
+  ✅ PASS  IdToken obtained  (valid for 1h)
+
+[5] Creating event  event_id=e2e-3a4f1b2c
+  ✅ PASS  event created
+
+[6] Invoking event_ping_dispatcher directly...
+  ✅ PASS  Lambda invoked (StatusCode 200)
+
+[7] Checking Notifications table...
+  ✅ PASS  NOTIF# record written  (1 record(s) for e2e-3a4f1b2c)
+  ✅ PASS  type is EVENT_PING
+
+================================================================
+  ✅ PASS — EVENT_PING dispatched to active WebSocket connection
+            Check the app: a notification badge or in-app alert
+            should have appeared.
+================================================================
+```
+
+**Outcome signals:**
+- `✅ PASS` — WebSocket was connected at dispatch time; notification delivered in real-time; confirm visually in the app.
+- `⚠ PARTIAL` — No active WebSocket connection was found (app not on home screen or BFF not yet loaded); `NOTIF#` was still written and will appear on next BFF load (pull to refresh).
+- `❌ FAIL` — A step failed; check per-step output for root cause.
+
+**Idempotency**: the script is safe to run multiple times. Each run generates a unique `event_id` (`e2e-<8 hex chars>`). The friendship records are upserted (idempotent `put_item`), so re-running does not create duplicate rows.
+
+---
+
+### 11.3 Physical Device (Future)
+
+When a development build is available on a physical iOS device or Android emulator:
+
+- **Foreground**: same as simulator — WebSocket delivery tested by running the script while the app is in the foreground.
+- **Background / closed**: terminate the app, run the script (or wait for SQS polling to deliver the event); the push fallback path fires, Expo Push API delivers via APNs/FCM, and the notification appears in the OS notification center.
+- **`npm run device`**: re-syncs `.env.local` with the host's LAN IP (`FRONTEND_HOST=$(ipconfig getifaddr en0)`) so all API and WebSocket URLs resolve correctly from the physical device on the same network. Run this instead of `npm run start` when testing on a physical device.
