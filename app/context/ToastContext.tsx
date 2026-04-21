@@ -9,7 +9,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
-export type ToastType = 'success' | 'error' | 'info' | 'warning';
+export type ToastType = 'success' | 'error' | 'info' | 'warning' | 'notification';
 
 interface ToastMessage {
     id: string;
@@ -53,6 +53,8 @@ function getColorForType(type: ToastType) {
             return COLORS.warning;
         case 'info':
             return COLORS.info;
+        case 'notification':
+            return COLORS.purple;
         default:
             return COLORS.purple;
     }
@@ -68,6 +70,8 @@ function getIconForType(type: ToastType) {
             return 'alert-circle';
         case 'info':
             return 'information-circle';
+        case 'notification':
+            return 'notifications';
         default:
             return 'information-circle';
     }

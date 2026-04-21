@@ -1,13 +1,29 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { withLayoutContext, useRouter } from "expo-router";
 import { createMaterialTopTabNavigator, MaterialTopTabBarProps } from "@react-navigation/material-top-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { BubbleColors, DesignSystem } from '@/constants/theme';
+import { useNotifications } from '@/app/context/NotificationContext';
+import { useToast } from '@/app/context/ToastContext';
+import { formatNotificationMessage } from '@/app/notifications/notificationTypes';
 
 const { Navigator } = createMaterialTopTabNavigator();
 export const MaterialTopTabs = withLayoutContext(Navigator);
+
+function NotificationBridge() {
+    const { latestWsMessage, clearLatestMessage } = useNotifications();
+    const { showToast } = useToast();
+
+    useEffect(() => {
+        if (!latestWsMessage) return;
+        showToast(formatNotificationMessage(latestWsMessage.type), 'notification');
+        clearLatestMessage();
+    }, [latestWsMessage, showToast, clearLatestMessage]);
+
+    return null;
+}
 
 const COLORS = {
     background: BubbleColors.background,
@@ -84,6 +100,7 @@ function CustomPillTabBar({ state, descriptors, navigation }: MaterialTopTabBarP
 export default function TabLayout() {
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: COLORS.background }}>
+            <NotificationBridge />
             <MaterialTopTabs
                 tabBar={(props) => <CustomPillTabBar {...props} />}
                 screenOptions={{ swipeEnabled: true }}

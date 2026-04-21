@@ -82,6 +82,8 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_device_token_lambda.py` | Device token Lambda (`terraform/modules/notification_lambdas/lambda/device_token_lambda/handler.py`) |
 | `test_newsletter_scheduler.py` | Newsletter scheduler Lambda (`terraform/modules/notification_lambdas/lambda/newsletter_scheduler/handler.py`) |
 | `test_event_ping_dispatcher.py` | Event ping dispatcher Lambda (`terraform/modules/notification_lambdas/lambda/event_ping_dispatcher/handler.py`) |
+| `test_newsletter_dispatcher.py` | Newsletter dispatcher Lambda (`terraform/modules/notification_lambdas/lambda/newsletter_dispatcher/handler.py`) |
+| `test_push_receipt_checker.py` | Push receipt checker Lambda (`terraform/modules/notification_lambdas/lambda/push_receipt_checker/handler.py`) |
 
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
 
@@ -284,6 +286,58 @@ pytest test_event_ping_dispatcher.py -v
 - If no WebSocket connection and no device token are found, the notification record is still written (without `receipt_id`).
 - A per-friend exception (e.g. Expo API down) must not abort fan-out for remaining friends — each friend dispatch is independently wrapped in try/except.
 - The handler always returns `{"statusCode": 200}`.
+- `_creds_kw` must not contain `endpoint_url` — `_post_to_connection` passes `endpoint_url=_WS_EXECUTE_API_ENDPOINT` as a named arg; a duplicate kwarg would silently drop all NOTIF# writes (regression guard: `test_creds_kw_excludes_endpoint_url`).
+
+---
+
+#### Newsletter dispatcher Lambda tests (`test_newsletter_dispatcher.py`)
+
+`test_newsletter_dispatcher.py` tests the Lambda at `terraform/modules/notification_lambdas/lambda/newsletter_dispatcher/handler.py` directly (not via FastAPI). It is triggered by EventBridge at 8:30am UTC daily and drains the newsletter SQS queue.
+
+Run only the Lambda tests:
+
+```bash
+pytest test_newsletter_dispatcher.py -v
+```
+
+**Behaviour contracts established by the tests:**
+
+- An empty queue returns `{"statusCode": 200}` immediately (no-op).
+- The queue is fully drained in a loop: `receive_message` is called repeatedly until `Messages` is `[]`.
+- For each message, the body is parsed as JSON. `user_id` and `newsletter_items` are expected fields.
+- **WebSocket delivery**: `Connections` table is queried via `UserConnectionsIndex` GSI (`SK=USER#{user_id}`, `FilterExpression status=ACTIVE`). If at least one active connection exists, `_post_to_connection` is called with the first connection ID.
+- **Expo push fallback**: If no active WebSocket connection is found, the `Users` table is checked for `PK=USER#{user_id}`, `SK=DEVICE_TOKEN#ios`. If an Expo token is found, a push is sent; the returned ticket ID is stored as `receipt_id`.
+- A `GoneException` (410) from `_post_to_connection` is swallowed gracefully — does not abort dispatch.
+- If `_send_push` raises any exception, the error is silently caught; the notification is still written without `receipt_id`.
+- A Notification record is always written regardless of delivery outcome: `PK=USER#{user_id}`, `SK=NOTIF#{ts_ms}`, `type=NEWSLETTER`, `reference_id=NEWSLETTER#{ts_ms}`. `receipt_id` and `delivery_verified=False` are added only when a push ticket was obtained.
+- A malformed JSON body is silently skipped but the message is still deleted from the queue.
+- A message with a missing `user_id` key is silently skipped; remaining messages in the same batch continue to be processed.
+- An empty `newsletter_items` list is valid; the notification record is still written.
+- Per-message exceptions must not abort processing of subsequent messages in the batch.
+- The handler always returns `{"statusCode": 200}`.
+
+---
+
+#### Push receipt checker Lambda tests (`test_push_receipt_checker.py`)
+
+`test_push_receipt_checker.py` tests the Lambda at `terraform/modules/notification_lambdas/lambda/push_receipt_checker/handler.py` directly (not via FastAPI). It is triggered by EventBridge on a 5-minute schedule and verifies Expo push delivery receipts.
+
+Run only the Lambda tests:
+
+```bash
+pytest test_push_receipt_checker.py -v
+```
+
+**Behaviour contracts established by the tests:**
+
+- If the Notifications table has no items with `receipt_id` set or all items already have `delivery_verified=True`, the handler returns `{"statusCode": 200}` immediately without calling the Expo API.
+- Items where `delivery_verified=True` are excluded from the pending scan — the Expo API is never called for already-verified receipts.
+- For `"ok"` receipts returned by Expo: the corresponding Notifications item is updated with `delivery_verified=True`.
+- For `"error"` receipts returned by Expo: a re-enqueue message `{"event_id": item.reference_id, "target_friend_id": <user_id>}` is sent to `EVENTS_QUEUE_URL`; the user_id is the `PK` with the `USER#` prefix stripped.
+- Receipt IDs returned by Expo that do not correspond to any pending item are silently skipped — no crash, returns `{"statusCode": 200}`.
+- If the Expo HTTP call raises any exception (network error, timeout, etc.), the handler returns `{"statusCode": 500}`.
+- Mixed batches (some `"ok"`, some `"error"`) are handled correctly: ok receipts are marked verified and error receipts are re-enqueued in the same invocation.
+- `EVENTS_QUEUE_URL` env var controls the SQS queue used for re-enqueueing failures (mapped to `events-notification-queue` in the test environment).
 
 ---
 

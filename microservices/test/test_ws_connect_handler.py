@@ -33,16 +33,24 @@ os.environ.pop("DYNAMODB_ENDPOINT", None)
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture()
-def ws_handler():
-    """Import handler inside the moto mock context so module-level boto3 binds to mock."""
-    if HANDLER_DIR not in sys.path:
-        sys.path.insert(0, HANDLER_DIR)
+def _load_handler(handler_dir):
+    import importlib.util
     for mod in list(sys.modules):
         if mod == "handler":
             del sys.modules[mod]
-    import handler as h
-    return h
+    spec = importlib.util.spec_from_file_location("handler", os.path.join(handler_dir, "handler.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["handler"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def ws_handler():
+    """Import handler inside the moto mock context so module-level boto3 binds to mock."""
+    yield _load_handler(HANDLER_DIR)
+    if "handler" in sys.modules:
+        del sys.modules["handler"]
 
 
 @pytest.fixture()

@@ -4,12 +4,15 @@
   "version": "1.0.0",
   "scripts": {
     "sync-env": "bash scripts/sync-frontend-env.sh",
+    "sync-env:device": "FRONTEND_HOST=$(ipconfig getifaddr en0) bash scripts/sync-frontend-env.sh",
     "start": "npm run sync-env && expo start",
+    "device": "npm run sync-env:device && expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "npm run sync-env && expo run:android",
     "ios": "npm run sync-env && expo run:ios",
     "web": "npm run sync-env && expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test:notification": "python3 scripts/e2e_notification_foreground.py"
   },
   "dependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.1014.0",
@@ -33,6 +36,7 @@
     "expo-linear-gradient": "^55.0.8",
     "expo-linking": "~8.0.11",
     "expo-location": "~19.0.8",
+    "expo-notifications": "~0.32.16",
     "expo-router": "~6.0.23",
     "expo-splash-screen": "~31.0.13",
     "expo-status-bar": "~3.0.9",

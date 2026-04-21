@@ -1,5 +1,7 @@
 import uuid
 from datetime import datetime, timedelta, timezone
+import json
+import logging
 from urllib.parse import quote
 
 from boto3.dynamodb.conditions import Attr, Key
@@ -11,11 +13,14 @@ from dynamo import (
     users_table,
     social_graph_table,
     s3,
+    sqs_client,
     event_media_bucket,
     media_public_base_url,
+    events_notification_queue_url,
 )
 
 MAX_EVENTS_PER_DAY = 5
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------
@@ -40,6 +45,10 @@ class RSVPRequest(BaseModel):
 class DeleteEventRequest(BaseModel):
     user_id: str
     event_id: str
+    scope: str
+    start_time: str
+    creator_user_id: str
+    cover_image_url: str | None = None
 
 
 class EventMediaUploadUrlRequest(BaseModel):
@@ -91,6 +100,21 @@ def _count_user_events_in_window(user_id: str, window_start: datetime) -> int:
         )
     )
     return len(resp.get("Items", []))
+@router.post("/create")
+def create_event(req: EventCreateRequest):
+    """
+    Create an event with basic metadata.
+    PK = EVENT#<event_id>
+    SK = METADATA
+    """
+    item = {
+        "PK": f"EVENT#{req.event_id}",
+        "SK": "METADATA",
+        "event_scope": req.scope,
+        "start_time": req.start_time,
+        "created_by": req.creator_user_id,
+        "cover_image_url": _normalize_media_url(req.cover_image_url),
+    }
 
 
 def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool:
@@ -159,6 +183,19 @@ def create_ping(req: PingCreateRequest):
         "created_at": created_at,
     }
     events_table.put_item(Item=item)
+
+    # Publish notification to SQS — failure must never break the HTTP response
+    try:
+        if events_notification_queue_url:
+            sqs_client.send_message(
+                QueueUrl=events_notification_queue_url,
+                MessageBody=json.dumps(
+                    {"event_id": req.event_id, "creator_user_id": req.creator_user_id}
+                ),
+            )
+    except Exception:
+        logger.exception("Failed to publish event notification to SQS")
+
     return item
 
 

@@ -144,3 +144,17 @@ The Create Event screen shows a live quota bar (`X / 5 EVENTS REMAINING TODAY`) 
 - Coffee at Blue Bottle — SPONTANEOUS, by alice
 - Lunchtime run — SPONTANEOUS, by bob
 - Evening drinks — LONG_PLAN (until 22:00 UTC), by alice
+
+## Notification system
+
+The app includes a minimal in-memory notification system with three components:
+
+- **`app/context/NotificationContext.tsx`** — on mount (when the user is authenticated), calls `GET EXPO_PUBLIC_BFF_LOAD_URL` to retrieve `ws_url`, `session_token`, and an initial `notifications` array. Exposes `notifications` and `latestWsMessage` to consumers via `useNotifications()`. Provider is mounted inside `AuthProvider` in `app/_layout.tsx`.
+- **`app/hooks/useWebSocket.ts`** — connects to the WebSocket at `ws_url`, immediately sends `{action: "connect", token: session_token}` on open to promote the session from PENDING to ACTIVE. Exposes `latestMessage` (latest inbound JSON message).
+- **`app/hooks/usePushNotifications.ts`** — requests push notification permissions, obtains the Expo push token, and registers it with the backend via `POST /user/device-token`. Permission denial is handled gracefully (null token, no crash). Requires a physical device for a real Expo push token; simulator returns null.
+
+**Env vars required (added to `.env.local` by `terraform apply`):**
+- `EXPO_PUBLIC_BFF_LOAD_URL` — full URL to the BFF load endpoint (e.g. `http://localhost:4566/_aws/execute-api/<id>/api/bff/load`)
+- `EXPO_PUBLIC_WS_URL` — WebSocket URL for real-time notifications (e.g. `ws://localhost:4566/...`)
+
+**More one the notification system at docs/superpowers/specs/2026-04-19-notification-system-design.md**

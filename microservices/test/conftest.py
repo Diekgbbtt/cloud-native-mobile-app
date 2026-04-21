@@ -17,7 +17,7 @@ from moto import mock_aws
 # ---------------------------------------------------------------------------
 
 # Remove endpoint overrides so os.getenv returns None → boto uses default (moto)
-for _key in ("DYNAMODB_ENDPOINT", "S3_ENDPOINT"):
+for _key in ("DYNAMODB_ENDPOINT", "S3_ENDPOINT", "SQS_ENDPOINT"):
     os.environ.pop(_key, None)
 
 os.environ.update(
@@ -33,9 +33,17 @@ os.environ.update(
         "CHAT_TABLE": "Chat",
         "CONTENT_TABLE": "Content",
         "EVENTS_TABLE": "Events",
+        "CONNECTIONS_TABLE": "Connections",
+        "NOTIFICATIONS_TABLE": "Notifications",
         "USER_MEDIA_BUCKET": "user-media",
         "EVENT_MEDIA_BUCKET": "event-media",
         "MEDIA_PUBLIC_BASE_URL": "http://localhost:4566",
+        "WS_URL": "ws://test",
+        "WS_EXECUTE_API_ENDPOINT": "",
+        # Queue URLs are set dynamically inside aws_mocks after queues are created
+        "EVENTS_NOTIFICATION_QUEUE_URL": "",
+        "NEWSLETTER_QUEUE_URL": "",
+        "EVENTS_QUEUE_URL": "",
     }
 )
 
@@ -70,10 +78,91 @@ def aws_mocks():
         region = "eu-west-3"
         dynamodb = boto3.resource("dynamodb", region_name=region)
         s3 = boto3.client("s3", region_name=region)
+        sqs = boto3.client("sqs", region_name=region)
 
-        # Create tables
-        for table_name in ("Users", "SocialGraph", "Chat", "Content", "Events"):
+        # Simple PK/SK tables (no GSIs needed)
+        for table_name in ("SocialGraph", "Chat", "Content"):
             _create_table(dynamodb, table_name)
+
+        # Users table with SKIndex GSI
+        dynamodb.create_table(
+            TableName="Users",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "SKIndex",
+                    "KeySchema": [{"AttributeName": "SK", "KeyType": "HASH"}],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+
+        # Events table with CreatorTimeIndex and EventScopeStartIndex GSIs
+        dynamodb.create_table(
+            TableName="Events",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+                {"AttributeName": "creator_id", "AttributeType": "S"},
+                {"AttributeName": "start_time", "AttributeType": "S"},
+                {"AttributeName": "event_scope", "AttributeType": "S"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "CreatorTimeIndex",
+                    "KeySchema": [
+                        {"AttributeName": "creator_id", "KeyType": "HASH"},
+                        {"AttributeName": "start_time", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                },
+                {
+                    "IndexName": "EventScopeStartIndex",
+                    "KeySchema": [
+                        {"AttributeName": "event_scope", "KeyType": "HASH"},
+                        {"AttributeName": "start_time", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                },
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+
+        # Connections table with UserConnectionsIndex GSI + TTL
+        dynamodb.create_table(
+            TableName="Connections",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "UserConnectionsIndex",
+                    "KeySchema": [{"AttributeName": "SK", "KeyType": "HASH"}],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+
+        # Notifications table (plain PK/SK)
+        _create_table(dynamodb, "Notifications")
 
         # Create S3 buckets
         for bucket in ("user-media", "event-media"):
@@ -81,6 +170,19 @@ def aws_mocks():
                 Bucket=bucket,
                 CreateBucketConfiguration={"LocationConstraint": region},
             )
+
+        # Create SQS queues and inject URLs into environment
+        newsletter_queue = sqs.create_queue(
+            QueueName="newsletter-queue",
+            Attributes={"MessageRetentionPeriod": "86400"},
+        )
+        events_queue = sqs.create_queue(
+            QueueName="events-notification-queue",
+            Attributes={"MessageRetentionPeriod": "86400"},
+        )
+        os.environ["NEWSLETTER_QUEUE_URL"] = newsletter_queue["QueueUrl"]
+        os.environ["EVENTS_NOTIFICATION_QUEUE_URL"] = events_queue["QueueUrl"]
+        os.environ["EVENTS_QUEUE_URL"] = events_queue["QueueUrl"]
 
         yield
 

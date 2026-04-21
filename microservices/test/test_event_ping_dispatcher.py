@@ -4,15 +4,23 @@ from botocore.exceptions import ClientError
 
 HANDLER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../terraform/modules/notification_lambdas/lambda/event_ping_dispatcher"))
 
-@pytest.fixture()
-def epd_handler():
-    if HANDLER_DIR not in sys.path:
-        sys.path.insert(0, HANDLER_DIR)
+def _load_handler(handler_dir):
+    import importlib.util
     for mod in list(sys.modules):
         if mod == "handler":
             del sys.modules[mod]
-    import handler as h
-    return h
+    spec = importlib.util.spec_from_file_location("handler", os.path.join(handler_dir, "handler.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["handler"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def epd_handler():
+    yield _load_handler(HANDLER_DIR)
+    if "handler" in sys.modules:
+        del sys.modules["handler"]
 
 @pytest.fixture()
 def social_graph():
@@ -93,6 +101,11 @@ class TestEventPingDispatcher:
     def test_bad_record_body_does_not_crash(self, epd_handler):
         result = epd_handler.lambda_handler({"Records": [{"body": "not json"}]}, {})
         assert result["statusCode"] == 200
+
+    def test_creds_kw_excludes_endpoint_url(self, epd_handler):
+        # _creds_kw is passed as **kwargs alongside endpoint_url= in post_to_connection;
+        # if endpoint_url were present it would raise TypeError at runtime.
+        assert "endpoint_url" not in epd_handler._creds_kw
 
     def test_push_failure_does_not_abort_remaining_friends(self, epd_handler, social_graph, users, notifications):
         _seed_friend(social_graph, "creator5", "fa")

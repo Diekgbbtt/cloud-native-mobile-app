@@ -43,12 +43,15 @@ The system is implemented using the following DynamoDB tables:
 - Chat
 - DailyPosts
 - Notifications
+- Connections
 
 Each table stores **multiple entity types** using structured PK/SK prefixes.
 
 ---
 
 ### Users Table
+
+**GSIs**: `SKIndex` — hash_key=`SK`, projection=ALL. Enables reverse lookups by sort key (e.g. find all `PROFILE` items, or all items with a given SK prefix across partitions).
 
 #### Key Schema
 
@@ -166,6 +169,10 @@ SK = MEDIA#{timestamp}
 ---
 
 ### Events Table
+
+**GSIs**:
+- `EventScopeStartIndex` — hash_key=`event_scope`, range_key=`start_time`, projection=ALL. Supports geo/time discovery queries.
+- `CreatorTimeIndex` — hash_key=`creator_id`, range_key=`start_time`, projection=ALL. Supports fetching events created by a specific user in chronological order.
 
 #### Event Metadata
 
@@ -310,6 +317,31 @@ SK = NOTIF#{timestamp}
 
 ---
 
+### Connections Table
+
+Stores active WebSocket connection records written by the `ws_connect_handler` Lambda on `$connect`. Records expire automatically via DynamoDB TTL on the `ttl` attribute.
+
+**GSIs**: `UserConnectionsIndex` — hash_key=`SK`, projection=ALL. Enables the notification dispatcher to look up all active connections for a given user by querying `SK = USER#{user_id}`.
+
+#### Key Schema
+
+```
+PK = CONNECTION#{connection_id}
+SK = USER#{user_id}
+```
+
+#### Example Item
+
+```json
+{
+  "PK": "CONNECTION#abc123",
+  "SK": "USER#456",
+  "ttl": 1770000000
+}
+```
+
+---
+
 ## 2. Deploying the Database (Local Development)
 
 The DynamoDB schema is provisioned using **Terraform** and deployed locally using **LocalStack**, which emulates AWS services.
@@ -357,6 +389,7 @@ Terraform will create the following DynamoDB tables inside the LocalStack enviro
 - Chat
 - DailyPosts
 - Notifications
+- Connections
 
 These tables implement the NoSQL schema described in this document and provide the persistence layer for the social media platform.
 
@@ -378,4 +411,4 @@ cd terraform/modules/dynamodb
 terraform test
 ```
 
-**Covered assertions**: all 7 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Notifications`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on the Events table with `event_scope`/`start_time` keys and `ALL` projection, no GSI on any other table.
+**Covered assertions**: all 8 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Notifications`, `Connections`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on Events (`event_scope`/`start_time`, ALL projection), `CreatorTimeIndex` GSI on Events (`creator_id`/`start_time`, ALL projection), `SKIndex` GSI on Users (`SK`, ALL projection), `UserConnectionsIndex` GSI on Connections (`SK`, ALL projection), TTL enabled on Connections.
