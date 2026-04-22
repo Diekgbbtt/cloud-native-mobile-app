@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
+import LocationGate from '@/components/LocationGate';
 
 const COLORS = {
     background: '#000000',
@@ -130,230 +131,232 @@ export default function CreateEventScreen() {
     };
 
     return (
-        <View style={styles.container}>
-            <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <LocationGate>
+            <View style={styles.container}>
+                <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
 
-                {/* Header */}
-                <View style={styles.header}>
-                    <TouchableOpacity onPress={() => router.back()} style={styles.closeButton}>
-                        <Ionicons name="close" size={32} color={COLORS.white} />
-                    </TouchableOpacity>
-                </View>
-
-                <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-
-                    {/* Title */}
-                    <View style={styles.titleSection}>
-                        <Text style={styles.title}>LIVE /</Text>
-                        <Text style={styles.titleHighlight}>PING</Text>
-                        <Text style={styles.subtitle}>REQUEST A GATHERING.</Text>
-                    </View>
-
-                    {/* Daily quota bar */}
-                    {dailyLoading ? (
-                        <ActivityIndicator color={COLORS.purple} style={{ marginBottom: 24 }} />
-                    ) : (
-                        <View style={[styles.quotaBar, isLocked && styles.quotaBarLocked]}>
-                            <View style={[styles.quotaDot, { backgroundColor: dotColor(pingRemaining) }]} />
-                            <Text style={[styles.quotaText, isLocked && { color: COLORS.danger }]}>
-                                {isLocked
-                                    ? `DAILY LIMIT REACHED — ${MAX_EVENTS_PER_DAY}/${MAX_EVENTS_PER_DAY} EVENTS USED`
-                                    : `${pingRemaining} / ${MAX_EVENTS_PER_DAY} EVENTS REMAINING TODAY`}
-                            </Text>
-                        </View>
-                    )}
-
-                    {/* Locked state */}
-                    {isLocked && (
-                        <View style={styles.lockedBox}>
-                            <Ionicons name="lock-closed" size={36} color={COLORS.danger} style={{ marginBottom: 12 }} />
-                            <Text style={styles.lockedTitle}>LIMIT REACHED</Text>
-                            <Text style={styles.lockedSubtitle}>
-                                YOU'VE USED ALL {MAX_EVENTS_PER_DAY} EVENT SLOTS FOR TODAY.{'\n'}
-                                RESETS AT 8:30 AM UTC.
-                            </Text>
-                        </View>
-                    )}
-
-                    {/* Type selector — hidden when locked */}
-                    {!isLocked && (
-                        <>
-                            <Text style={styles.label}>TYPE</Text>
-                            <View style={styles.typeRow}>
-                                <TouchableOpacity
-                                    style={[styles.typeBubble, eventType === 'SPONTANEOUS' && styles.typeBubbleActive]}
-                                    onPress={() => setEventType('SPONTANEOUS')}
-                                    activeOpacity={0.7}
-                                >
-                                    <Ionicons
-                                        name="flash"
-                                        size={16}
-                                        color={eventType === 'SPONTANEOUS' ? COLORS.white : COLORS.lightText}
-                                        style={{ marginRight: 6 }}
-                                    />
-                                    <Text style={[styles.typeBubbleText, eventType === 'SPONTANEOUS' && styles.typeBubbleTextActive]}>
-                                        SPONTANEOUS
-                                    </Text>
-                                </TouchableOpacity>
-
-                                <TouchableOpacity
-                                    style={[styles.typeBubble, eventType === 'LONG_PLAN' && styles.typeBubbleActive]}
-                                    onPress={() => setEventType('LONG_PLAN')}
-                                    activeOpacity={0.7}
-                                >
-                                    <Ionicons
-                                        name="calendar"
-                                        size={16}
-                                        color={eventType === 'LONG_PLAN' ? COLORS.white : COLORS.lightText}
-                                        style={{ marginRight: 6 }}
-                                    />
-                                    <Text style={[styles.typeBubbleText, eventType === 'LONG_PLAN' && styles.typeBubbleTextActive]}>
-                                        LONG PLAN
-                                    </Text>
-                                </TouchableOpacity>
-                            </View>
-
-                            {eventType === 'SPONTANEOUS' && (
-                                <View style={styles.infoBox}>
-                                    <Ionicons name="flash" size={14} color={COLORS.purple} />
-                                    <Text style={styles.infoText}>
-                                        Spontaneous pings notify your circle immediately and are for today only.
-                                    </Text>
-                                </View>
-                            )}
-                            {eventType === 'LONG_PLAN' && (
-                                <View style={styles.infoBox}>
-                                    <Ionicons name="calendar-outline" size={14} color={COLORS.purple} />
-                                    <Text style={styles.infoText}>
-                                        Long plans become visible to your friends at 8:30 AM on the event day and stay up until the event starts.
-                                    </Text>
-                                </View>
-                            )}
-
-                            {/* Fields */}
-                            {eventType && (
-                                <View style={styles.formSection}>
-
-                                    {/* Title */}
-                                    <View style={styles.fieldGroup}>
-                                        <View style={styles.labelRow}>
-                                            <Text style={styles.label}>TITLE</Text>
-                                            <Text style={[
-                                                styles.charCount,
-                                                title.length > MAX_TITLE_CHARS && styles.charCountOver,
-                                            ]}>
-                                                {title.length}/{MAX_TITLE_CHARS}
-                                            </Text>
-                                        </View>
-                                        <TextInput
-                                            style={[styles.input, title.length > MAX_TITLE_CHARS && styles.inputError]}
-                                            placeholder="E.G. COFFEE, DRINKS, RUN"
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={title}
-                                            onChangeText={setTitle}
-                                            maxLength={MAX_TITLE_CHARS + 5}
-                                            autoCapitalize="characters"
-                                        />
-                                    </View>
-
-                                    {/* Description */}
-                                    <View style={styles.fieldGroup}>
-                                        <View style={styles.labelRow}>
-                                            <Text style={styles.label}>WHAT ARE WE DOING?</Text>
-                                            <Text style={[
-                                                styles.charCount,
-                                                descWords > MAX_DESC_WORDS && styles.charCountOver,
-                                            ]}>
-                                                {descWords}/{MAX_DESC_WORDS} words
-                                            </Text>
-                                        </View>
-                                        <TextInput
-                                            style={[styles.textArea, !descOk && styles.inputError]}
-                                            placeholder="DESCRIBE WHAT'S HAPPENING..."
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={description}
-                                            onChangeText={setDescription}
-                                            multiline
-                                            numberOfLines={3}
-                                            textAlignVertical="top"
-                                        />
-                                    </View>
-
-                                    {/* Location */}
-                                    <View style={styles.fieldGroup}>
-                                        <Text style={styles.label}>LOCATION</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            placeholder="WHERE ARE WE MEETING?"
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={location}
-                                            onChangeText={setLocation}
-                                        />
-                                    </View>
-
-                                    {/* Date — long-plan only */}
-                                    {eventType === 'LONG_PLAN' && (
-                                        <View style={styles.fieldGroup}>
-                                            <Text style={styles.label}>DATE (YYYY-MM-DD)</Text>
-                                            <TextInput
-                                                style={styles.input}
-                                                placeholder="E.G. 2026-05-20"
-                                                placeholderTextColor={COLORS.greyText}
-                                                value={date}
-                                                onChangeText={setDate}
-                                                keyboardType="numbers-and-punctuation"
-                                                maxLength={10}
-                                            />
-                                        </View>
-                                    )}
-
-                                    {/* Time */}
-                                    <View style={styles.fieldGroup}>
-                                        <Text style={styles.label}>
-                                            {eventType === 'SPONTANEOUS' ? 'WHEN TODAY? (HH:MM UTC)' : 'TIME (HH:MM UTC)'}
-                                        </Text>
-                                        <TextInput
-                                            style={[styles.input, { width: 140 }]}
-                                            placeholder="E.G. 14:30"
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={time}
-                                            onChangeText={setTime}
-                                            keyboardType="numbers-and-punctuation"
-                                            maxLength={5}
-                                        />
-                                    </View>
-
-                                </View>
-                            )}
-                        </>
-                    )}
-
-                </ScrollView>
-
-                {/* Footer */}
-                {!isLocked && (
-                    <View style={styles.footer}>
-                        <TouchableOpacity
-                            style={[styles.submitButton, (!isReady || submitting) && styles.submitButtonDisabled]}
-                            onPress={handleSubmit}
-                            disabled={!isReady || submitting}
-                        >
-                            {submitting ? (
-                                <ActivityIndicator color={COLORS.background} />
-                            ) : (
-                                <>
-                                    <Ionicons name="flash" size={18} color={COLORS.background} style={{ marginRight: 8 }} />
-                                    <Text style={styles.submitButtonText}>
-                                        {eventType === 'SPONTANEOUS' ? 'SEND PING' : 'SCHEDULE EVENT'}
-                                    </Text>
-                                </>
-                            )}
+                    {/* Header */}
+                    <View style={styles.header}>
+                        <TouchableOpacity onPress={() => router.back()} style={styles.closeButton}>
+                            <Ionicons name="close" size={32} color={COLORS.white} />
                         </TouchableOpacity>
                     </View>
-                )}
 
-            </KeyboardAvoidingView>
-        </View>
+                    <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+
+                        {/* Title */}
+                        <View style={styles.titleSection}>
+                            <Text style={styles.title}>LIVE /</Text>
+                            <Text style={styles.titleHighlight}>PING</Text>
+                            <Text style={styles.subtitle}>REQUEST A GATHERING.</Text>
+                        </View>
+
+                        {/* Daily quota bar */}
+                        {dailyLoading ? (
+                            <ActivityIndicator color={COLORS.purple} style={{ marginBottom: 24 }} />
+                        ) : (
+                            <View style={[styles.quotaBar, isLocked && styles.quotaBarLocked]}>
+                                <View style={[styles.quotaDot, { backgroundColor: dotColor(pingRemaining) }]} />
+                                <Text style={[styles.quotaText, isLocked && { color: COLORS.danger }]}>
+                                    {isLocked
+                                        ? `DAILY LIMIT REACHED — ${MAX_EVENTS_PER_DAY}/${MAX_EVENTS_PER_DAY} EVENTS USED`
+                                        : `${pingRemaining} / ${MAX_EVENTS_PER_DAY} EVENTS REMAINING TODAY`}
+                                </Text>
+                            </View>
+                        )}
+
+                        {/* Locked state */}
+                        {isLocked && (
+                            <View style={styles.lockedBox}>
+                                <Ionicons name="lock-closed" size={36} color={COLORS.danger} style={{ marginBottom: 12 }} />
+                                <Text style={styles.lockedTitle}>LIMIT REACHED</Text>
+                                <Text style={styles.lockedSubtitle}>
+                                    YOU'VE USED ALL {MAX_EVENTS_PER_DAY} EVENT SLOTS FOR TODAY.{'\n'}
+                                    RESETS AT 8:30 AM UTC.
+                                </Text>
+                            </View>
+                        )}
+
+                        {/* Type selector — hidden when locked */}
+                        {!isLocked && (
+                            <>
+                                <Text style={styles.label}>TYPE</Text>
+                                <View style={styles.typeRow}>
+                                    <TouchableOpacity
+                                        style={[styles.typeBubble, eventType === 'SPONTANEOUS' && styles.typeBubbleActive]}
+                                        onPress={() => setEventType('SPONTANEOUS')}
+                                        activeOpacity={0.7}
+                                    >
+                                        <Ionicons
+                                            name="flash"
+                                            size={16}
+                                            color={eventType === 'SPONTANEOUS' ? COLORS.white : COLORS.lightText}
+                                            style={{ marginRight: 6 }}
+                                        />
+                                        <Text style={[styles.typeBubbleText, eventType === 'SPONTANEOUS' && styles.typeBubbleTextActive]}>
+                                            SPONTANEOUS
+                                        </Text>
+                                    </TouchableOpacity>
+
+                                    <TouchableOpacity
+                                        style={[styles.typeBubble, eventType === 'LONG_PLAN' && styles.typeBubbleActive]}
+                                        onPress={() => setEventType('LONG_PLAN')}
+                                        activeOpacity={0.7}
+                                    >
+                                        <Ionicons
+                                            name="calendar"
+                                            size={16}
+                                            color={eventType === 'LONG_PLAN' ? COLORS.white : COLORS.lightText}
+                                            style={{ marginRight: 6 }}
+                                        />
+                                        <Text style={[styles.typeBubbleText, eventType === 'LONG_PLAN' && styles.typeBubbleTextActive]}>
+                                            LONG PLAN
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+
+                                {eventType === 'SPONTANEOUS' && (
+                                    <View style={styles.infoBox}>
+                                        <Ionicons name="flash" size={14} color={COLORS.purple} />
+                                        <Text style={styles.infoText}>
+                                            Spontaneous pings notify your circle immediately and are for today only.
+                                        </Text>
+                                    </View>
+                                )}
+                                {eventType === 'LONG_PLAN' && (
+                                    <View style={styles.infoBox}>
+                                        <Ionicons name="calendar-outline" size={14} color={COLORS.purple} />
+                                        <Text style={styles.infoText}>
+                                            Long plans become visible to your friends at 8:30 AM on the event day and stay up until the event starts.
+                                        </Text>
+                                    </View>
+                                )}
+
+                                {/* Fields */}
+                                {eventType && (
+                                    <View style={styles.formSection}>
+
+                                        {/* Title */}
+                                        <View style={styles.fieldGroup}>
+                                            <View style={styles.labelRow}>
+                                                <Text style={styles.label}>TITLE</Text>
+                                                <Text style={[
+                                                    styles.charCount,
+                                                    title.length > MAX_TITLE_CHARS && styles.charCountOver,
+                                                ]}>
+                                                    {title.length}/{MAX_TITLE_CHARS}
+                                                </Text>
+                                            </View>
+                                            <TextInput
+                                                style={[styles.input, title.length > MAX_TITLE_CHARS && styles.inputError]}
+                                                placeholder="E.G. COFFEE, DRINKS, RUN"
+                                                placeholderTextColor={COLORS.greyText}
+                                                value={title}
+                                                onChangeText={setTitle}
+                                                maxLength={MAX_TITLE_CHARS + 5}
+                                                autoCapitalize="characters"
+                                            />
+                                        </View>
+
+                                        {/* Description */}
+                                        <View style={styles.fieldGroup}>
+                                            <View style={styles.labelRow}>
+                                                <Text style={styles.label}>WHAT ARE WE DOING?</Text>
+                                                <Text style={[
+                                                    styles.charCount,
+                                                    descWords > MAX_DESC_WORDS && styles.charCountOver,
+                                                ]}>
+                                                    {descWords}/{MAX_DESC_WORDS} words
+                                                </Text>
+                                            </View>
+                                            <TextInput
+                                                style={[styles.textArea, !descOk && styles.inputError]}
+                                                placeholder="DESCRIBE WHAT'S HAPPENING..."
+                                                placeholderTextColor={COLORS.greyText}
+                                                value={description}
+                                                onChangeText={setDescription}
+                                                multiline
+                                                numberOfLines={3}
+                                                textAlignVertical="top"
+                                            />
+                                        </View>
+
+                                        {/* Location */}
+                                        <View style={styles.fieldGroup}>
+                                            <Text style={styles.label}>LOCATION</Text>
+                                            <TextInput
+                                                style={styles.input}
+                                                placeholder="WHERE ARE WE MEETING?"
+                                                placeholderTextColor={COLORS.greyText}
+                                                value={location}
+                                                onChangeText={setLocation}
+                                            />
+                                        </View>
+
+                                        {/* Date — long-plan only */}
+                                        {eventType === 'LONG_PLAN' && (
+                                            <View style={styles.fieldGroup}>
+                                                <Text style={styles.label}>DATE (YYYY-MM-DD)</Text>
+                                                <TextInput
+                                                    style={styles.input}
+                                                    placeholder="E.G. 2026-05-20"
+                                                    placeholderTextColor={COLORS.greyText}
+                                                    value={date}
+                                                    onChangeText={setDate}
+                                                    keyboardType="numbers-and-punctuation"
+                                                    maxLength={10}
+                                                />
+                                            </View>
+                                        )}
+
+                                        {/* Time */}
+                                        <View style={styles.fieldGroup}>
+                                            <Text style={styles.label}>
+                                                {eventType === 'SPONTANEOUS' ? 'WHEN TODAY? (HH:MM UTC)' : 'TIME (HH:MM UTC)'}
+                                            </Text>
+                                            <TextInput
+                                                style={[styles.input, { width: 140 }]}
+                                                placeholder="E.G. 14:30"
+                                                placeholderTextColor={COLORS.greyText}
+                                                value={time}
+                                                onChangeText={setTime}
+                                                keyboardType="numbers-and-punctuation"
+                                                maxLength={5}
+                                            />
+                                        </View>
+
+                                    </View>
+                                )}
+                            </>
+                        )}
+
+                    </ScrollView>
+
+                    {/* Footer */}
+                    {!isLocked && (
+                        <View style={styles.footer}>
+                            <TouchableOpacity
+                                style={[styles.submitButton, (!isReady || submitting) && styles.submitButtonDisabled]}
+                                onPress={handleSubmit}
+                                disabled={!isReady || submitting}
+                            >
+                                {submitting ? (
+                                    <ActivityIndicator color={COLORS.background} />
+                                ) : (
+                                    <>
+                                        <Ionicons name="flash" size={18} color={COLORS.background} style={{ marginRight: 8 }} />
+                                        <Text style={styles.submitButtonText}>
+                                            {eventType === 'SPONTANEOUS' ? 'SEND PING' : 'SCHEDULE EVENT'}
+                                        </Text>
+                                    </>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    )}
+
+                </KeyboardAvoidingView>
+            </View>
+        </LocationGate>
     );
 }
 

@@ -11,7 +11,9 @@ import {
     KeyboardAvoidingView,
     Platform,
     Alert,
+    Switch,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -40,6 +42,7 @@ interface EditableProfile {
     profilePictureUrl: string | null;
     imageChanged: boolean;
     newImageUri: string | null;
+    isPublic: boolean;
 }
 
 export default function EditProfileScreen() {
@@ -56,6 +59,7 @@ export default function EditProfileScreen() {
         profilePictureUrl: user?.profile_picture_url || null,
         imageChanged: false,
         newImageUri: null,
+        isPublic: (user as any)?.is_public || false,
     });
 
     const [saving, setSaving] = useState(false);
@@ -67,6 +71,7 @@ export default function EditProfileScreen() {
         profile.lastName !== (user?.last_name || '') ||
         profile.bio !== ((user as any)?.bio || '') ||
         profile.eventDiscoveryRadiusKm !== ((user as any)?.event_discovery_radius_km || 20) ||
+        profile.isPublic !== ((user as any)?.is_public || false) ||
         profile.imageChanged;
 
     // Handle image picker
@@ -187,6 +192,10 @@ export default function EditProfileScreen() {
                 patchPayload.event_discovery_radius_km = profile.eventDiscoveryRadiusKm;
             }
 
+            if (profile.isPublic !== ((user as any)?.is_public || false)) {
+                patchPayload.is_public = profile.isPublic;
+            }
+
             // Upload image if changed
             let finalProfilePictureUrl = null;
             if (profile.imageChanged && profile.newImageUri) {
@@ -221,6 +230,7 @@ export default function EditProfileScreen() {
             if (profile.eventDiscoveryRadiusKm) {
                 (contextUpdates as any).event_discovery_radius_km = profile.eventDiscoveryRadiusKm;
             }
+            (contextUpdates as any).is_public = profile.isPublic;
             if (finalProfilePictureUrl) {
                 contextUpdates.profile_picture_url = finalProfilePictureUrl;
             }
@@ -259,23 +269,25 @@ export default function EditProfileScreen() {
     const displayAvatarUri = profile.newImageUri || profile.profilePictureUrl || 'https://i.pravatar.cc/150?img=11';
 
     return (
-        <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.container}
-        >
-            <ScrollView
-                style={styles.scrollView}
-                contentContainerStyle={styles.scrollContent}
-                showsVerticalScrollIndicator={false}
+        <SafeAreaView style={{ flex: 1, backgroundColor: COLORS.background }} edges={['top', 'left', 'right']}>
+            {/* ---- FIXED HEADER ---- */}
+            <View style={[styles.header, { zIndex: 10 }]}>
+                <TouchableOpacity onPress={handleCancel} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                    <Ionicons name="chevron-back" size={28} color={COLORS.white} />
+                </TouchableOpacity>
+                <Text style={styles.headerTitle}>EDIT PROFILE</Text>
+                <View style={{ width: 28 }} />
+            </View>
+
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={{ flex: 1 }}
             >
-                {/* ---- HEADER ---- */}
-                <View style={styles.header}>
-                    <TouchableOpacity onPress={handleCancel}>
-                        <Ionicons name="chevron-back" size={28} color={COLORS.white} />
-                    </TouchableOpacity>
-                    <Text style={styles.headerTitle}>EDIT PROFILE</Text>
-                    <View style={{ width: 28 }} />
-                </View>
+                <ScrollView
+                    style={styles.scrollView}
+                    contentContainerStyle={styles.scrollContent}
+                    showsVerticalScrollIndicator={false}
+                >
 
                 {/* ---- AVATAR SECTION ---- */}
                 <View style={styles.avatarSection}>
@@ -370,6 +382,21 @@ export default function EditProfileScreen() {
                         </View>
                         <Text style={styles.hint}>Search radius for nearby events (1-500 km)</Text>
                     </View>
+
+                    {/* Public Profile Toggle */}
+                    <View style={styles.privacySection}>
+                        <View style={styles.privacyContent}>
+                            <Text style={styles.label}>PUBLIC PROFILE</Text>
+                            <Text style={styles.privacySubtitle}>Allow non-friends to see your daily posts</Text>
+                        </View>
+                        <Switch
+                            value={profile.isPublic}
+                            onValueChange={(value) => setProfile(prev => ({ ...prev, isPublic: value }))}
+                            trackColor={{ false: COLORS.greyText, true: COLORS.purple }}
+                            thumbColor={profile.isPublic ? COLORS.white : COLORS.lightText}
+                            disabled={saving}
+                        />
+                    </View>
                 </View>
 
                 {/* ---- ACTION BUTTONS ---- */}
@@ -402,8 +429,9 @@ export default function EditProfileScreen() {
                 </View>
 
                 <View style={{ height: 40 }} />
-            </ScrollView>
-        </KeyboardAvoidingView>
+                </ScrollView>
+            </KeyboardAvoidingView>
+        </SafeAreaView>
     );
 }
 
@@ -416,17 +444,19 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     scrollContent: {
-        paddingHorizontal: 20,
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 20,
     },
 
     header: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingVertical: 20,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
         borderBottomWidth: 2,
         borderBottomColor: COLORS.borderColor,
-        marginTop: 8,
     },
     headerTitle: {
         fontSize: 20,
@@ -542,6 +572,29 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         letterSpacing: 0.5,
         marginTop: 6,
+    },
+
+    privacySection: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderRadius: 16,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        backgroundColor: COLORS.cardDark,
+        marginTop: 24,
+    },
+    privacyContent: {
+        flex: 1,
+    },
+    privacySubtitle: {
+        color: COLORS.lightText,
+        fontSize: 11,
+        fontWeight: '600',
+        letterSpacing: 0.3,
+        marginTop: 4,
     },
 
     actionButtons: {

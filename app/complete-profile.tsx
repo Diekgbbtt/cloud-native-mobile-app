@@ -14,7 +14,6 @@ import {
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import * as Location from 'expo-location';
 import { useAuth } from '@/app/context/AuthContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 
@@ -91,6 +90,8 @@ export default function CompleteProfileScreen() {
         const asset = result.assets[0];
         setIsUploadingPhoto(true);
         try {
+            console.log('[COMPLETE_PROFILE] Step 1: Requesting presigned URL from backend');
+            
             const uploadUrlResponse = await authenticatedFetch(
                 '/user/media/profile-upload-url',
                 user.token,
@@ -104,20 +105,42 @@ export default function CompleteProfileScreen() {
                 }
             );
 
+            console.log('[COMPLETE_PROFILE] Step 2: Got presigned URL response:', uploadUrlResponse);
+            
+            if (!uploadUrlResponse?.upload_url) {
+                throw new Error('No upload_url in response from backend');
+            }
+
             const { upload_url, public_url } = uploadUrlResponse;
 
+            console.log('[COMPLETE_PROFILE] Step 3: Fetching image blob from URI:', asset.uri);
+            
             const imageResponse = await fetch(asset.uri);
+            if (!imageResponse.ok) {
+                throw new Error(`Failed to fetch image: ${imageResponse.status}`);
+            }
+            
             const imageBlob = await imageResponse.blob();
+            console.log('[COMPLETE_PROFILE] Step 4: Image blob size:', imageBlob.size, 'bytes');
 
-            await fetch(upload_url, {
+            console.log('[COMPLETE_PROFILE] Step 5: Uploading to S3 presigned URL');
+            
+            const s3Response = await fetch(upload_url, {
                 method: 'PUT',
                 body: imageBlob,
                 headers: { 'Content-Type': 'image/jpeg' },
             });
 
+            if (!s3Response.ok) {
+                throw new Error(`S3 upload failed: ${s3Response.status} ${s3Response.statusText}`);
+            }
+
+            console.log('[COMPLETE_PROFILE] Step 6: ✓ Upload successful');
+            
             setProfilePictureUri(asset.uri);
             setProfilePicturePublicUrl(public_url);
         } catch (error: any) {
+            console.error('[COMPLETE_PROFILE] Upload error:', error);
             Alert.alert('Upload Failed', error.message || 'Could not upload photo. You can continue without one.');
         } finally {
             setIsUploadingPhoto(false);
@@ -133,20 +156,6 @@ export default function CompleteProfileScreen() {
                 throw new Error('User authentication data not available');
             }
 
-            const { status } = await Location.requestForegroundPermissionsAsync();
-            if (status !== 'granted') {
-                Alert.alert(
-                    'Location Required',
-                    'Location access is required to complete registration. Your account setup has been cancelled.'
-                );
-                router.replace('/welcome');
-                return;
-            }
-
-            const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-            const location_lat = loc.coords.latitude;
-            const location_lon = loc.coords.longitude;
-
             if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
                 router.push({
                     pathname: '/subscription',
@@ -155,8 +164,8 @@ export default function CompleteProfileScreen() {
                         username,
                         account_type: accountType,
                         visibility: visibility.toLowerCase(),
-                        location_lat: String(location_lat),
-                        location_lon: String(location_lon),
+                        location_lat: null,
+                        location_lon: null,
                         ...(profilePicturePublicUrl ? { profile_picture_url: profilePicturePublicUrl } : {}),
                         role: accountType,
                     },
@@ -169,12 +178,11 @@ export default function CompleteProfileScreen() {
                 username,
                 account_type: accountType,
                 visibility: visibility.toLowerCase(),
-                location_lat,
-                location_lon,
+                location_lat: null,
+                location_lon: null,
             };
-            if (profilePicturePublicUrl) {
-                body.profile_picture_url = profilePicturePublicUrl;
-            }
+            
+            if (profilePicturePublicUrl) body.profile_picture_url = profilePicturePublicUrl;
 
             await authenticatedFetch('/user/complete-registration', user.token, {
                 method: 'POST',

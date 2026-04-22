@@ -5,7 +5,6 @@ import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import * as ImagePicker from 'expo-image-picker';
-import * as Location from 'expo-location';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -43,8 +42,6 @@ export default function SignUpScreen() {
     const [visibility, setVisibility] = useState<'private' | 'public'>('private');
     const [image, setImage] = useState<string | null>(null);
     const [accountType, setAccountType] = useState('NORMAL');
-    const [locationGranted, setLocationGranted] = useState(false);
-    const [locationError, setLocationError] = useState('');
 
     const pickImage = async () => {
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -56,34 +53,6 @@ export default function SignUpScreen() {
 
         if (!result.canceled) {
             setImage(result.assets[0].uri);
-        }
-    };
-
-    const requestLocationPermission = async () => {
-        setLocationError('');
-
-        const { status } = await Location.requestForegroundPermissionsAsync();
-
-        if (status !== 'granted') {
-            setLocationGranted(false);
-            setLocationError('LOCATION PERMISSION REQUIRED.');
-            return false;
-        }
-
-        try {
-            const location = await Location.getCurrentPositionAsync({
-                accuracy: Location.Accuracy.High,
-            });
-
-            console.log("📍 LOCATION:", location.coords);
-
-            setLocationGranted(true);
-            return location.coords;
-
-        } catch (err) {
-            console.log("❌ LOCATION ERROR:", err);
-            setLocationError('FAILED TO GET LOCATION.');
-            return false;
         }
     };
 
@@ -116,13 +85,7 @@ export default function SignUpScreen() {
             return;
         }
 
-        const hasLocation = await requestLocationPermission();
-        if (!hasLocation) {
-            setError('Location permission is required.');
-            return;
-        };
-
-        const location = await Location.getCurrentPositionAsync({});
+        const locationCoords = await requestLocationPermission();
 
         if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
                 console.log("Redirecting to Subscription...");
@@ -137,8 +100,8 @@ export default function SignUpScreen() {
                         password,
                         firstName,
                         surname,
-                        lat: location.coords.latitude,
-                        lon: location.coords.longitude
+                        lat: locationCoords?.latitude ?? null,
+                        lon: locationCoords?.longitude ?? null,
                     }
                 });
 
@@ -151,8 +114,8 @@ export default function SignUpScreen() {
                     firstName,
                     surname,
                     accountType: 'NORMAL',
-                    lat: location.coords.latitude,
-                    lon: location.coords.longitude
+                    lat: locationCoords?.latitude ?? null,
+                    lon: locationCoords?.longitude ?? null,
                 });
                 router.replace('/login');
             } catch (err: any) {

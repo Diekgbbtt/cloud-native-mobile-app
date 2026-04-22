@@ -76,16 +76,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const payload = decodeJwtPayload(token);
             const sub = payload.sub as string;
 
-            // Check if a profile already exists for this user
+            // Ensure profile exists for Cognito user (creates DISABLED stub if needed)
             let is_new_user = false;
             try {
-                const profileRes = await fetch(
-                    `${getApiBaseUrl()}/user/profile?user_id=${sub}`,
-                    { headers: { Authorization: `Bearer ${token}` } }
+                const ensureRes = await fetch(
+                    `${getApiBaseUrl()}/user/ensure-profile?user_id=${sub}&email=${encodeURIComponent(usernameOrEmail)}`,
+                    { 
+                        method: 'POST',
+                        headers: { Authorization: `Bearer ${token}` }
+                    }
                 );
-                is_new_user = !profileRes.ok; // 404 → no profile yet
-            } catch {
-                // If the check fails, assume existing user and let them in
+                const ensureData = await ensureRes.json();
+                is_new_user = ensureData.is_new_user || false;
+            } catch (e) {
+                // If profile initialization fails, check if profile exists
+                try {
+                    const profileRes = await fetch(
+                        `${getApiBaseUrl()}/user/profile?user_id=${sub}`,
+                        { headers: { Authorization: `Bearer ${token}` } }
+                    );
+                    is_new_user = !profileRes.ok;
+                } catch {
+                    is_new_user = true; // Assume new user if check fails
+                }
             }
 
             setUser({
