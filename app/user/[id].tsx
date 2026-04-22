@@ -14,6 +14,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { useToast } from '@/app/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
+import PostLockOverlay from '@/components/PostLockOverlay';
 import { Ionicons } from '@expo/vector-icons';
 
 const COLORS = {
@@ -119,15 +120,22 @@ export default function PublicProfileScreen() {
     const [isActionLoading, setIsActionLoading] = useState(false);
     const [friendPost, setFriendPost] = useState<DailyPost | null>(null);
     const [postLoading, setPostLoading] = useState(false);
+    const [isPrivate, setIsPrivate] = useState(false);
     const [profileEvents, setProfileEvents] = useState<ProfileEvent[]>([]);
     const [eventsLoading, setEventsLoading] = useState(false);
+    const [hasCurrentUserPostedToday, setHasCurrentUserPostedToday] = useState(false);
 
     const targetUserId = Array.isArray(id) ? id[0] : id;
     const isOwnProfile = user?.user_id === targetUserId && !!user?.user_id;
+    const hasPostedToday = hasCurrentUserPostedToday || Boolean((user as any)?.has_posted_today);
 
     useEffect(() => {
         loadProfileData();
     }, [targetUserId]);
+
+    useEffect(() => {
+        console.log('[FRONTEND] hasPostedToday:', hasPostedToday);
+    }, [hasPostedToday]);
 
     const fetchProfileEvents = async (status: FriendshipStatus) => {
         if ((status !== 'FRIENDS' && !isOwnProfile) || !user?.user_id || !user?.token || !targetUserId) return;
@@ -145,18 +153,47 @@ export default function PublicProfileScreen() {
         }
     };
 
-    const fetchFriendPost = async (status: FriendshipStatus) => {
-        if (status !== 'FRIENDS' || !user?.user_id || !user?.token || !targetUserId) return;
+    const checkCurrentUserPostedToday = async () => {
+        if (!user?.user_id || !user?.token) return;
+        try {
+            const data = await authenticatedFetch(
+                `/dailypost/posts?user_id=${user.user_id}`,
+                user.token
+            );
+            // Check if user has posted (any active posts)
+            const hasPosted = (data.items ?? []).length > 0;
+            setHasCurrentUserPostedToday(hasPosted);
+        } catch {
+            setHasCurrentUserPostedToday(false);
+        }
+    };
+
+    const fetchFriendPost = async () => {
+        if (!user?.user_id || !user?.token || !targetUserId) return;
 
         setPostLoading(true);
+        setIsPrivate(false);
         try {
             const data = await authenticatedFetch(
                 `/dailypost/profile-post?viewer_id=${user.user_id}&target_user_id=${targetUserId}`,
                 user.token
             );
             setFriendPost(data.post ?? null);
-        } catch {
-            setFriendPost(null);
+        } catch (error: any) {
+            const msg = String(error?.message || '');
+            const lowerMsg = msg.toLowerCase();
+
+            if (msg.includes('Missing Authentication Token')) {
+                console.error('[CRITICAL] Route missing in API Gateway for profile-post');
+                setIsPrivate(false);
+                setFriendPost(null);
+            } else if (msg.includes('403') && lowerMsg.includes('private')) {
+                setIsPrivate(true);
+                setFriendPost(null);
+            } else {
+                setIsPrivate(false);
+                setFriendPost(null);
+            }
         } finally {
             setPostLoading(false);
         }
@@ -190,9 +227,11 @@ export default function PublicProfileScreen() {
             }
 
             // Fetch friend's daily post and events
+            // Note: fetchFriendPost() now works for all friend statuses (tries to fetch, handles 403 if private)
             await Promise.all([
-                fetchFriendPost(resolvedStatus),
+                fetchFriendPost(),
                 fetchProfileEvents(resolvedStatus),
+                checkCurrentUserPostedToday(),
             ]);
         } catch (error: any) {
             showToast(error.message || 'Failed to load profile', 'error');
@@ -277,6 +316,7 @@ export default function PublicProfileScreen() {
             );
 
             setFriendStatus('FRIENDS');
+            setIsPrivate(false);
             showToast('Friend request accepted!', 'success');
             // Now that they're friends, try to fetch the post
             await fetchFriendPost('FRIENDS');
@@ -506,8 +546,8 @@ export default function PublicProfileScreen() {
                     )}
                 </View>
 
-                {/* Friend's Daily Post — only shown when friends and window is open */}
-                {!isOwnProfile && friendStatus === 'FRIENDS' && (
+                {/* Friend's Daily Post — show for any public profile or when friends */}
+                {!isOwnProfile && (
                     <View style={styles.postSection}>
                         <View style={styles.postSectionHeader}>
                             <Ionicons name="newspaper-outline" size={16} color={COLORS.lightText} />
@@ -516,16 +556,30 @@ export default function PublicProfileScreen() {
 
                         {postLoading ? (
                             <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
-                        ) : friendPost ? (
-                            <FriendPostCard post={friendPost} />
-                        ) : (
-                            <View style={styles.noPostBox}>
-                                <Ionicons name="time-outline" size={28} color={COLORS.greyText} />
-                                <Text style={styles.noPostText}>NO DISPATCH YET TODAY</Text>
-                                <Text style={styles.noPostSubtext}>
-                                    Posts are visible from 8:30 AM each day.
+                        ) : isPrivate ? (
+                            // STATE 1: Private Account - show lock card
+                            <View style={styles.privateAccountCard}>
+                                <Ionicons name="lock-closed" size={40} color={COLORS.lightText} />
+                                <Text style={styles.privateAccountTitle}>This Account is Private</Text>
+                                <Text style={styles.privateAccountMessage}>
+                                    Add them as a friend to see their daily posts.
                                 </Text>
                             </View>
+                        ) : (
+                            // STATE 2 & 3: Public Account or Friend - no post message, or post with post-to-unlock blur
+                            friendPost ? (
+                                <PostLockOverlay isLocked={!hasPostedToday}>
+                                    <FriendPostCard post={friendPost} />
+                                </PostLockOverlay>
+                            ) : (
+                                <View style={styles.noPostBox}>
+                                    <Ionicons name="time-outline" size={28} color={COLORS.greyText} />
+                                    <Text style={styles.noPostText}>NO DISPATCH YET TODAY</Text>
+                                    <Text style={styles.noPostSubtext}>
+                                        Check back later for their daily dispatch.
+                                    </Text>
+                                </View>
+                            )
                         )}
                     </View>
                 )}
@@ -926,4 +980,31 @@ const styles = StyleSheet.create({
         borderWidth: 2, borderColor: COLORS.borderColor, alignItems: 'center',
     },
     eventMaybeText: { fontSize: 12, fontWeight: '900', color: COLORS.lightText, letterSpacing: 1.5 },
+
+    privateAccountCard: {
+        backgroundColor: COLORS.surface,
+        borderRadius: 20,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderStyle: 'dashed',
+        padding: 32,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginHorizontal: 12,
+        marginBottom: 24,
+        gap: 12,
+    },
+    privateAccountTitle: {
+        fontSize: 18,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 0.5,
+    },
+    privateAccountMessage: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: COLORS.greyText,
+        textAlign: 'center',
+        lineHeight: 18,
+    },
 });

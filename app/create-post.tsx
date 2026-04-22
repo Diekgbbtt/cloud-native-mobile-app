@@ -116,7 +116,7 @@ function FriendRow({
 // ---------------------------------------------------------------------------
 export default function CreatePostScreen() {
     const router = useRouter();
-    const { user } = useAuth();
+    const { user, updateUser } = useAuth();
     const { height: screenHeight } = useWindowDimensions();
     const userId = user?.user_id;
 
@@ -291,6 +291,10 @@ export default function CreatePostScreen() {
             }
             const postData = await res.json();
             const postId = postData.post_id;
+
+            // Sync global state immediately so other screens can unlock without waiting for a refetch.
+            updateUser({ has_posted_today: true });
+            setAlreadyPosted(true);
 
             // Step 2: share with selected + random fill
             const selected = Array.from(selectedFriends);
