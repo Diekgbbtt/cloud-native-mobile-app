@@ -312,6 +312,7 @@ def _ensure_dynamodb_profile(
         "location_lon": _to_decimal(location_lon),
         "event_discovery_radius_km": 20,
         "account_type": "NORMAL",
+        "visibility": "public",
         # profile_picture_url is NOT stored — sourced from Google token at sign-in time
         "created_at": datetime.now(timezone.utc).isoformat(),
         "auth_provider": "google",
