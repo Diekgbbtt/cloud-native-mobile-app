@@ -38,6 +38,7 @@ class RegisterRequest(BaseModel):
     created_at: str | None = None
     first_name: str = ""
     last_name: str = ""
+    is_public: bool | None = False
 
 
 class ProfileMediaUploadUrlRequest(BaseModel):
@@ -55,6 +56,7 @@ class ProfilePatchRequest(BaseModel):
     profile_picture_url: str | None = None
     event_discovery_radius_km: int | None = None
     account_type: UserType | None = None
+    is_public: bool | None = None
 
 
 class VisibilityType(str, Enum):
@@ -67,9 +69,10 @@ class CompleteRegistrationRequest(BaseModel):
     username: str
     account_type: UserType
     visibility: VisibilityType
-    location_lat: float
-    location_lon: float
+    location_lat: float | None = None
+    location_lon: float | None = None
     profile_picture_url: str | None = None
+    is_public: bool | None = False
 
 
 # ---------------------------------------------------------
@@ -136,6 +139,8 @@ def register(req: RegisterRequest):
         "created_at": created_at,
         "first_name": req.first_name,
         "last_name": req.last_name,
+        "is_public": bool(req.is_public),
+        "visibility": "public" if bool(req.is_public) else "private",
     }
 
     users_table.put_item(Item=item)
@@ -168,6 +173,8 @@ def update_profile(req: RegisterRequest):
         "created_at": created_at,
         "first_name": req.first_name,
         "last_name": req.last_name,
+        "is_public": bool(req.is_public),
+        "visibility": "public" if bool(req.is_public) else "private",
     }
 
     print(f"[USER_SVC] Writing profile: username={req.username}, email={req.email}")
@@ -176,11 +183,81 @@ def update_profile(req: RegisterRequest):
     return item
 
 
+@router.post("/ensure-profile")
+def ensure_profile(user_id: str, email: str = "", first_name: str = "", last_name: str = ""):
+    """
+    Ensure a DISABLED profile stub exists for a Cognito user.
+    Called after Cognito signup/login to initialize a profile if one doesn't exist.
+    Returns: { "user_id": str, "is_new_user": bool, "profile": dict }
+    
+    Query parameters:
+    - user_id: The user's Cognito sub (required)
+    - email: User's email (optional)
+    - first_name: User's first name (optional)
+    - last_name: User's last name (optional)
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    
+    print(f"[USER_SVC] Ensuring profile exists for Cognito user: {user_id}")
+    
+    try:
+        # Check if profile already exists
+        existing = users_table.get_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+        ).get("Item")
+        
+        if existing:
+            is_new_user = existing.get("status") != "ENABLED"
+            print(f"[USER_SVC] Profile already exists, status={existing.get('status')}, is_new_user={is_new_user}")
+            return {
+                "user_id": user_id,
+                "is_new_user": is_new_user,
+                "profile": existing,
+            }
+        
+        # Create DISABLED stub for new Cognito user
+        print(f"[USER_SVC] Creating DISABLED profile stub for new Cognito user")
+        import time
+        item = {
+            "PK": f"USER#{user_id}",
+            "SK": "PROFILE",
+            "username": email.split("@")[0] if email else f"user_{user_id[:8]}",
+            "email": email,
+            "first_name": first_name,
+            "last_name": last_name,
+            "location_lat": Decimal("0"),
+            "location_lon": Decimal("0"),
+            "event_discovery_radius_km": 20,
+            "account_type": "NORMAL",
+            "is_public": True,
+            "visibility": "public",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "auth_provider": "cognito",
+            "status": "DISABLED",
+            "ttl": int(time.time()) + 3600,  # 1 hour TTL for DISABLED stub
+        }
+        
+        users_table.put_item(Item=item)
+        print(f"[USER_SVC] DISABLED profile stub created for user: {user_id}")
+        
+        return {
+            "user_id": user_id,
+            "is_new_user": True,
+            "profile": item,
+        }
+    
+    except Exception as e:
+        print(f"[USER_SVC] Error ensuring profile: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to ensure profile: {str(e)}")
+
+
 @router.post("/complete-registration")
 def complete_registration(req: CompleteRegistrationRequest):
     """
     Transition a DISABLED user stub to ENABLED after onboarding.
     PK = USER#{user_id}, SK = PROFILE
+    Location is optional - user can complete registration without location.
     """
     item = users_table.get_item(
         Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
@@ -192,24 +269,35 @@ def complete_registration(req: CompleteRegistrationRequest):
     if item.get("status") == "ENABLED":
         raise HTTPException(status_code=409, detail="Registration already complete")
 
+    resolved_is_public = bool(req.is_public)
+    if req.is_public is None:
+        resolved_is_public = req.visibility == VisibilityType.PUBLIC
+
     # Build SET and REMOVE expressions
     set_parts = [
         "#st = :status",
         "username = :username",
         "account_type = :account_type",
         "visibility = :visibility",
-        "location_lat = :lat",
-        "location_lon = :lon",
+        "is_public = :is_public",
     ]
     expr_values: dict = {
         ":status": "ENABLED",
         ":username": req.username,
         ":account_type": req.account_type.value,
         ":visibility": req.visibility.value,
-        ":lat": Decimal(str(req.location_lat)),
-        ":lon": Decimal(str(req.location_lon)),
+        ":is_public": resolved_is_public,
     }
     expr_names = {"#st": "status"}
+
+    # Only set location if provided
+    if req.location_lat is not None:
+        set_parts.append("location_lat = :lat")
+        expr_values[":lat"] = Decimal(str(req.location_lat))
+    
+    if req.location_lon is not None:
+        set_parts.append("location_lon = :lon")
+        expr_values[":lon"] = Decimal(str(req.location_lon))
 
     if req.profile_picture_url is not None:
         set_parts.append("profile_picture_url = :pic")
@@ -285,6 +373,12 @@ def patch_profile(user_id: str, updates: ProfilePatchRequest):
             update_expression_parts.append("account_type = :account_type")
             expression_values[":account_type"] = updates.account_type.value
         
+        if updates.is_public is not None:
+            update_expression_parts.append("is_public = :is_public")
+            expression_values[":is_public"] = updates.is_public
+            update_expression_parts.append("visibility = :visibility")
+            expression_values[":visibility"] = "public" if updates.is_public else "private"
+        
         # If no fields to update, return existing profile
         if not update_expression_parts:
             print(f"[USER_SVC] No fields to update, returning existing profile")
@@ -347,6 +441,8 @@ def public_profile(user_id: str):
             "last_name": item.get("last_name", ""),
             "profile_picture_url": _normalize_media_url(item.get("profile_picture_url")),
             "created_at": item.get("created_at", ""),
+            "is_public": bool(item.get("is_public", item.get("visibility") == "public")),
+            "visibility": item.get("visibility", "public" if bool(item.get("is_public", False)) else "private"),
         }
         
         print(f"[USER_SVC] ✓ Public profile retrieved for {user_id}")
@@ -374,6 +470,11 @@ def profile_upload_url(req: ProfileMediaUploadUrlRequest):
         },
         ExpiresIn=900,
     )
+
+    # Replace internal docker hostname with localhost so browsers can reach it
+    upload_url = upload_url.replace("host.docker.internal", "localhost")
+    
+    print(f"[USER_SVC] Generated presigned URL for {req.user_id}: {upload_url}")
 
     return {
         "bucket": user_media_bucket,

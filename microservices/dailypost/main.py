@@ -63,24 +63,20 @@ router = APIRouter(prefix="/dailypost")
 # Window helpers
 # ---------------------------------------------------------
 
-def get_window_start() -> datetime:
-    """
-    Returns the start of the current Daily Post window (8:30 AM UTC).
-    If it is currently before 8:30 AM UTC today, the window started at
-    8:30 AM UTC yesterday. This gives a rolling 24-hour window.
-    """
-    now = datetime.now(timezone.utc)
-    today_830 = now.replace(hour=8, minute=30, second=0, microsecond=0)
-    if now >= today_830:
-        return today_830
-    return today_830 - timedelta(days=1)
+def get_current_timestamp() -> int:
+    """Returns the current UTC timestamp as integer seconds since epoch."""
+    return int(datetime.now(timezone.utc).timestamp())
 
 
-def is_window_open() -> bool:
-    """Returns True if the current time is at or after today's 8:30 AM UTC."""
-    now = datetime.now(timezone.utc)
-    today_830 = now.replace(hour=8, minute=30, second=0, microsecond=0)
-    return now >= today_830
+def is_post_expired(expires_at: int) -> bool:
+    """Check if a post has expired (expires_at is in the past)."""
+    return expires_at <= get_current_timestamp()
+
+
+def filter_active_posts(posts: list[dict]) -> list[dict]:
+    """Filter out expired posts from a list."""
+    now_ts = get_current_timestamp()
+    return [p for p in posts if int(p.get("expires_at", 0)) > now_ts]
 
 
 # ---------------------------------------------------------
@@ -198,34 +194,16 @@ async def create_post(req: CreatePostRequest):
     """
     Create a daily post with optional media and events.
     Single-table item: PK=USER#{user_id}, SK=POST#{post_id}
-
-    Rules enforced:
-    - The posting window must be open (>= 8:30 AM UTC).
-    - A user may only post once per window; returns 409 if already posted.
-    - Posts from previous windows are deleted when a new post is created.
+    
+    Post remains visible for exactly 24 hours from creation (expires_at timestamp).
+    DynamoDB TTL will automatically clean up expired posts.
     """
-    window_start = get_window_start()
-
-    # Enforce: window must be open
-    if not is_window_open():
-        raise HTTPException(
-            status_code=403,
-            detail="Posting window is not open yet. Posts can be made from 8:30 AM.",
-        )
-
-    # Enforce: only one post per window
-    existing = _get_user_posts_in_window(req.user_id, window_start)
-    if existing:
-        raise HTTPException(
-            status_code=409,
-            detail="You have already posted in today's window. Next window opens at 8:30 AM tomorrow.",
-        )
-
-    # Lazy cleanup: delete posts from previous windows for this user
-    _delete_user_posts_before_window(req.user_id, window_start)
-
     post_id = str(uuid.uuid4())
-    created_at = datetime.now(timezone.utc).isoformat()
+    now_utc = datetime.now(timezone.utc)
+    created_at = now_utc.isoformat()
+    
+    # Calculate expiration: 24 hours from now (stored as Unix timestamp)
+    expires_at = int((now_utc + timedelta(hours=24)).timestamp())
 
     persisted_events = await _persist_events_to_event_service(req.events)
 
@@ -239,6 +217,7 @@ async def create_post(req: CreatePostRequest):
         "media_type": req.media_type,
         "events": persisted_events,
         "created_at": created_at,
+        "expires_at": expires_at,
     }
 
     daily_posts_table.put_item(Item=item)
@@ -248,53 +227,123 @@ async def create_post(req: CreatePostRequest):
 @router.get("/posts")
 def get_posts(user_id: str):
     """
-    Fetch all daily posts created by a user within the current window.
-    Queries: PK=USER#{user_id}, SK begins_with POST#
-    Only returns posts from the current 8:30 AM window.
+    Fetch all active (non-expired) daily posts created by a user.
+    Only returns posts that haven't passed their 24-hour expiration timestamp.
     """
-    window_start = get_window_start()
-    items = _get_user_posts_in_window(user_id, window_start)
-    return {"count": len(items), "items": items}
+    try:
+        response = daily_posts_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}") & Key("SK").begins_with("POST#")
+        )
+        posts = response.get("Items", [])
+    except Exception:
+        return {"count": 0, "items": []}
+    
+    # Filter out expired posts
+    active_posts = filter_active_posts(posts)
+    return {"count": len(active_posts), "items": active_posts}
 
 
 @router.get("/profile-post")
 async def get_profile_post(viewer_id: str, target_user_id: str):
     """
-    Returns the target user's current-window Daily Post if the viewer and
-    target are confirmed friends. Uses the same window logic as the feed
-    (before 8:30 AM UTC the previous window's post is shown, consistent
-    with what the main feed displays).
-
-    Returns {"post": null} if not friends or no post exists in the window.
+    Returns the target user's most recent active (non-expired) Daily Post.
+    Post must not have passed its 24-hour expiration timestamp (expires_at > now).
+    
+    Access rules:
+    1. If viewer == target → return most recent active post
+    2. If target user has visibility="public" → return most recent active post (bypass friendship check)
+    3. If target user has visibility="private":
+       - Check if viewer and target are confirmed friends
+       - If NOT friends → return HTTP 403 Forbidden "Account is private."
+       - If friends → return most recent active post
+    4. If no active post exists → return {"post": null}
+    
+    Note: Expired posts (expires_at <= current_timestamp) are filtered out automatically.
     """
-    # Verify friendship via social service
-    are_friends = False
+    # Allow self access
+    if viewer_id == target_user_id:
+        try:
+            response = daily_posts_table.query(
+                KeyConditionExpression=Key("PK").eq(f"USER#{target_user_id}") & Key("SK").begins_with("POST#")
+            )
+            posts = response.get("Items", [])
+        except Exception:
+            return {"post": None}
+        
+        active_posts = filter_active_posts(posts)
+        if not active_posts:
+            return {"post": None}
+        active_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+        return {"post": active_posts[0]}
+
+    # Fetch target user's profile and evaluate privacy from boolean is_public.
+    target_is_public = False
     try:
         async with httpx.AsyncClient() as client:
-            resp = await client.get(
-                f"{social_service_url}/social/status",
-                params={"user_id": viewer_id, "other_user_id": target_user_id},
+            user_resp = await client.get(
+                f"{user_service_url}/user/profile",
+                params={"user_id": target_user_id},
                 timeout=5.0,
             )
-            if resp.status_code == 200:
-                status = resp.json().get("status", "NONE")
-                are_friends = (status == "FRIENDS")
+            if user_resp.status_code == 200:
+                user_data = user_resp.json()
+                is_public_raw = user_data.get("is_public", False)
+
+                if isinstance(is_public_raw, bool):
+                    target_is_public = is_public_raw is True
+                elif isinstance(is_public_raw, str):
+                    target_is_public = is_public_raw.strip().lower() == "true"
+                else:
+                    target_is_public = False
+
+                # Backward compatibility for profiles that only have visibility.
+                if not target_is_public:
+                    visibility = user_data.get("visibility", "private")
+                    if isinstance(visibility, str):
+                        target_is_public = visibility.strip().lower() == "public"
     except Exception:
         pass
 
-    if not are_friends:
-        return {"post": None, "reason": "not_friends"}
+    # If profile is private, enforce friendship check
+    if not target_is_public:
+        are_friends = False
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(
+                    f"{social_service_url}/social/status",
+                    params={"user_id": viewer_id, "other_user_id": target_user_id},
+                    timeout=5.0,
+                )
+                if resp.status_code == 200:
+                    status = resp.json().get("status", "NONE")
+                    are_friends = (status == "FRIENDS")
+        except Exception:
+            pass
 
-    # Fetch the target user's post from the current window
-    window_start = get_window_start()
-    posts = _get_user_posts_in_window(target_user_id, window_start)
+        # If not friends and profile is private, deny access with 403
+        if not are_friends:
+            raise HTTPException(
+                status_code=403,
+                detail="Account is private."
+            )
 
-    if not posts:
-        return {"post": None, "reason": "no_post"}
+    # Fetch the target user's most recent active post
+    # filter_active_posts() handles expiry: post.expires_at > current_timestamp
+    try:
+        response = daily_posts_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{target_user_id}") & Key("SK").begins_with("POST#")
+        )
+        posts = response.get("Items", [])
+    except Exception:
+        return {"post": None}
+    
+    active_posts = filter_active_posts(posts)
+    if not active_posts:
+        return {"post": None}
 
-    # Return the most recent post in the window (should only be one)
-    posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-    return {"post": posts[0]}
+    # Return the most recent post
+    active_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"post": active_posts[0]}
 
 
 @router.post("/media/upload-url")
@@ -384,11 +433,10 @@ async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
 @router.get("/feed")
 async def get_feed(user_id: str):
     """
-    Pull-based feed: aggregates today's daily posts from all friends.
-    Only returns posts from the current 8:30 AM window (not a rolling 24h window).
-    Calls the social service to resolve friends, then queries each friend's posts
-    from the current window. Enriches each post with the sender's name and profile
-    picture from the user service. Returns up to 50 posts sorted newest first.
+    Pull-based feed: aggregates active (non-expired) daily posts from all friends.
+    Only returns posts that haven't passed their 24-hour expiration timestamp.
+    Enriches each post with the sender's name and profile picture from the user service.
+    Returns up to 50 posts sorted newest first.
     """
     # 1. Resolve friends via social service
     friend_ids: list[str] = []
@@ -434,13 +482,16 @@ async def get_feed(user_id: str):
     except Exception:
         pass
 
-    # 3. Query each friend's posts from the current window (8:30 AM today onward)
-    window_start = get_window_start()
+    # 3. Query each friend's active posts (within 24 hours)
     all_posts: list[dict] = []
     for fid in friend_ids:
         try:
-            posts = _get_user_posts_in_window(fid, window_start)
-            for item in posts:
+            response = daily_posts_table.query(
+                KeyConditionExpression=Key("PK").eq(f"USER#{fid}") & Key("SK").begins_with("POST#")
+            )
+            posts = response.get("Items", [])
+            active_posts = filter_active_posts(posts)
+            for item in active_posts:
                 profile = profiles.get(fid, {})
                 item["sender_id"] = fid
                 item["sender_name"] = profile.get("sender_name", fid)
@@ -455,16 +506,118 @@ async def get_feed(user_id: str):
     return {"count": len(capped), "total": len(all_posts), "items": capped}
 
 
+@router.get("/inner-circle")
+async def get_inner_circle(user_id: str):
+    """
+    Inner Circle feed: aggregates active (non-expired) daily posts from the top 15 most-active friends.
+    Friends are ranked by post frequency (most recent posts first).
+    Only shows posts within their 24-hour expiration window.
+    
+    Algorithm:
+    1. Fetch all friends from social service
+    2. Query each friend's active posts
+    3. Count posts per friend
+    4. Select top 15 friends by post count
+    5. Return all posts from those 15 friends, sorted newest first
+    """
+    # 1. Resolve friends via social service
+    friend_ids: list[str] = []
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                f"{social_service_url}/social/friends",
+                params={"user_id": user_id},
+                timeout=5.0,
+            )
+            if resp.status_code == 200:
+                friend_ids = [f["friend_id"] for f in resp.json().get("friends", [])]
+    except Exception:
+        pass
+
+    if not friend_ids:
+        return {"count": 0, "total": 0, "items": []}
+
+    # 2. Fetch user profiles concurrently for enrichment
+    profiles: dict[str, dict] = {}
+    try:
+        async with httpx.AsyncClient() as client:
+            responses = await asyncio.gather(
+                *[
+                    client.get(
+                        f"{user_service_url}/user/profile",
+                        params={"user_id": fid},
+                        timeout=5.0,
+                    )
+                    for fid in friend_ids
+                ],
+                return_exceptions=True,
+            )
+        for fid, r in zip(friend_ids, responses):
+            if isinstance(r, Exception):
+                continue
+            if r.status_code == 200:
+                data = r.json()
+                profiles[fid] = {
+                    "sender_name": data.get("username") or data.get("first_name") or fid,
+                    "sender_picture_url": data.get("profile_picture_url"),
+                }
+    except Exception:
+        pass
+
+    # 3. Query each friend's active posts and count them
+    friend_post_count: dict[str, list[dict]] = {}
+    
+    for fid in friend_ids:
+        try:
+            response = daily_posts_table.query(
+                KeyConditionExpression=Key("PK").eq(f"USER#{fid}") & Key("SK").begins_with("POST#")
+            )
+            posts = response.get("Items", [])
+            active_posts = filter_active_posts(posts)
+            if active_posts:
+                friend_post_count[fid] = active_posts
+        except Exception:
+            pass
+
+    # 4. Select top 15 friends by post count
+    top_15_friends = sorted(
+        friend_post_count.keys(),
+        key=lambda fid: len(friend_post_count[fid]),
+        reverse=True
+    )[:15]
+
+    # 5. Collect all posts from top 15, enrich with profile data
+    all_posts: list[dict] = []
+    for fid in top_15_friends:
+        for item in friend_post_count[fid]:
+            profile = profiles.get(fid, {})
+            item["sender_id"] = fid
+            item["sender_name"] = profile.get("sender_name", fid)
+            item["sender_picture_url"] = profile.get("sender_picture_url")
+            all_posts.append(item)
+
+    # 6. Sort newest first
+    all_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    
+    return {
+        "count": len(all_posts),
+        "total": len(all_posts),
+        "inner_circle_friends": len(top_15_friends),
+        "items": all_posts
+    }
+
+
 @router.post("/cleanup")
 async def cleanup_expired_posts():
     """
-    Admin/scheduled endpoint: scans the DailyPosts table and deletes all USER#
-    posts that are older than the current window start (8:30 AM UTC today).
-    This enforces the rule that posts are only visible for one window period.
-    In production this would be called by a scheduler at 8:30 AM daily.
+    Admin/scheduled endpoint: scans the DailyPosts table and deletes all expired posts
+    (where expires_at <= current UTC timestamp).
+    
+    In production, DynamoDB TTL should handle this automatically.
+    This endpoint is provided as a manual cleanup utility.
     Returns a count of deleted items.
     """
-    window_start = get_window_start()
+    now_ts = get_current_timestamp()
     deleted = 0
 
     # Scan only USER# partition keys
@@ -473,7 +626,7 @@ async def cleanup_expired_posts():
         scan_kwargs: dict = {
             "FilterExpression": (
                 Attr("PK").begins_with("USER#") &
-                Attr("created_at").lt(window_start.isoformat())
+                Attr("expires_at").lte(now_ts)
             )
         }
         if last_key:
@@ -494,11 +647,7 @@ async def cleanup_expired_posts():
         if not last_key:
             break
 
-    return {
-        "deleted": deleted,
-        "window_start": window_start.isoformat(),
-        "message": f"Deleted {deleted} expired post(s) from before {window_start.isoformat()}",
-    }
+    return {"deleted": deleted}
 
 
 # ---------------------------------------------------------

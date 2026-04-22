@@ -375,6 +375,12 @@ def event_upload_url(req: EventMediaUploadUrlRequest):
         },
         ExpiresIn=900,
     )
+    
+    # Replace internal docker hostname with localhost so browsers can reach it
+    upload_url = upload_url.replace("host.docker.internal", "localhost")
+    
+    print(f"[EVENT_SVC] Generated presigned URL for {req.event_id}: {upload_url}")
+    
     return {
         "bucket": event_media_bucket,
         "object_key": object_key,
