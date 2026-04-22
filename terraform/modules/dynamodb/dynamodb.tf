@@ -116,6 +116,11 @@ resource "aws_dynamodb_table" "daily_posts" {
     name = "SK"
     type = "S"
   }
+
+  ttl {
+    attribute_name = "expires_at"
+    enabled        = true
+  }
 }
 
 resource "aws_dynamodb_table" "notifications" {

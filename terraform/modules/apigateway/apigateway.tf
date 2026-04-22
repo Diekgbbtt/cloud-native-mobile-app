@@ -27,6 +27,10 @@ locals {
           path    = "complete-registration"
           methods = ["POST"]
         }
+        ensure_profile = {
+          path    = "ensure-profile"
+          methods = ["POST"]
+        }
       }
     }
     feed = {
@@ -171,6 +175,10 @@ locals {
         }
         posts = {
           path    = "posts"
+          methods = ["GET"]
+        }
+        profile_post = {
+          path    = "profile-post"
           methods = ["GET"]
         }
         share = {
