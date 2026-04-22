@@ -30,6 +30,9 @@ function CustomPillTabBar({ state, descriptors, navigation }: MaterialTopTabBarP
                     <TouchableOpacity onPress={() => router.push('/Chats')} style={styles.iconButton}>
                         <Ionicons name="chatbubbles" size={20} color={COLORS.white} />
                     </TouchableOpacity>
+                    <TouchableOpacity onPress={() => router.push('/profile')} style={styles.iconButton}>
+                        <Ionicons name="person" size={20} color={COLORS.white} />
+                    </TouchableOpacity>
                 </View>
             </View>
 
@@ -87,10 +90,8 @@ export default function TabLayout() {
             >
                 {/* These map to the files inside your app/(tabs) folder */}
                 <MaterialTopTabs.Screen name="index" options={{ title: "Feed" }} />
+                <MaterialTopTabs.Screen name="Discover" options={{ title: "Discover" }} />
                 <MaterialTopTabs.Screen name="search" options={{ title: "Search" }} />
-                <MaterialTopTabs.Screen name="friends" options={{ title: "Friends" }} />
-                <MaterialTopTabs.Screen name="discover" options={{ title: "Discover" }} />
-                <MaterialTopTabs.Screen name="profile" options={{ title: "Profile" }} />
             </MaterialTopTabs>
         </SafeAreaView>
     );

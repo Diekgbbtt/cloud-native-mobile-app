@@ -1,0 +1,634 @@
+import React, { useEffect, useState } from 'react';
+import {
+    View,
+    Text,
+    ScrollView,
+    TouchableOpacity,
+    Image,
+    ActivityIndicator,
+    Alert,
+    RefreshControl,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '@/app/context/AuthContext';
+import { useToast } from '@/app/context/ToastContext';
+import { authenticatedFetch } from '@/utils/apiClient';
+import { BubbleColors } from '@/constants/theme';
+
+const COLORS = {
+    background: BubbleColors.background || '#000000',
+    cardDark: BubbleColors.surface || '#111111',
+    purple: BubbleColors.primary || '#8B2CFF',
+    white: BubbleColors.text || '#FFFFFF',
+    lightText: '#A0A0A0',
+    borderColor: BubbleColors.border || '#333333',
+    red: BubbleColors.danger || '#E53935',
+};
+
+interface DailyPostEvent {
+    event_id: string;
+    title: string;
+    description?: string;
+    start_time: string;
+}
+
+interface DailyPost {
+    post_id: string;
+    user_id: string;
+    post: string;
+    media_url?: string;
+    media_type?: string;
+    events: DailyPostEvent[];
+    created_at: string;
+}
+
+interface Friend {
+    user_id: string;
+    first_name: string;
+    last_name: string;
+    profile_picture_url?: string;
+    username?: string;
+}
+
+interface FriendRequest {
+    user_id: string;
+    first_name: string;
+    last_name: string;
+    profile_picture_url?: string;
+    username?: string;
+}
+
+function formatRelativeTime(isoDate: string): string {
+    const diff = Date.now() - new Date(isoDate).getTime();
+    const hours = Math.floor(diff / 3_600_000);
+    if (hours < 1) return 'JUST NOW';
+    if (hours < 24) return `${hours}H AGO`;
+    const days = Math.floor(hours / 24);
+    return `${days}D AGO`;
+}
+
+function PostCard({ item }: { item: DailyPost }) {
+    return (
+        <View style={{ marginBottom: 16 }}>
+            {item.media_url && (
+                <Image source={{ uri: item.media_url }} style={{ width: '100%', height: 180, borderRadius: 12, marginBottom: 12, resizeMode: 'cover' }} />
+            )}
+            <View>
+                <Text style={{ color: COLORS.purple, fontSize: 10, fontWeight: '900', letterSpacing: 2, marginBottom: 8 }}>
+                    {formatRelativeTime(item.created_at)}
+                </Text>
+                <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '700', lineHeight: 20, marginBottom: 12 }}>
+                    {item.post}
+                </Text>
+                {item.events.length > 0 && (
+                    <View style={{ borderTopWidth: 1, borderTopColor: COLORS.borderColor, paddingTop: 8 }}>
+                        <Text style={{ color: COLORS.lightText, fontSize: 9, fontWeight: '900', letterSpacing: 1.5, marginBottom: 4 }}>
+                            EVENTS
+                        </Text>
+                        {item.events.map((ev, idx) => (
+                            <View key={idx} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                                <Ionicons name="flash-outline" size={10} color={COLORS.purple} />
+                                <Text style={{ flex: 1, color: COLORS.white, fontSize: 11, fontWeight: '700' }}>
+                                    {ev.title}
+                                </Text>
+                                <Text style={{ color: COLORS.lightText, fontSize: 10 }}>
+                                    {new Date(ev.start_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                                </Text>
+                            </View>
+                        ))}
+                    </View>
+                )}
+            </View>
+        </View>
+    );
+}
+
+export default function ProfileScreen() {
+    const router = useRouter();
+    const { user, signOut } = useAuth();
+    const { showToast } = useToast();
+
+    const [activeView, setActiveView] = useState<'profile' | 'friends'>('profile');
+    const [profileData, setProfileData] = useState<any>(null);
+    const [todayPost, setTodayPost] = useState<DailyPost | null>(null);
+    const [posts, setPosts] = useState<DailyPost[]>([]);
+    const [friends, setFriends] = useState<Friend[]>([]);
+    const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
+    const [friendsView, setFriendsView] = useState<'friends' | 'requests'>('friends');
+
+    const [loading, setLoading] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+    const [deletingAccount, setDeletingAccount] = useState(false);
+
+    const avatarUri = profileData?.profile_picture_url || user?.profile_picture_url;
+    const displayName = profileData?.first_name && profileData?.last_name 
+        ? `${profileData.first_name} ${profileData.last_name}` 
+        : user?.first_name && user?.last_name 
+        ? `${user.first_name} ${user.last_name}`
+        : 'USER';
+    
+    const username = (profileData?.username || user?.username || 'user').toLowerCase();
+    const bio = profileData?.bio || user?.bio || '';
+    const radius = (profileData?.event_discovery_radius_km || user?.event_discovery_radius_km || 20);
+    const isPublic = profileData?.is_public !== undefined ? profileData.is_public : (user?.is_public || false);
+
+    async function fetchProfile() {
+        if (!user?.user_id || !user?.token) return;
+        
+        try {
+            const data = await authenticatedFetch(
+                `/user/profile?user_id=${user.user_id}`,
+                user.token
+            );
+            setProfileData(data);
+        } catch (e: any) {
+            console.error('[PROFILE] Failed to fetch profile:', e.message);
+        }
+    }
+
+    async function fetchTodayPost() {
+        if (!user?.user_id || !user?.token) return;
+        
+        try {
+            const data = await authenticatedFetch(
+                `/dailypost/profile-post?viewer_id=${user.user_id}&target_user_id=${user.user_id}`,
+                user.token
+            );
+            setTodayPost(data.post || null);
+        } catch (e: any) {
+            setTodayPost(null);
+        }
+    }
+
+    async function fetchPosts() {
+        if (!user?.user_id || !user?.token) return;
+        
+        try {
+            const data = await authenticatedFetch(
+                `/dailypost/posts?user_id=${user.user_id}`,
+                user.token
+            );
+            const sorted = (data.items as DailyPost[]).sort(
+                (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+            );
+            setPosts(sorted);
+        } catch (e: any) {
+            console.error('[PROFILE] Failed to load posts:', e.message);
+        }
+    }
+
+    async function fetchFriends() {
+        if (!user?.user_id || !user?.token) return;
+        
+        try {
+            const data = await authenticatedFetch(
+                `/social/enriched-friends?user_id=${user.user_id}`,
+                user.token
+            );
+            setFriends(data.friends || []);
+        } catch (e: any) {
+            console.error('[PROFILE] Failed to load friends:', e.message);
+            setFriends([]);
+        }
+    }
+
+    async function fetchFriendRequests() {
+        if (!user?.user_id || !user?.token) return;
+        
+        try {
+            const data = await authenticatedFetch(
+                `/social/pending-requests?user_id=${user.user_id}`,
+                user.token
+            );
+            setFriendRequests(data.pending_requests || []);
+        } catch (e: any) {
+            console.error('[PROFILE] Failed to load friend requests:', e.message);
+            setFriendRequests([]);
+        }
+    }
+
+    async function handleAcceptRequest(fromUserId: string) {
+        if (!user?.user_id || !user?.token) return;
+        
+        try {
+            await authenticatedFetch(
+                '/social/accept',
+                user.token,
+                {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        user_id: user.user_id,
+                        friend_id: fromUserId,
+                    }),
+                }
+            );
+            showToast('Request accepted!', 'success');
+            setFriendRequests(prev => prev.filter(req => req.user_id !== fromUserId));
+            await fetchFriends();
+        } catch (e: any) {
+            showToast('Failed to accept request', 'error');
+        }
+    }
+
+    async function handleDeclineRequest(fromUserId: string) {
+        if (!user?.user_id || !user?.token) return;
+        
+        try {
+            await authenticatedFetch(
+                '/social/reject',
+                user.token,
+                {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        user_id: user.user_id,
+                        friend_id: fromUserId,
+                    }),
+                }
+            );
+            showToast('Request declined', 'success');
+            setFriendRequests(prev => prev.filter(req => req.user_id !== fromUserId));
+        } catch (e: any) {
+            showToast('Failed to decline request', 'error');
+        }
+    }
+
+    useEffect(() => {
+        if (!user?.user_id || !user?.token) return;
+        
+        setLoading(true);
+        Promise.all([
+            fetchProfile(),
+            fetchTodayPost(),
+            fetchPosts(),
+            fetchFriends(),
+            fetchFriendRequests(),
+        ]).finally(() => setLoading(false));
+    }, [user?.user_id, user?.token]);
+
+    async function onRefresh() {
+        if (!user?.user_id || !user?.token) {
+            setRefreshing(false);
+            return;
+        }
+        
+        setRefreshing(true);
+        await Promise.all([
+            fetchProfile(),
+            fetchTodayPost(),
+            fetchPosts(),
+            fetchFriends(),
+            fetchFriendRequests(),
+        ]);
+        setRefreshing(false);
+    }
+
+    const handleLogout = async () => {
+        try {
+            await signOut();
+            router.replace('/login');
+        } catch (err) {
+            console.error('Error signing out:', err);
+        }
+    };
+
+    const handleDeleteAccount = () => {
+        Alert.alert(
+            'DELETE ACCOUNT',
+            'Are you absolutely sure? This action cannot be undone.',
+            [
+                { text: 'CANCEL', onPress: () => {}, style: 'cancel' },
+                {
+                    text: 'DELETE FOREVER',
+                    onPress: confirmDeleteAccount,
+                    style: 'destructive',
+                },
+            ],
+            { cancelable: false }
+        );
+    };
+
+    const confirmDeleteAccount = async () => {
+        if (!user?.user_id || !user?.token) return;
+
+        setDeletingAccount(true);
+        try {
+            await authenticatedFetch(
+                `/user/profile?user_id=${user.user_id}`,
+                user.token,
+                { method: 'DELETE' }
+            );
+
+            showToast('Account deleted. Goodbye!', 'success');
+            await signOut();
+            setTimeout(() => {
+                router.replace('/welcome');
+            }, 1000);
+        } catch (error: any) {
+            showToast(error.message || 'Failed to delete account', 'error');
+        } finally {
+            setDeletingAccount(false);
+        }
+    };
+
+    return (
+        <SafeAreaView style={{ flex: 1, backgroundColor: COLORS.background }} edges={['top', 'left', 'right']}>
+            {/* FIXED HEADER */}
+            <View style={{ borderBottomWidth: 2, borderBottomColor: COLORS.borderColor, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 10 }}>
+                <TouchableOpacity onPress={() => router.back()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                    <Ionicons name="close" size={28} color={COLORS.white} />
+                </TouchableOpacity>
+                <Text style={{ color: COLORS.white, fontSize: 16, fontWeight: '900', letterSpacing: 1 }}>
+                    {activeView === 'profile' ? 'PROFILE' : 'CIRCLE'}
+                </Text>
+                <TouchableOpacity onPress={() => router.push('/edit-profile')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                    <Ionicons name="pencil" size={20} color={COLORS.purple} />
+                </TouchableOpacity>
+            </View>
+
+            <ScrollView
+                style={{ flex: 1 }}
+                contentContainerStyle={{ paddingHorizontal: 0, paddingTop: 0, paddingBottom: 20 }}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.purple} />
+                }
+            >
+                {/* PROFILE/CIRCLE TOGGLE - PURPLE HIGHLIGHT STYLE */}
+                <View style={{ flexDirection: 'row', gap: 24, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 }}>
+                    <TouchableOpacity onPress={() => setActiveView('profile')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                        <Text style={{ 
+                            color: activeView === 'profile' ? COLORS.purple : COLORS.lightText, 
+                            fontSize: 16, 
+                            fontWeight: '900', 
+                            letterSpacing: 1 
+                        }}>
+                            PROFILE
+                        </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => setActiveView('friends')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                        <Text style={{ 
+                            color: activeView === 'friends' ? COLORS.purple : COLORS.lightText, 
+                            fontSize: 16, 
+                            fontWeight: '900', 
+                            letterSpacing: 1 
+                        }}>
+                            CIRCLE
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+
+                {/* PROFILE VIEW */}
+                {activeView === 'profile' && (
+                    <>
+                        {/* HERO SECTION - CENTERED IDENTITY */}
+                        <View style={{ alignItems: 'center', paddingVertical: 24, paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: COLORS.borderColor }}>
+                            {/* AVATAR */}
+                            {avatarUri && (
+                                <Image source={{ uri: avatarUri }} style={{ width: 100, height: 100, borderRadius: 50, borderWidth: 3, borderColor: COLORS.purple, marginBottom: 16, resizeMode: 'cover' }} />
+                            )}
+                            
+                            {/* NAME */}
+                            <Text style={{ color: COLORS.white, fontSize: 28, fontWeight: '900', letterSpacing: -0.5, marginBottom: 4 }}>
+                                {displayName}
+                            </Text>
+                            
+                            {/* USERNAME */}
+                            <Text style={{ color: COLORS.lightText, fontSize: 14, fontWeight: '600', marginBottom: 12 }}>
+                                @{username}
+                            </Text>
+                            
+                            {/* BIO */}
+                            {bio && (
+                                <Text style={{ color: COLORS.lightText, fontSize: 13, fontWeight: '500', textAlign: 'center', lineHeight: 18, marginBottom: 16, maxWidth: '90%' }}>
+                                    {bio}
+                                </Text>
+                            )}
+                            
+                            {/* STATS ROW */}
+                            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 20 }}>
+                                <View style={{ backgroundColor: COLORS.cardDark, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: COLORS.borderColor }}>
+                                    <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '700' }}>
+                                        {radius} km
+                                    </Text>
+                                </View>
+                                <View style={{ backgroundColor: isPublic ? COLORS.purple : COLORS.cardDark, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: isPublic ? COLORS.purple : COLORS.borderColor }}>
+                                    <Text style={{ color: isPublic ? COLORS.white : COLORS.lightText, fontSize: 11, fontWeight: '700' }}>
+                                        {isPublic ? 'PUBLIC' : 'PRIVATE'}
+                                    </Text>
+                                </View>
+                            </View>
+                            
+                            {/* EDIT PROFILE BUTTON */}
+                            <TouchableOpacity 
+                                onPress={() => router.push('/edit-profile')}
+                                style={{ width: '100%', backgroundColor: COLORS.cardDark, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.borderColor }}
+                            >
+                                <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1 }}>EDIT PROFILE</Text>
+                            </TouchableOpacity>
+                        </View>
+
+                        {/* YOUR MEMORY SECTION */}
+                        <View style={{ paddingHorizontal: 16, paddingTop: 24, paddingBottom: 24 }}>
+                            <Text style={{ color: COLORS.white, fontSize: 18, fontWeight: '900', marginBottom: 12 }}>YOUR MEMORY</Text>
+                            
+                            {todayPost ? (
+                                <View style={{ backgroundColor: COLORS.cardDark, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: COLORS.borderColor }}>
+                                    {todayPost.media_url && (
+                                        <Image source={{ uri: todayPost.media_url }} style={{ width: '100%', height: 240, resizeMode: 'cover' }} />
+                                    )}
+                                    <View style={{ padding: 16 }}>
+                                        <Text style={{ color: COLORS.purple, fontSize: 10, fontWeight: '900', letterSpacing: 2, marginBottom: 8 }}>
+                                            TODAY
+                                        </Text>
+                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '700', lineHeight: 20 }}>
+                                            {todayPost.post}
+                                        </Text>
+                                    </View>
+                                </View>
+                            ) : (
+                                <TouchableOpacity 
+                                    onPress={() => router.push('/create-post')}
+                                    style={{ backgroundColor: COLORS.background, borderRadius: 16, borderWidth: 2, borderStyle: 'dashed', borderColor: COLORS.borderColor, paddingVertical: 40, alignItems: 'center', justifyContent: 'center' }}
+                                >
+                                    <Ionicons name="camera-outline" size={32} color={COLORS.lightText} style={{ marginBottom: 8 }} />
+                                    <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '700', textAlign: 'center', marginBottom: 4 }}>
+                                        CAPTURE YOUR DAY
+                                    </Text>
+                                    <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '600' }}>
+                                        Start your memories
+                                    </Text>
+                                </TouchableOpacity>
+                            )}
+                        </View>
+
+                        {/* MEMORIES SECTION */}
+                        {posts.length > 0 && (
+                            <View style={{ paddingHorizontal: 16, paddingBottom: 24 }}>
+                                <Text style={{ color: COLORS.white, fontSize: 18, fontWeight: '900', marginBottom: 12 }}>
+                                    MEMORIES ({posts.length})
+                                </Text>
+                                {posts.map((post, idx) => (
+                                    <View key={post.post_id} style={{ backgroundColor: COLORS.cardDark, borderRadius: 12, overflow: 'hidden', marginBottom: 12, borderWidth: 1, borderColor: COLORS.borderColor }}>
+                                        {post.media_url && (
+                                            <Image source={{ uri: post.media_url }} style={{ width: '100%', height: 140, resizeMode: 'cover' }} />
+                                        )}
+                                        <View style={{ padding: 12 }}>
+                                            <Text style={{ color: COLORS.purple, fontSize: 9, fontWeight: '900', letterSpacing: 1.5, marginBottom: 6 }}>
+                                                {new Date(post.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                                            </Text>
+                                            <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '600', lineHeight: 18 }}>
+                                                {post.post.substring(0, 100)}{post.post.length > 100 ? '...' : ''}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                ))}
+                            </View>
+                        )}
+
+                        {/* LOGOUT & DELETE */}
+                        <View style={{ paddingHorizontal: 16, gap: 8 }}>
+                            <TouchableOpacity 
+                                style={{ borderRadius: 12, paddingVertical: 14, alignItems: 'center', borderWidth: 2, borderColor: COLORS.red, backgroundColor: 'rgba(229, 57, 53, 0.1)' }}
+                                onPress={handleLogout}
+                            >
+                                <Text style={{ color: COLORS.red, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 }}>LOGOUT</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity 
+                                style={{ borderRadius: 12, paddingVertical: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: COLORS.red, backgroundColor: 'rgba(229, 57, 53, 0.15)', flexDirection: 'row' }}
+                                onPress={handleDeleteAccount}
+                                disabled={deletingAccount}
+                            >
+                                {deletingAccount ? (
+                                    <ActivityIndicator color={COLORS.red} size="small" />
+                                ) : (
+                                    <>
+                                        <Ionicons name="trash-bin" size={14} color={COLORS.red} style={{ marginRight: 8 }} />
+                                        <Text style={{ color: COLORS.red, fontSize: 11, fontWeight: '900', letterSpacing: 1.5 }}>DELETE ACCOUNT</Text>
+                                    </>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    </>
+                )}
+
+                {/* CIRCLE/FRIENDS VIEW */}
+                {activeView === 'friends' && (
+                    <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
+                        {/* FRIENDS/REQUESTS TOGGLE - PURPLE HIGHLIGHT STYLE */}
+                        <View style={{ flexDirection: 'row', gap: 24, marginBottom: 20 }}>
+                            <TouchableOpacity onPress={() => setFriendsView('friends')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                                <Text style={{ 
+                                    color: friendsView === 'friends' ? COLORS.purple : COLORS.lightText, 
+                                    fontSize: 14, 
+                                    fontWeight: '900', 
+                                    letterSpacing: 1 
+                                }}>
+                                    FRIENDS ({friends.length})
+                                </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity onPress={() => setFriendsView('requests')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                                <Text style={{ 
+                                    color: friendsView === 'requests' ? COLORS.purple : COLORS.lightText, 
+                                    fontSize: 14, 
+                                    fontWeight: '900', 
+                                    letterSpacing: 1 
+                                }}>
+                                    REQUESTS {friendRequests.length > 0 && `(${friendRequests.length})`}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+
+                        {/* FRIENDS LIST */}
+                        {friendsView === 'friends' && (
+                            <>
+                                {friends.length === 0 ? (
+                                    <View style={{ alignItems: 'center', paddingVertical: 40 }}>
+                                        <Ionicons name="people-outline" size={32} color={COLORS.lightText} />
+                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>NO FRIENDS YET</Text>
+                                        <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4, textAlign: 'center' }}>CONNECT WITH THE BUBBLE COMMUNITY</Text>
+                                    </View>
+                                ) : (
+                                    friends.map((friend) => (
+                                        <TouchableOpacity
+                                            key={friend.user_id}
+                                            style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.cardDark, borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: COLORS.borderColor }}
+                                            onPress={() => router.push(`/user/${friend.user_id}`)}
+                                        >
+                                            {friend.profile_picture_url && (
+                                                <Image
+                                                    source={{ uri: friend.profile_picture_url }}
+                                                    style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, resizeMode: 'cover' }}
+                                                />
+                                            )}
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={{ color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 0.3 }}>
+                                                    {friend.first_name} {friend.last_name}
+                                                </Text>
+                                                <Text style={{ color: COLORS.lightText, fontSize: 10, fontWeight: '700', marginTop: 2 }}>
+                                                    @{friend.username}
+                                                </Text>
+                                            </View>
+                                            <Ionicons name="chevron-forward" size={16} color={COLORS.purple} />
+                                        </TouchableOpacity>
+                                    ))
+                                )}
+                            </>
+                        )}
+
+                        {/* REQUESTS LIST */}
+                        {friendsView === 'requests' && (
+                            <>
+                                {friendRequests.length === 0 ? (
+                                    <View style={{ alignItems: 'center', paddingVertical: 40 }}>
+                                        <Ionicons name="checkmark-circle-outline" size={32} color={COLORS.lightText} />
+                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>ALL CAUGHT UP</Text>
+                                        <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4 }}>NO PENDING REQUESTS</Text>
+                                    </View>
+                                ) : (
+                                    friendRequests.map((request) => (
+                                        <View
+                                            key={request.user_id}
+                                            style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.cardDark, borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: COLORS.borderColor }}
+                                        >
+                                            {request.profile_picture_url && (
+                                                <Image
+                                                    source={{ uri: request.profile_picture_url }}
+                                                    style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, resizeMode: 'cover' }}
+                                                />
+                                            )}
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={{ color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 0.3 }}>
+                                                    {request.first_name} {request.last_name}
+                                                </Text>
+                                                <Text style={{ color: COLORS.lightText, fontSize: 10, fontWeight: '700', marginTop: 2 }}>
+                                                    WANTS TO CONNECT
+                                                </Text>
+                                            </View>
+                                            <View style={{ flexDirection: 'row', gap: 6 }}>
+                                                <TouchableOpacity
+                                                    style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.purple, justifyContent: 'center', alignItems: 'center' }}
+                                                    onPress={() => handleAcceptRequest(request.user_id)}
+                                                >
+                                                    <Ionicons name="checkmark" size={14} color={COLORS.white} />
+                                                </TouchableOpacity>
+                                                <TouchableOpacity
+                                                    style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.red, justifyContent: 'center', alignItems: 'center' }}
+                                                    onPress={() => handleDeclineRequest(request.user_id)}
+                                                >
+                                                    <Ionicons name="close" size={14} color={COLORS.white} />
+                                                </TouchableOpacity>
+                                            </View>
+                                        </View>
+                                    ))
+                                )}
+                            </>
+                        )}
+                    </View>
+                )}
+            </ScrollView>
+        </SafeAreaView>
+    );
+}

@@ -15,6 +15,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
+import PostLockOverlay from '@/components/PostLockOverlay';
+import FeedView from '@/components/FeedView';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -65,17 +67,9 @@ interface FriendEvent {
 // ==========================================
 
 const FeedHeader = ({ toggleTest }: { toggleTest: () => void }) => {
-    const today = new Date()
-        .toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
-        .toUpperCase();
     return (
         <TouchableOpacity activeOpacity={1} onLongPress={toggleTest} style={styles.headerContainer}>
-            <View style={styles.issueRow}>
-                <Text style={styles.issueText}>SYS_DATE // {today}</Text>
-            </View>
-            <Text style={styles.mainTitle}>INNER /</Text>
-            <Text style={styles.titleHighlight}>CIRCLE</Text>
-            <View style={styles.headerDivider} />
+            {/* Intentionally empty for spacing */}
         </TouchableOpacity>
     );
 };
@@ -83,16 +77,18 @@ const FeedHeader = ({ toggleTest }: { toggleTest: () => void }) => {
 // ==========================================
 // MAIN NEWSLETTER SCREEN
 // ==========================================
-export default function Feed() {
+export default function FeedPage() {
     const router = useRouter();
     const { user } = useAuth();
     const [refreshing, setRefreshing] = useState(false);
     const [hasPostedToday, setHasPostedToday] = useState(false);
     const [pingRemaining, setPingRemaining] = useState<number | null>(null);
+    const [activeView, setActiveView] = useState<'inner-circle' | 'feed'>('inner-circle');
 
     const userId = user?.user_id;
 
     const [posts, setPosts] = useState<DeliveredPost[]>([]);
+    const [innerCircleFriendIds, setInnerCircleFriendIds] = useState<Set<string>>(new Set());
     const [postsLoading, setPostsLoading] = useState(false);
     const [friendEvents, setFriendEvents] = useState<FriendEvent[]>([]);
     const [eventsLoading, setEventsLoading] = useState(false);
@@ -105,7 +101,10 @@ export default function Feed() {
             return;
         }
         try {
-            const [feedRes, ownRes, pingRes, eventsRes, myEventsRes] = await Promise.all([
+            const [innerCircleRes, feedRes, ownRes, pingRes, eventsRes, myEventsRes] = await Promise.all([
+                fetch(`${API_BASE_URL}/dailypost/inner-circle?user_id=${userId}`, {
+                    headers: { Authorization: `Bearer ${user?.token}` },
+                }),
                 fetch(`${API_BASE_URL}/dailypost/feed?user_id=${userId}`, {
                     headers: { Authorization: `Bearer ${user?.token}` },
                 }),
@@ -123,6 +122,7 @@ export default function Feed() {
                 }),
             ]);
 
+            const innerCircleData = innerCircleRes.ok ? await innerCircleRes.json() : { items: [] };
             const feedData = feedRes.ok ? await feedRes.json() : { items: [] };
             const ownData = ownRes.ok ? await ownRes.json() : { items: [] };
 
@@ -153,7 +153,15 @@ export default function Feed() {
                 .filter((p: any) => new Date(p.created_at) >= windowStart)
                 .map((p: any) => ({ ...p, sender_id: 'you', delivered_at: p.created_at }));
 
-            setPosts([...ownToday, ...(feedData.items ?? [])]);
+            // Use full feed for display (inner-circle data is separated by endpoint)
+            const allPosts = [...ownToday, ...(feedData.items ?? [])];
+            setPosts(allPosts);
+
+            // Track inner circle friend IDs for UI purposes (from backend response)
+            const innerCircleIds = (innerCircleData.items ?? [])
+                .map((p: DeliveredPost) => p.sender_id)
+                .filter((id: string) => id !== 'you');
+            setInnerCircleFriendIds(new Set(innerCircleIds));
         } catch {
             // keep state as-is
         } finally {
@@ -175,6 +183,11 @@ export default function Feed() {
         await loadAll();
         setRefreshing(false);
     };
+
+    // Filter posts based on active view
+    const displayedPosts = activeView === 'inner-circle'
+        ? posts.filter(p => p.sender_id === 'you' || innerCircleFriendIds.has(p.sender_id))
+        : posts;
 
     async function handleRsvp(eventId: string, response: 'ATTEND' | 'MAYBE' | 'DECLINE') {
         if (!userId || !user?.token) return;
@@ -214,8 +227,25 @@ export default function Feed() {
                 {/* Developer Trick: Long press the header to test locking/unlocking the newsletter! */}
                 <FeedHeader toggleTest={() => setHasPostedToday(!hasPostedToday)} />
 
-                {/* LIVE EVENTS / PINGS */}
-                {eventsLoading ? (
+                {/* LOUD TYPOGRAPHIC HEADER - Inner Circle / Feed */}
+                <View style={styles.loudHeader}>
+                    <TouchableOpacity onPress={() => setActiveView('inner-circle')}>
+                        <Text style={[styles.massiveTab, activeView === 'inner-circle' && styles.massiveTabActive]}>
+                            INNER
+                        </Text>
+                    </TouchableOpacity>
+
+                    <Text style={styles.slash}>/</Text>
+
+                    <TouchableOpacity onPress={() => setActiveView('feed')}>
+                        <Text style={[styles.massiveTab, activeView === 'feed' && styles.massiveTabActive]}>
+                            FEED
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+
+                {/* LIVE EVENTS / PINGS - INNER CIRCLE ONLY */}
+                {activeView === 'inner-circle' && (eventsLoading ? (
                     <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
                 ) : friendEvents.length > 0 ? (
                     friendEvents.map((ev) => (
@@ -332,7 +362,7 @@ export default function Feed() {
                             </View>
                         </View>
                     ))
-                ) : null}
+                ) : null)}
 
                 {/* DAILY POSTS */}
                 {!hasPostedToday ? (
@@ -367,49 +397,53 @@ export default function Feed() {
                             </View>
                         </View>
                     </View>
+                ) : activeView === 'feed' ? (
+                    <FeedView posts={displayedPosts} loading={postsLoading} hasPostedToday={hasPostedToday} />
                 ) : postsLoading ? (
                     <View style={styles.blockWrapper}>
                         <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 40 }} />
                     </View>
-                ) : posts.length === 0 ? (
-                    <View style={styles.blockWrapper}>
-                        <View style={[styles.darkCard, { padding: 24 }]}>
-                            <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
-                            <Text style={[styles.headlineText, { fontSize: 20 }]}>NO DISPATCHES YET TODAY.</Text>
-                            <Text style={styles.articleBody}>Ask your friends to share their daily post with you.</Text>
-                        </View>
-                    </View>
                 ) : (
-                    posts.map((item) => (
-                        <View key={item.post_id} style={styles.blockWrapper}>
-                            <View style={[styles.darkCard, { backgroundColor: COLORS.offWhite }]}>
-                                {item.media_url && (
-                                    <Image source={{ uri: item.media_url }} style={styles.postImage} />
-                                )}
-                                <View style={styles.postContent}>
-                                    <Text style={styles.newsletterCategory}>
-                                        DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : item.sender_id.toUpperCase()}
-                                    </Text>
-                                    <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
-                                        {item.post.toUpperCase()}
-                                    </Text>
-                                    <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
-                                        <Text style={[styles.authorName, { color: COLORS.black }]}>
-                                            DELIVERED //{' '}
-                                            {new Date(item.delivered_at).toLocaleDateString('en-US', {
-                                                month: 'short', day: 'numeric', timeZone: 'UTC',
-                                            }).toUpperCase()}
-                                        </Text>
-                                    </View>
+                    <PostLockOverlay isLocked={!hasPostedToday}>
+                        {displayedPosts.length === 0 ? (
+                            <View style={styles.blockWrapper}>
+                                <View style={[styles.darkCard, { padding: 24 }]}>
+                                    <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
+                                    <Text style={[styles.headlineText, { fontSize: 20 }]}>NO DISPATCHES YET TODAY.</Text>
+                                    <Text style={styles.articleBody}>Your inner circle hasn't posted yet.</Text>
                                 </View>
                             </View>
-                        </View>
-                    ))
+                        ) : (
+                            displayedPosts.map((item) => (
+                                <View key={item.post_id} style={styles.blockWrapper}>
+                                    <View style={[styles.darkCard, { backgroundColor: COLORS.offWhite }]}>
+                                        {item.media_url && (
+                                            <Image source={{ uri: item.media_url }} style={styles.postImage} />
+                                        )}
+                                        <View style={styles.postContent}>
+                                            <Text style={styles.newsletterCategory}>
+                                                DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : item.sender_id.toUpperCase()}
+                                            </Text>
+                                            <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
+                                                {item.post.toUpperCase()}
+                                            </Text>
+                                            <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
+                                                <Text style={[styles.authorName, { color: COLORS.black }]}>
+                                                    DELIVERED //{' '}
+                                                    {new Date(item.delivered_at).toLocaleDateString('en-US', {
+                                                        month: 'short', day: 'numeric', timeZone: 'UTC',
+                                                    }).toUpperCase()}
+                                                </Text>
+                                            </View>
+                                        </View>
+                                    </View>
+                                </View>
+                            ))
+                        )}
+                    </PostLockOverlay>
                 )}
 
-                <View style={styles.endOfFeed}>
-                    <Text style={styles.endOfFeedText}>END OF DISPATCH.</Text>
-                </View>
+                
             </ScrollView>
 
             {/* DELETE CONFIRMATION MODAL */}
@@ -494,6 +528,31 @@ const styles = StyleSheet.create({
     mainTitle: { fontSize: 56, fontWeight: '900', color: COLORS.white, letterSpacing: -2 },
     titleHighlight: { fontSize: 56, fontWeight: '900', color: COLORS.lightText, letterSpacing: -2, marginTop: -15 },
     headerDivider: { height: 4, backgroundColor: COLORS.white, marginTop: 20, width: '100%', borderRadius: 2 },
+
+    // Loud Header - Inner Circle / Feed toggle
+    loudHeader: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        marginBottom: 16,
+    },
+    massiveTab: {
+        fontSize: 40,
+        fontWeight: '900',
+        color: COLORS.greyText,
+        letterSpacing: -1,
+    },
+    massiveTabActive: {
+        color: COLORS.white,
+    },
+    slash: {
+        fontSize: 40,
+        fontWeight: '900',
+        color: COLORS.purple,
+        marginHorizontal: 10,
+        letterSpacing: -1.5,
+    },
 
     blockWrapper: { paddingHorizontal: 16, marginBottom: 30, position: 'relative' },
     darkCard: {
