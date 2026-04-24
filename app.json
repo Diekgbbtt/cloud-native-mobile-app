@@ -39,7 +39,7 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
-      "@react-native-google-signin/google-signin",
+      "./plugins/withGoogleSignIn",
       "expo-router",
       [
         "expo-splash-screen",

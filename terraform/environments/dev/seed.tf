@@ -6,7 +6,12 @@ resource "null_resource" "seed_database" {
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     working_dir = path.module
-    command     = "docker cp seed/. localstack-main:/seed && docker exec localstack-main python3 -c \"import pathlib; [p.write_bytes(p.read_bytes().replace(b'\\r', b'')) for p in pathlib.Path('/seed').rglob('*') if p.is_file()]\" && docker exec localstack-main bash -c 'bash /seed/seed.sh'"
+    command     = <<-EOT
+      set -euo pipefail
+      COPYFILE_DISABLE=1 tar -C seed -cf - . | docker exec -i localstack-main sh -lc 'mkdir -p /seed && tar -xf - -C /seed'
+      docker exec localstack-main python3 -c "import pathlib; [p.write_bytes(p.read_bytes().replace(b'\\r', b'')) for p in pathlib.Path('/seed').rglob('*') if p.is_file()]"
+      docker exec localstack-main bash -lc 'bash /seed/seed.sh'
+    EOT
   }
 
   depends_on = [
