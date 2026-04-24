@@ -25,74 +25,44 @@ const COLORS = {
 const API_BASE_URL = getApiBaseUrl();
 const MAX_EVENTS_PER_DAY = 5;
 const MAX_TITLE_CHARS = 50;
-const MAX_DESC_CHARS = 50;
-const PLACE_OPTIONS = [
-    'Sky Bar, Zurich',
-    'Zürichhorn Park',
-    'Ristorante Lucia, Zurich',
-    'Blue Bottle Coffee, Hayes Valley',
-    'Central Cafe, Zurich',
-    'Lake Promenade, Zurich',
-    'Letten Riverside, Zurich',
-    'Kraftwerk Event Space, Zurich',
-];
+const MAX_DESC_WORDS = 50;
 
-type Visibility = 'PRIVATE' | 'PUBLIC';
 type EventType = 'SPONTANEOUS' | 'LONG_PLAN';
+
+function wordCount(text: string): number {
+    return text.trim() ? text.trim().split(/\s+/).length : 0;
+}
 
 /** Returns today's date as YYYY-MM-DD in UTC */
 function todayUTC(): string {
     return new Date().toISOString().slice(0, 10);
 }
 
-function tomorrowUTC(): string {
-    const now = new Date();
-    now.setUTCDate(now.getUTCDate() + 1);
-    return now.toISOString().slice(0, 10);
-}
-
 export default function CreateEventScreen() {
     const router = useRouter();
     const { user } = useAuth();
 
-    const [eventName, setEventName] = useState('');
-    const [eventDescription, setEventDescription] = useState('');
-    const [eventType, setEventType] = useState<EventType>('SPONTANEOUS');
-    const [time, setTime] = useState('');
-    const [eventDate, setEventDate] = useState('');
-    const [locationQuery, setLocationQuery] = useState('');
-    const [selectedLocation, setSelectedLocation] = useState('');
-    const [locationPickerOpen, setLocationPickerOpen] = useState(false);
-    const [participantLimit, setParticipantLimit] = useState('8');
-    const [visibility, setVisibility] = useState<Visibility>('PRIVATE');
+    const [eventType, setEventType] = useState<EventType | null>(null);
+    const [title, setTitle] = useState('');
+    const [description, setDescription] = useState('');
+    const [location, setLocation] = useState('');
+    const [date, setDate] = useState('');   // YYYY-MM-DD, long-plan only
+    const [time, setTime] = useState('');   // HH:MM
     const [submitting, setSubmitting] = useState(false);
+    const [postToGlobal, setPostToGlobal] = useState(false);
 
     const [dailyUsed, setDailyUsed] = useState<number | null>(null);
     const [dailyLoading, setDailyLoading] = useState(true);
+    
+    // Global Bubble subscription status
+    const [accountType, setAccountType] = useState<string | null>(null);
+    const [accountTypeLoading, setAccountTypeLoading] = useState(true);
 
-    const eventsUsedToday = dailyUsed ?? 0;
-    const eventsRemainingToday = Math.max(0, MAX_EVENTS_PER_DAY - eventsUsedToday);
-    const isLocked = eventsRemainingToday === 0;
-
-    const normalizedQuery = locationQuery.trim().toLowerCase();
-    const filteredPlaces = PLACE_OPTIONS.filter((place) => place.toLowerCase().includes(normalizedQuery));
-    const participantLimitNumber = Number.parseInt(participantLimit, 10);
-    const timeOk = /^\d{2}:\d{2}$/.test(time.trim());
-    const selectedDate = eventDate.trim();
-    const dateOk =
-        eventType === 'SPONTANEOUS'
-            ? [todayUTC(), tomorrowUTC()].includes(selectedDate)
-            : /^\d{4}-\d{2}-\d{2}$/.test(selectedDate) && selectedDate >= tomorrowUTC();
-    const isReady =
-        !isLocked &&
-        !!eventName.trim() &&
-        eventName.trim().length <= MAX_TITLE_CHARS &&
-        eventDescription.trim().length <= MAX_DESC_CHARS &&
-        timeOk &&
-        dateOk &&
-        !!selectedLocation.trim() &&
-        Number.isInteger(participantLimitNumber) &&
-        participantLimitNumber >= 1;
+    const pingRemaining = dailyUsed === null ? null : Math.max(0, MAX_EVENTS_PER_DAY - dailyUsed);
+    const isLocked = pingRemaining === 0;
+    
+    // Check if user can post to Global Bubble
+    const canPostGlobal = accountType === 'BUSINESS' || accountType === 'INFLUENCER';
 
     useEffect(() => {
         async function fetchCount() {
@@ -116,30 +86,50 @@ export default function CreateEventScreen() {
         fetchCount();
     }, [user?.user_id]);
 
-    function adjustParticipantLimit(delta: number) {
-        const current = Number.isFinite(participantLimitNumber) ? participantLimitNumber : 1;
-        const nextValue = Math.min(999, Math.max(1, current + delta));
-        setParticipantLimit(String(nextValue));
-    }
+    // Fetch user's account type for Global Bubble eligibility
+    useEffect(() => {
+        async function fetchAccountType() {
+            if (!user?.user_id || !user?.token) {
+                setAccountTypeLoading(false);
+                return;
+            }
+            try {
+                const res = await fetch(`${API_BASE_URL}/user/profile?user_id=${user.user_id}`, {
+                    headers: { Authorization: `Bearer ${user.token}` },
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    setAccountType(data.account_type ?? 'NORMAL');
+                }
+            } catch (err) {
+                console.log('[CREATE_EVENT] Failed to fetch account type:', err);
+            }
+            finally {
+                setAccountTypeLoading(false);
+            }
+        }
+        fetchAccountType();
+    }, [user?.user_id]);
 
-    function chooseLocation(place: string) {
-        setSelectedLocation(place);
-        setLocationQuery(place);
-        setLocationPickerOpen(false);
-    }
+    const descWords = wordCount(description);
+    const titleOk = title.trim().length > 0 && title.length <= MAX_TITLE_CHARS;
+    const descOk = descWords <= MAX_DESC_WORDS;
+    const dateOk = eventType === 'SPONTANEOUS' || (date.trim().length === 10);
+    const timeOk = /^\d{2}:\d{2}$/.test(time.trim());
 
-    function getStartTimeIso(): string {
-        const dateValue = eventDate.trim();
-        return new Date(`${dateValue}T${time.trim()}:00Z`).toISOString();
-    }
+    const isReady = !isLocked && !!eventType && titleOk && descOk && location.trim() && dateOk && timeOk;
 
     async function handleSubmit() {
         if (!isReady || !user?.user_id || !user?.token) return;
         setSubmitting(true);
         try {
-            const startTime = getStartTimeIso();
+            const dateStr = eventType === 'SPONTANEOUS' ? todayUTC() : date.trim();
+            const startTime = new Date(`${dateStr}T${time.trim()}:00Z`).toISOString();
 
-            const res = await fetch(`${API_BASE_URL}/event/ping`, {
+            // Choose endpoint based on whether posting to Global Bubble
+            const endpoint = postToGlobal ? '/event/global' : '/event/ping';
+
+            const res = await fetch(`${API_BASE_URL}${endpoint}`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -147,13 +137,11 @@ export default function CreateEventScreen() {
                 },
                 body: JSON.stringify({
                     user_id: user.user_id,
-                    title: eventName.trim(),
-                    description: eventDescription.trim() || null,
-                    location: selectedLocation.trim(),
+                    title: title.trim(),
+                    description: description.trim() || null,
+                    location: location.trim(),
                     start_time: startTime,
                     event_type: eventType,
-                    participant_limit: participantLimitNumber,
-                    visibility,
                 }),
             });
 
@@ -171,7 +159,8 @@ export default function CreateEventScreen() {
         }
     }
 
-    const dotColor = (remaining: number) => {
+    const dotColor = (remaining: number | null) => {
+        if (remaining === null) return COLORS.lightText;
         if (remaining === 0) return COLORS.danger;
         if (remaining <= 2) return '#F59E0B';
         return COLORS.green;
@@ -191,11 +180,11 @@ export default function CreateEventScreen() {
 
                     <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
 
-                        {/* Event Name */}
+                        {/* Title */}
                         <View style={styles.titleSection}>
-                            <Text style={styles.title}>CREATE /</Text>
-                            <Text style={styles.titleHighlight}>EVENT</Text>
-                            <Text style={styles.subtitle}>SET THE DETAILS FOR YOUR GATHERING.</Text>
+                            <Text style={styles.title}>LIVE /</Text>
+                            <Text style={styles.titleHighlight}>PING</Text>
+                            <Text style={styles.subtitle}>REQUEST A GATHERING.</Text>
                         </View>
 
                         {/* Daily quota bar */}
@@ -203,11 +192,11 @@ export default function CreateEventScreen() {
                             <ActivityIndicator color={COLORS.purple} style={{ marginBottom: 24 }} />
                         ) : (
                             <View style={[styles.quotaBar, isLocked && styles.quotaBarLocked]}>
-                                <View style={[styles.quotaDot, { backgroundColor: dotColor(eventsRemainingToday) }]} />
+                                <View style={[styles.quotaDot, { backgroundColor: dotColor(pingRemaining) }]} />
                                 <Text style={[styles.quotaText, isLocked && { color: COLORS.danger }]}>
                                     {isLocked
                                         ? `DAILY LIMIT REACHED — ${MAX_EVENTS_PER_DAY}/${MAX_EVENTS_PER_DAY} EVENTS USED`
-                                        : `${eventsUsedToday} / ${MAX_EVENTS_PER_DAY} EVENTS CREATED TODAY`}
+                                        : `${pingRemaining} / ${MAX_EVENTS_PER_DAY} EVENTS REMAINING TODAY`}
                                 </Text>
                             </View>
                         )}
@@ -224,263 +213,207 @@ export default function CreateEventScreen() {
                             </View>
                         )}
 
-                        {/* Form */}
+                        {/* Type selector — hidden when locked */}
                         {!isLocked && (
                             <>
-                                <View style={styles.formSection}>
-                                    <View style={styles.fieldGroup}>
-                                        <Text style={styles.label}>EVENT TYPE</Text>
-                                        <View style={styles.typeRow}>
-                                            <TouchableOpacity
-                                                style={[styles.typeBubble, eventType === 'SPONTANEOUS' && styles.typeBubbleActive]}
-                                                onPress={() => setEventType('SPONTANEOUS')}
-                                                activeOpacity={0.7}
-                                            >
-                                                <Ionicons
-                                                    name="flash"
-                                                    size={16}
-                                                    color={eventType === 'SPONTANEOUS' ? COLORS.white : COLORS.lightText}
-                                                    style={{ marginRight: 6 }}
-                                                />
-                                                <Text style={[styles.typeBubbleText, eventType === 'SPONTANEOUS' && styles.typeBubbleTextActive]}>
-                                                    SPONTANEOUS
-                                                </Text>
-                                            </TouchableOpacity>
-
-                                            <TouchableOpacity
-                                                style={[styles.typeBubble, eventType === 'LONG_PLAN' && styles.typeBubbleActive]}
-                                                onPress={() => setEventType('LONG_PLAN')}
-                                                activeOpacity={0.7}
-                                            >
-                                                <Ionicons
-                                                    name="calendar"
-                                                    size={16}
-                                                    color={eventType === 'LONG_PLAN' ? COLORS.white : COLORS.lightText}
-                                                    style={{ marginRight: 6 }}
-                                                />
-                                                <Text style={[styles.typeBubbleText, eventType === 'LONG_PLAN' && styles.typeBubbleTextActive]}>
-                                                    LONG PLAN
-                                                </Text>
-                                            </TouchableOpacity>
-                                        </View>
-                                        <View style={styles.infoBox}>
-                                            <Ionicons name="time-outline" size={14} color={COLORS.purple} />
-                                            <Text style={styles.infoText}>
-                                                Spontaneous events stay visible for 24 hours from creation. Long plans are scheduled for a future day or next week.
-                                            </Text>
-                                        </View>
-                                    </View>
-
-                                    <View style={styles.fieldGroup}>
-                                        <Text style={styles.label}>EVENT NAME</Text>
-                                        <View style={styles.labelRow}>
-                                            <Text style={styles.labelHint}>Keep it short and clear.</Text>
-                                            <Text style={styles.charCount}>{eventName.length}/{MAX_TITLE_CHARS}</Text>
-                                        </View>
-                                        <TextInput
-                                            style={styles.input}
-                                            placeholder="E.G. DINNER, RUN, WORKSHOP"
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={eventName}
-                                            onChangeText={setEventName}
-                                            autoCapitalize="words"
-                                            maxLength={MAX_TITLE_CHARS}
+                                <Text style={styles.label}>TYPE</Text>
+                                <View style={styles.typeRow}>
+                                    <TouchableOpacity
+                                        style={[styles.typeBubble, eventType === 'SPONTANEOUS' && styles.typeBubbleActive]}
+                                        onPress={() => setEventType('SPONTANEOUS')}
+                                        activeOpacity={0.7}
+                                    >
+                                        <Ionicons
+                                            name="flash"
+                                            size={16}
+                                            color={eventType === 'SPONTANEOUS' ? COLORS.white : COLORS.lightText}
+                                            style={{ marginRight: 6 }}
                                         />
-                                    </View>
+                                        <Text style={[styles.typeBubbleText, eventType === 'SPONTANEOUS' && styles.typeBubbleTextActive]}>
+                                            SPONTANEOUS
+                                        </Text>
+                                    </TouchableOpacity>
 
-                                    <View style={styles.fieldGroup}>
-                                        <View style={styles.labelRow}>
-                                            <Text style={styles.label}>EVENT DESCRIPTION</Text>
-                                            <Text style={styles.charCount}>{eventDescription.length}/{MAX_DESC_CHARS}</Text>
-                                        </View>
-                                        <TextInput
-                                            style={styles.textArea}
-                                            placeholder="TELL PEOPLE WHAT TO EXPECT"
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={eventDescription}
-                                            onChangeText={setEventDescription}
-                                            multiline
-                                            numberOfLines={3}
-                                            maxLength={MAX_DESC_CHARS}
-                                            textAlignVertical="top"
+                                    <TouchableOpacity
+                                        style={[styles.typeBubble, eventType === 'LONG_PLAN' && styles.typeBubbleActive]}
+                                        onPress={() => setEventType('LONG_PLAN')}
+                                        activeOpacity={0.7}
+                                    >
+                                        <Ionicons
+                                            name="calendar"
+                                            size={16}
+                                            color={eventType === 'LONG_PLAN' ? COLORS.white : COLORS.lightText}
+                                            style={{ marginRight: 6 }}
                                         />
-                                    </View>
+                                        <Text style={[styles.typeBubbleText, eventType === 'LONG_PLAN' && styles.typeBubbleTextActive]}>
+                                            LONG PLAN
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
 
-                                    <View style={styles.fieldGroup}>
-                                        <Text style={styles.label}>DATE</Text>
-                                        {eventType === 'SPONTANEOUS' ? (
-                                            <>
-                                                <View style={styles.typeRow}>
-                                                    <TouchableOpacity
-                                                        style={[styles.typeBubble, eventDate === todayUTC() && styles.typeBubbleActive]}
-                                                        onPress={() => setEventDate(todayUTC())}
-                                                        activeOpacity={0.7}
-                                                    >
-                                                        <Text style={[styles.typeBubbleText, eventDate === todayUTC() && styles.typeBubbleTextActive]}>
-                                                            TODAY
-                                                        </Text>
-                                                    </TouchableOpacity>
-
-                                                    <TouchableOpacity
-                                                        style={[styles.typeBubble, eventDate === tomorrowUTC() && styles.typeBubbleActive]}
-                                                        onPress={() => setEventDate(tomorrowUTC())}
-                                                        activeOpacity={0.7}
-                                                    >
-                                                        <Text style={[styles.typeBubbleText, eventDate === tomorrowUTC() && styles.typeBubbleTextActive]}>
-                                                            TOMORROW
-                                                        </Text>
-                                                    </TouchableOpacity>
-                                                </View>
-                                                <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '600', marginBottom: 8 }}>
-                                                    Spontaneous events can only be scheduled for today or tomorrow.
-                                                </Text>
-                                            </>
-                                        ) : null}
-                                        <TextInput
-                                            style={styles.input}
-                                            placeholder={eventType === 'SPONTANEOUS' ? 'YYYY-MM-DD (TODAY OR TOMORROW)' : 'YYYY-MM-DD'}
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={eventDate}
-                                            onChangeText={setEventDate}
-                                            keyboardType="numbers-and-punctuation"
-                                            maxLength={10}
-                                        />
-                                        <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '600', marginTop: 8 }}>
-                                            {eventType === 'SPONTANEOUS'
-                                                ? 'Choose today or tomorrow.'
-                                                : 'Choose a future date for your long plan.'}
+                                {eventType === 'SPONTANEOUS' && (
+                                    <View style={styles.infoBox}>
+                                        <Ionicons name="flash" size={14} color={COLORS.purple} />
+                                        <Text style={styles.infoText}>
+                                            Spontaneous pings notify your circle immediately and are for today only.
                                         </Text>
                                     </View>
-
-                                    <View style={styles.fieldGroup}>
-                                        <Text style={styles.label}>TIME</Text>
-                                        <TextInput
-                                            style={[styles.input, { width: 160 }]}
-                                            placeholder="HH:MM UTC"
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={time}
-                                            onChangeText={setTime}
-                                            keyboardType="numbers-and-punctuation"
-                                            maxLength={5}
-                                        />
+                                )}
+                                {eventType === 'LONG_PLAN' && (
+                                    <View style={styles.infoBox}>
+                                        <Ionicons name="calendar-outline" size={14} color={COLORS.purple} />
+                                        <Text style={styles.infoText}>
+                                            Long plans become visible to your friends at 8:30 AM on the event day and stay up until the event starts.
+                                        </Text>
                                     </View>
+                                )}
 
-                                    <View style={styles.fieldGroup}>
-                                        <Text style={styles.label}>LOCATION</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            placeholder="SEARCH OR TYPE A PLACE"
-                                            placeholderTextColor={COLORS.greyText}
-                                            value={locationQuery}
-                                            onChangeText={(text) => {
-                                                setLocationQuery(text);
-                                                setLocationPickerOpen(true);
+                                {/* GLOBAL BUBBLE SECTION — Only for BUSINESS/INFLUENCER */}
+                                {accountTypeLoading ? (
+                                    <ActivityIndicator color={COLORS.purple} style={{ marginVertical: 20 }} />
+                                ) : canPostGlobal ? (
+                                    <View style={styles.globalBubbleCard}>
+                                        <View style={styles.globalBubbleHeader}>
+                                            <Ionicons name="globe" size={18} color={COLORS.white} style={{ marginRight: 8 }} />
+                                            <Text style={styles.globalBubbleTitle}>POST TO GLOBAL BUBBLE</Text>
+                                        </View>
+                                        <Text style={styles.globalBubbleSubtitle}>
+                                            Broadcast to all users in your area. Requires Business or Influencer account.
+                                        </Text>
+                                        <TouchableOpacity
+                                            style={[styles.globalBubbleToggle, postToGlobal && styles.globalBubbleToggleActive]}
+                                            onPress={() => setPostToGlobal(!postToGlobal)}
+                                        >
+                                            <View style={[styles.toggleCircle, postToGlobal && styles.toggleCircleActive]} />
+                                            <Text style={styles.toggleText}>{postToGlobal ? 'ENABLED' : 'DISABLED'}</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : (
+                                    <View style={styles.globalBubbleLockedCard}>
+                                        <View style={styles.lockedHeader}>
+                                            <Ionicons name="lock-closed" size={18} color={COLORS.danger} style={{ marginRight: 8 }} />
+                                            <Text style={styles.lockedHeaderText}>GLOBAL BUBBLE — LOCKED</Text>
+                                        </View>
+                                        <Text style={styles.lockedMessage}>
+                                            Upgrade to a Business or Influencer account to post events to the Global Bubble and reach all users in your area.
+                                        </Text>
+                                        <TouchableOpacity
+                                            style={styles.upgradeButton}
+                                            onPress={() => {
+                                                Alert.alert(
+                                                    'Upgrade Account',
+                                                    'Visit your profile settings to upgrade your account type.',
+                                                    [{ text: 'OK' }]
+                                                );
                                             }}
-                                            onFocus={() => setLocationPickerOpen(true)}
-                                            onPressIn={() => setLocationPickerOpen(true)}
-                                            autoCapitalize="words"
-                                        />
-                                        {locationPickerOpen && (
-                                            <>
-                                                <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '600', marginTop: 8, marginBottom: 12 }}>
-                                                    Pick a place from the list below.
-                                                </Text>
-                                                {filteredPlaces.length > 0 ? (
-                                                    <View style={{ gap: 8 }}>
-                                                        {filteredPlaces.map((place) => (
-                                                            <TouchableOpacity
-                                                                key={place}
-                                                                style={[
-                                                                    styles.locationChip,
-                                                                    selectedLocation === place && styles.locationChipActive,
-                                                                ]}
-                                                                onPress={() => chooseLocation(place)}
-                                                            >
-                                                                <Ionicons
-                                                                    name="location-outline"
-                                                                    size={14}
-                                                                    color={selectedLocation === place ? COLORS.background : COLORS.white}
-                                                                    style={{ marginRight: 8 }}
-                                                                />
-                                                                <Text style={[
-                                                                    styles.locationChipText,
-                                                                    selectedLocation === place && styles.locationChipTextActive,
-                                                                ]}>
-                                                                    {place}
-                                                                </Text>
-                                                            </TouchableOpacity>
-                                                        ))}
-                                                    </View>
-                                                ) : (
-                                                    <View style={styles.infoBox}>
-                                                        <Ionicons name="search-outline" size={14} color={COLORS.purple} />
-                                                        <Text style={styles.infoText}>No places matched your search.</Text>
-                                                    </View>
-                                                )}
-                                            </>
-                                        )}
+                                        >
+                                            <Text style={styles.upgradeButtonText}>UPGRADE ACCOUNT</Text>
+                                        </TouchableOpacity>
                                     </View>
+                                )}
 
-                                    <View style={styles.fieldGroup}>
-                                        <View style={styles.labelRow}>
-                                            <Text style={styles.label}>PARTICIPANT LIMIT</Text>
-                                            <Text style={styles.charCount}>{participantLimitNumber || 0} PEOPLE</Text>
-                                        </View>
-                                        <View style={styles.stepperRow}>
-                                            <TouchableOpacity style={styles.stepperButton} onPress={() => adjustParticipantLimit(-1)}>
-                                                <Ionicons name="remove" size={18} color={COLORS.white} />
-                                            </TouchableOpacity>
+                                {/* Fields */}
+                                {eventType && (
+                                    <View style={styles.formSection}>
+
+                                        {/* Title */}
+                                        <View style={styles.fieldGroup}>
+                                            <View style={styles.labelRow}>
+                                                <Text style={styles.label}>TITLE</Text>
+                                                <Text style={[
+                                                    styles.charCount,
+                                                    title.length > MAX_TITLE_CHARS && styles.charCountOver,
+                                                ]}>
+                                                    {title.length}/{MAX_TITLE_CHARS}
+                                                </Text>
+                                            </View>
                                             <TextInput
-                                                style={[styles.input, styles.stepperInput]}
-                                                value={participantLimit}
-                                                onChangeText={setParticipantLimit}
-                                                keyboardType="number-pad"
-                                                placeholder="8"
+                                                style={[styles.input, title.length > MAX_TITLE_CHARS && styles.inputError]}
+                                                placeholder="E.G. COFFEE, DRINKS, RUN"
                                                 placeholderTextColor={COLORS.greyText}
+                                                value={title}
+                                                onChangeText={setTitle}
+                                                maxLength={MAX_TITLE_CHARS + 5}
+                                                autoCapitalize="characters"
                                             />
-                                            <TouchableOpacity style={styles.stepperButton} onPress={() => adjustParticipantLimit(1)}>
-                                                <Ionicons name="add" size={18} color={COLORS.white} />
-                                            </TouchableOpacity>
                                         </View>
-                                    </View>
 
-                                    <View style={styles.fieldGroup}>
-                                        <View style={styles.labelRow}>
-                                            <Text style={styles.label}>VISIBILITY</Text>
-                                        </View>
-                                        <View style={styles.visibilityRow}>
-                                            <TouchableOpacity
-                                                style={[styles.visibilityButton, visibility === 'PRIVATE' && styles.visibilityButtonActive]}
-                                                onPress={() => setVisibility('PRIVATE')}
-                                            >
-                                                <Text style={[styles.visibilityButtonText, visibility === 'PRIVATE' && styles.visibilityButtonTextActive]}>
-                                                    PRIVATE
+                                        {/* Description */}
+                                        <View style={styles.fieldGroup}>
+                                            <View style={styles.labelRow}>
+                                                <Text style={styles.label}>WHAT ARE WE DOING?</Text>
+                                                <Text style={[
+                                                    styles.charCount,
+                                                    descWords > MAX_DESC_WORDS && styles.charCountOver,
+                                                ]}>
+                                                    {descWords}/{MAX_DESC_WORDS} words
                                                 </Text>
-                                            </TouchableOpacity>
-                                            <TouchableOpacity
-                                                style={[styles.visibilityButton, visibility === 'PUBLIC' && styles.visibilityButtonActive]}
-                                                onPress={() => setVisibility('PUBLIC')}
-                                            >
-                                                <Text style={[styles.visibilityButtonText, visibility === 'PUBLIC' && styles.visibilityButtonTextActive]}>
-                                                    PUBLIC
-                                                </Text>
-                                            </TouchableOpacity>
+                                            </View>
+                                            <TextInput
+                                                style={[styles.textArea, !descOk && styles.inputError]}
+                                                placeholder="DESCRIBE WHAT'S HAPPENING..."
+                                                placeholderTextColor={COLORS.greyText}
+                                                value={description}
+                                                onChangeText={setDescription}
+                                                multiline
+                                                numberOfLines={3}
+                                                textAlignVertical="top"
+                                            />
                                         </View>
-                                        <View style={styles.infoBox}>
-                                            <Ionicons name="people-outline" size={14} color={COLORS.purple} />
-                                            <Text style={styles.infoText}>
-                                                Private is for friends only. Public is for everyone.
+
+                                        {/* Location */}
+                                        <View style={styles.fieldGroup}>
+                                            <Text style={styles.label}>LOCATION</Text>
+                                            <TextInput
+                                                style={styles.input}
+                                                placeholder="WHERE ARE WE MEETING?"
+                                                placeholderTextColor={COLORS.greyText}
+                                                value={location}
+                                                onChangeText={setLocation}
+                                            />
+                                        </View>
+
+                                        {/* Date — long-plan only */}
+                                        {eventType === 'LONG_PLAN' && (
+                                            <View style={styles.fieldGroup}>
+                                                <Text style={styles.label}>DATE (YYYY-MM-DD)</Text>
+                                                <TextInput
+                                                    style={styles.input}
+                                                    placeholder="E.G. 2026-05-20"
+                                                    placeholderTextColor={COLORS.greyText}
+                                                    value={date}
+                                                    onChangeText={setDate}
+                                                    keyboardType="numbers-and-punctuation"
+                                                    maxLength={10}
+                                                />
+                                            </View>
+                                        )}
+
+                                        {/* Time */}
+                                        <View style={styles.fieldGroup}>
+                                            <Text style={styles.label}>
+                                                {eventType === 'SPONTANEOUS' ? 'WHEN TODAY? (HH:MM UTC)' : 'TIME (HH:MM UTC)'}
                                             </Text>
+                                            <TextInput
+                                                style={[styles.input, { width: 140 }]}
+                                                placeholder="E.G. 14:30"
+                                                placeholderTextColor={COLORS.greyText}
+                                                value={time}
+                                                onChangeText={setTime}
+                                                keyboardType="numbers-and-punctuation"
+                                                maxLength={5}
+                                            />
                                         </View>
+
                                     </View>
-                                </View>
+                                )}
                             </>
                         )}
 
                     </ScrollView>
 
                     {/* Footer */}
-                        {!isLocked && (
+                    {!isLocked && (
                         <View style={styles.footer}>
                             <TouchableOpacity
                                 style={[styles.submitButton, (!isReady || submitting) && styles.submitButtonDisabled]}
@@ -493,7 +426,7 @@ export default function CreateEventScreen() {
                                     <>
                                         <Ionicons name="flash" size={18} color={COLORS.background} style={{ marginRight: 8 }} />
                                         <Text style={styles.submitButtonText}>
-                                            CREATE EVENT
+                                            {eventType === 'SPONTANEOUS' ? 'SEND PING' : 'SCHEDULE EVENT'}
                                         </Text>
                                     </>
                                 )}
@@ -549,11 +482,6 @@ const styles = StyleSheet.create({
     label: {
         fontSize: 11, fontWeight: '900', color: COLORS.white, letterSpacing: 2, marginBottom: 10,
     },
-    labelHint: {
-        fontSize: 11,
-        fontWeight: '600',
-        color: COLORS.lightText,
-    },
     labelRow: {
         flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10,
     },
@@ -583,76 +511,6 @@ const styles = StyleSheet.create({
         padding: 12, marginBottom: 24, backgroundColor: COLORS.cardDark,
     },
     infoText: { flex: 1, fontSize: 12, fontWeight: '600', color: COLORS.lightText, lineHeight: 18 },
-
-    locationChip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: COLORS.borderColor,
-        borderRadius: 14,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        backgroundColor: COLORS.cardDark,
-    },
-    locationChipActive: {
-        backgroundColor: COLORS.purple,
-        borderColor: COLORS.purple,
-    },
-    locationChipText: {
-        flex: 1,
-        color: COLORS.white,
-        fontSize: 13,
-        fontWeight: '700',
-    },
-    locationChipTextActive: {
-        color: COLORS.background,
-    },
-
-    stepperRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-    },
-    stepperButton: {
-        width: 44,
-        height: 44,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: COLORS.purple,
-    },
-    stepperInput: {
-        flex: 1,
-        textAlign: 'center',
-    },
-
-    visibilityRow: {
-        flexDirection: 'row',
-        gap: 12,
-        marginBottom: 12,
-    },
-    visibilityButton: {
-        flex: 1,
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-        borderRadius: 16,
-        paddingVertical: 14,
-        alignItems: 'center',
-        backgroundColor: COLORS.cardDark,
-    },
-    visibilityButtonActive: {
-        borderColor: COLORS.purple,
-        backgroundColor: COLORS.purple,
-    },
-    visibilityButtonText: {
-        color: COLORS.lightText,
-        fontSize: 12,
-        fontWeight: '900',
-        letterSpacing: 1,
-    },
-    visibilityButtonTextActive: {
-        color: COLORS.white,
-    },
 
     // GLOBAL BUBBLE STYLES
     globalBubbleCard: {
