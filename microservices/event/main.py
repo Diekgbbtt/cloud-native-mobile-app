@@ -190,11 +190,97 @@ def create_ping(req: PingCreateRequest):
             sqs_client.send_message(
                 QueueUrl=events_notification_queue_url,
                 MessageBody=json.dumps(
-                    {"event_id": req.event_id, "creator_user_id": req.creator_user_id}
+                    {"event_id": event_id, "creator_user_id": req.user_id}
                 ),
             )
     except Exception:
         logger.exception("Failed to publish event notification to SQS")
+
+    return item
+
+
+@router.post("/global")
+def create_global_event(req: PingCreateRequest):
+    """
+    Create a Global Bubble event — restricted to BUSINESS and INFLUENCER accounts.
+    Same validation as /ping, but requires account_type authorization.
+    Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
+    
+    Authorization: Only BUSINESS and INFLUENCER account types can post to Global Bubble.
+    """
+    # Step 1: Validate input
+    if len(req.title) > 50:
+        raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
+    if req.description:
+        if len(req.description.strip().split()) > 50:
+            raise HTTPException(status_code=400, detail="Description must be 50 words or less.")
+
+    # Step 2: Authorization check — fetch user profile and verify account_type
+    try:
+        user_profile_resp = users_table.get_item(
+            Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
+        )
+        user_profile = user_profile_resp.get("Item")
+        
+        if not user_profile:
+            raise HTTPException(status_code=404, detail="User profile not found")
+        
+        account_type = user_profile.get("account_type", "NORMAL")
+        
+        if account_type not in ("BUSINESS", "INFLUENCER"):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Only subscribed Business and Influencer accounts can post Global events. Your account type: {account_type}"
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to verify user account type: {e}")
+        raise HTTPException(status_code=500, detail="Failed to verify account authorization")
+
+    # Step 3: Rate limiting — enforce 5 events per day
+    window_start = _get_window_start()
+    used = _count_user_events_in_window(req.user_id, window_start)
+    if used >= MAX_EVENTS_PER_DAY:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily event limit reached ({MAX_EVENTS_PER_DAY}/day). Resets at 8:30 AM UTC."
+        )
+
+    # Step 4: Create the event
+    event_id = str(uuid.uuid4())
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    item = {
+        "PK": f"EVENT#{event_id}",
+        "SK": "METADATA",
+        "event_id": event_id,
+        "title": req.title,
+        "description": req.description,
+        "location": req.location,
+        "start_time": req.start_time,
+        "event_type": req.event_type,
+        "created_by": req.user_id,
+        "created_at": created_at,
+        "is_global": True,  # Mark as global for filtering in discovery
+    }
+    events_table.put_item(Item=item)
+
+    # Publish notification to SQS
+    try:
+        if events_notification_queue_url:
+            sqs_client.send_message(
+                QueueUrl=events_notification_queue_url,
+                MessageBody=json.dumps(
+                    {
+                        "event_id": event_id,
+                        "creator_user_id": req.user_id,
+                        "is_global": True,
+                    }
+                ),
+            )
+    except Exception:
+        logger.exception("Failed to publish global event notification to SQS")
 
     return item
 

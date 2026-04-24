@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { View, StyleSheet, Text, Animated } from 'react-native';
 import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
 
-import { AuthProvider, useAuth } from '@/app/context/AuthContext';
-import { ToastProvider } from '@/app/context/ToastContext';
-import { NotificationProvider } from '@/app/context/NotificationContext';
-import { BubbleColors } from '@/constants/theme';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { ToastProvider } from '@/context/ToastContext';
+import { NotificationProvider } from '@/context/NotificationContext';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -62,30 +61,81 @@ function RootLayoutNav() {
         // Wait until Auth is done checking AND our 2.5s artificial boot is finished
         if (isLoading || isBooting || !navigationState?.key) return;
 
-        const inAuthGroup = segments[0] === 'welcome' || segments[0] === 'login' || segments[0] === 'signup' || segments[0] === 'subscription';
-        const inCompleteProfile = segments[0] === 'complete-profile';
+            const inWelcome = segments[0] === 'welcome';
+            const inLogin = segments[0] === 'login';
+            const inSignup = segments[0] === 'signup';
+            const inSubscription = segments[0] === 'subscription';
+            const inCompleteProfile = segments[0] === 'complete-profile';
+            const inAuthGroup = inWelcome || inLogin || inSignup || inSubscription;
+            const inOnboarding = inAuthGroup || inCompleteProfile;
+            const inValidAppScreen = segments[0] === '(tabs)' || [
+                'profile', 'edit-profile', 'create-post', 'create-event',
+                'user', 'Chats', 'manage-global-events',
+            ].includes(segments[0]);
 
-        setTimeout(() => {
-            if (!user && !inAuthGroup) {
-                // Send new/logged-out users to the Welcome screen
-                console.log('[FRONTEND] Routing: No user detected, going to welcome');
-                router.replace('/welcome');
-            } else if (user && inAuthGroup) {
-                // Check if is_new_user to route to complete-profile first
-                if (user.is_new_user && !inCompleteProfile) {
-                    console.log('[FRONTEND] Routing: New user detected, going to complete-profile');
-                    router.replace('/complete-profile');
-                } else {
-                    // Send logged-in users straight to the Feed
-                    console.log('[FRONTEND] Routing: Returning user, going to feed');
-                    router.replace('/(tabs)');
+            setTimeout(() => {
+                // ========================================
+                // CASE 1: Not authenticated
+                // ========================================
+                if (!user && !inAuthGroup) {
+                    console.log('[FRONTEND] Routing: Not authenticated and not on auth screen, going to welcome');
+                    router.replace('/welcome');
+                    return;
                 }
-            } else if (user && !user.is_new_user && inCompleteProfile) {
-                // If user has already set a username, take them to feed
-                console.log('[FRONTEND] Routing: Profile already complete, going to feed');
-                router.replace('/(tabs)');
-            }
-        }, 0); 
+
+                // ========================================
+                // CASE 2: Authenticated user on LOGIN or SIGNUP screen
+                // TRAP PREVENTION: Never allow authenticated users to stay on login/signup
+                // ========================================
+                if (user && (inLogin || inSignup)) {
+                    console.warn('[FRONTEND] Routing: ⚠️ TRAP PREVENTION - Authenticated user on auth screen, redirecting');
+                    if (user.is_new_user) {
+                        console.log('[FRONTEND] Routing: User is new, going to complete-profile');
+                        router.replace('/complete-profile');
+                    } else {
+                        console.log('[FRONTEND] Routing: User is returning, going to feed');
+                        router.replace('/(tabs)');
+                    }
+                    return;
+                }
+
+                // ========================================
+                // CASE 3: Authenticated user on SUBSCRIPTION screen
+                // ALLOWED: This is part of the payment onboarding flow
+                // ========================================
+                if (user && inSubscription) {
+                    console.log('[FRONTEND] Routing: User in subscription payment flow, allowing');
+                    return;
+                }
+
+                // ========================================
+                // CASE 4: Authenticated user on COMPLETE-PROFILE screen
+                // ========================================
+                if (user && inCompleteProfile) {
+                    if (user.is_new_user) {
+                        console.log('[FRONTEND] Routing: User on complete-profile and is_new_user, allowing');
+                        return;
+                    } else {
+                        console.log('[FRONTEND] Routing: User on complete-profile but already completed, going to feed');
+                        router.replace('/(tabs)');
+                        return;
+                    }
+                }
+
+                // ========================================
+                // CASE 5: Authenticated user NOT on onboarding or any valid app screen
+                // ========================================
+                if (user && !inOnboarding && !inValidAppScreen) {
+                    if (user.is_new_user) {
+                        console.log('[FRONTEND] Routing: New user not on onboarding, going to complete-profile');
+                        router.replace('/complete-profile');
+                    } else {
+                        console.log('[FRONTEND] Routing: Returning user, going to feed');
+                        router.replace('/(tabs)');
+                    }
+                    return;
+                }
+            }, 0);
 
     }, [user, isLoading, isBooting, segments, navigationState?.key]);
 
@@ -99,10 +149,12 @@ function RootLayoutNav() {
             {/* ALWAYS render the Stack so Expo Router mounts it instantly! */}
             <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
                 <Stack.Screen name="welcome" />
-                <Stack.Screen name="login" options={{ presentation: 'fullScreenModal' }} />
-                <Stack.Screen name="signup" options={{ presentation: 'fullScreenModal' }} />
-                <Stack.Screen name="complete-profile" options={{ presentation: 'fullScreenModal' }} />
-                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="login" />
+                <Stack.Screen name="signup" />
+                <Stack.Screen name="complete-profile" />
+                <Stack.Screen name="subscription" />
+                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                <Stack.Screen name="Chats" options={{ headerShown: false }} />
                 <Stack.Screen name="user/[id]" options={{ presentation: 'modal' }} />
             </Stack>
 

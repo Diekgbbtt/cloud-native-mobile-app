@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useAuth } from '@/app/context/AuthContext';
+import { useAuth } from '@/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import LocationGate from '@/components/LocationGate';
 
@@ -49,12 +49,20 @@ export default function CreateEventScreen() {
     const [date, setDate] = useState('');   // YYYY-MM-DD, long-plan only
     const [time, setTime] = useState('');   // HH:MM
     const [submitting, setSubmitting] = useState(false);
+    const [postToGlobal, setPostToGlobal] = useState(false);
 
     const [dailyUsed, setDailyUsed] = useState<number | null>(null);
     const [dailyLoading, setDailyLoading] = useState(true);
+    
+    // Global Bubble subscription status
+    const [accountType, setAccountType] = useState<string | null>(null);
+    const [accountTypeLoading, setAccountTypeLoading] = useState(true);
 
     const pingRemaining = dailyUsed === null ? null : Math.max(0, MAX_EVENTS_PER_DAY - dailyUsed);
     const isLocked = pingRemaining === 0;
+    
+    // Check if user can post to Global Bubble
+    const canPostGlobal = accountType === 'BUSINESS' || accountType === 'INFLUENCER';
 
     useEffect(() => {
         async function fetchCount() {
@@ -78,6 +86,31 @@ export default function CreateEventScreen() {
         fetchCount();
     }, [user?.user_id]);
 
+    // Fetch user's account type for Global Bubble eligibility
+    useEffect(() => {
+        async function fetchAccountType() {
+            if (!user?.user_id || !user?.token) {
+                setAccountTypeLoading(false);
+                return;
+            }
+            try {
+                const res = await fetch(`${API_BASE_URL}/user/profile?user_id=${user.user_id}`, {
+                    headers: { Authorization: `Bearer ${user.token}` },
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    setAccountType(data.account_type ?? 'NORMAL');
+                }
+            } catch (err) {
+                console.log('[CREATE_EVENT] Failed to fetch account type:', err);
+            }
+            finally {
+                setAccountTypeLoading(false);
+            }
+        }
+        fetchAccountType();
+    }, [user?.user_id]);
+
     const descWords = wordCount(description);
     const titleOk = title.trim().length > 0 && title.length <= MAX_TITLE_CHARS;
     const descOk = descWords <= MAX_DESC_WORDS;
@@ -93,7 +126,10 @@ export default function CreateEventScreen() {
             const dateStr = eventType === 'SPONTANEOUS' ? todayUTC() : date.trim();
             const startTime = new Date(`${dateStr}T${time.trim()}:00Z`).toISOString();
 
-            const res = await fetch(`${API_BASE_URL}/event/ping`, {
+            // Choose endpoint based on whether posting to Global Bubble
+            const endpoint = postToGlobal ? '/event/global' : '/event/ping';
+
+            const res = await fetch(`${API_BASE_URL}${endpoint}`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -229,6 +265,50 @@ export default function CreateEventScreen() {
                                         <Text style={styles.infoText}>
                                             Long plans become visible to your friends at 8:30 AM on the event day and stay up until the event starts.
                                         </Text>
+                                    </View>
+                                )}
+
+                                {/* GLOBAL BUBBLE SECTION — Only for BUSINESS/INFLUENCER */}
+                                {accountTypeLoading ? (
+                                    <ActivityIndicator color={COLORS.purple} style={{ marginVertical: 20 }} />
+                                ) : canPostGlobal ? (
+                                    <View style={styles.globalBubbleCard}>
+                                        <View style={styles.globalBubbleHeader}>
+                                            <Ionicons name="globe" size={18} color={COLORS.white} style={{ marginRight: 8 }} />
+                                            <Text style={styles.globalBubbleTitle}>POST TO GLOBAL BUBBLE</Text>
+                                        </View>
+                                        <Text style={styles.globalBubbleSubtitle}>
+                                            Broadcast to all users in your area. Requires Business or Influencer account.
+                                        </Text>
+                                        <TouchableOpacity
+                                            style={[styles.globalBubbleToggle, postToGlobal && styles.globalBubbleToggleActive]}
+                                            onPress={() => setPostToGlobal(!postToGlobal)}
+                                        >
+                                            <View style={[styles.toggleCircle, postToGlobal && styles.toggleCircleActive]} />
+                                            <Text style={styles.toggleText}>{postToGlobal ? 'ENABLED' : 'DISABLED'}</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : (
+                                    <View style={styles.globalBubbleLockedCard}>
+                                        <View style={styles.lockedHeader}>
+                                            <Ionicons name="lock-closed" size={18} color={COLORS.danger} style={{ marginRight: 8 }} />
+                                            <Text style={styles.lockedHeaderText}>GLOBAL BUBBLE — LOCKED</Text>
+                                        </View>
+                                        <Text style={styles.lockedMessage}>
+                                            Upgrade to a Business or Influencer account to post events to the Global Bubble and reach all users in your area.
+                                        </Text>
+                                        <TouchableOpacity
+                                            style={styles.upgradeButton}
+                                            onPress={() => {
+                                                Alert.alert(
+                                                    'Upgrade Account',
+                                                    'Visit your profile settings to upgrade your account type.',
+                                                    [{ text: 'OK' }]
+                                                );
+                                            }}
+                                        >
+                                            <Text style={styles.upgradeButtonText}>UPGRADE ACCOUNT</Text>
+                                        </TouchableOpacity>
                                     </View>
                                 )}
 
@@ -431,6 +511,63 @@ const styles = StyleSheet.create({
         padding: 12, marginBottom: 24, backgroundColor: COLORS.cardDark,
     },
     infoText: { flex: 1, fontSize: 12, fontWeight: '600', color: COLORS.lightText, lineHeight: 18 },
+
+    // GLOBAL BUBBLE STYLES
+    globalBubbleCard: {
+        borderWidth: 2, borderColor: COLORS.purple, borderRadius: 16,
+        padding: 16, marginBottom: 24, backgroundColor: 'rgba(139, 44, 255, 0.1)',
+    },
+    globalBubbleHeader: {
+        flexDirection: 'row', alignItems: 'center', marginBottom: 8,
+    },
+    globalBubbleTitle: {
+        fontSize: 12, fontWeight: '900', color: COLORS.white, letterSpacing: 1.5,
+    },
+    globalBubbleSubtitle: {
+        fontSize: 12, fontWeight: '500', color: COLORS.lightText, marginBottom: 12, lineHeight: 18,
+    },
+    globalBubbleToggle: {
+        flexDirection: 'row', alignItems: 'center', gap: 10,
+        paddingHorizontal: 14, paddingVertical: 10,
+        borderRadius: 12, borderWidth: 1, borderColor: COLORS.borderColor,
+        backgroundColor: COLORS.cardDark,
+    },
+    globalBubbleToggleActive: {
+        borderColor: COLORS.purple, backgroundColor: 'rgba(139, 44, 255, 0.15)',
+    },
+    toggleCircle: {
+        width: 20, height: 20, borderRadius: 10,
+        borderWidth: 2, borderColor: COLORS.lightText, backgroundColor: 'transparent',
+    },
+    toggleCircleActive: {
+        borderColor: COLORS.purple, backgroundColor: COLORS.purple,
+    },
+    toggleText: {
+        fontSize: 12, fontWeight: '900', color: COLORS.white, letterSpacing: 1,
+    },
+
+    // GLOBAL BUBBLE LOCKED STYLES
+    globalBubbleLockedCard: {
+        borderWidth: 2, borderColor: COLORS.danger, borderRadius: 16,
+        padding: 16, marginBottom: 24, backgroundColor: 'rgba(229, 57, 53, 0.08)',
+    },
+    lockedHeader: {
+        flexDirection: 'row', alignItems: 'center', marginBottom: 10,
+    },
+    lockedHeaderText: {
+        fontSize: 12, fontWeight: '900', color: COLORS.danger, letterSpacing: 1.5,
+    },
+    lockedMessage: {
+        fontSize: 12, fontWeight: '500', color: COLORS.lightText, lineHeight: 18, marginBottom: 14,
+    },
+    upgradeButton: {
+        borderWidth: 1, borderColor: COLORS.danger, borderRadius: 12,
+        paddingHorizontal: 14, paddingVertical: 10,
+        alignItems: 'center', backgroundColor: 'rgba(229, 57, 53, 0.1)',
+    },
+    upgradeButtonText: {
+        fontSize: 11, fontWeight: '900', color: COLORS.danger, letterSpacing: 1.5,
+    },
 
     formSection: { gap: 0 },
     fieldGroup: { marginBottom: 22 },

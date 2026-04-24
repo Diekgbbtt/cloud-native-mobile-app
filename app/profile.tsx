@@ -12,8 +12,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useAuth } from '@/app/context/AuthContext';
-import { useToast } from '@/app/context/ToastContext';
+import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import { BubbleColors } from '@/constants/theme';
 
@@ -389,11 +389,27 @@ export default function ProfileScreen() {
                                 <Image source={{ uri: avatarUri }} style={{ width: 100, height: 100, borderRadius: 50, borderWidth: 3, borderColor: COLORS.purple, marginBottom: 16, resizeMode: 'cover' }} />
                             )}
                             
-                            {/* NAME */}
-                            <Text style={{ color: COLORS.white, fontSize: 28, fontWeight: '900', letterSpacing: -0.5, marginBottom: 4 }}>
-                                {displayName}
-                            </Text>
-                            
+                            {/* NAME + VERIFIED BADGE INLINE */}
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
+                                <Text style={{ color: COLORS.white, fontSize: 28, fontWeight: '900', letterSpacing: -0.5 }}>
+                                    {displayName}
+                                </Text>
+                                {profileData?.account_type === 'INFLUENCER' && (
+                                    <View style={{ backgroundColor: COLORS.purple, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 }}>
+                                        <Text style={{ color: COLORS.white, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 }}>
+                                            ✨ Verified Influencer
+                                        </Text>
+                                    </View>
+                                )}
+                                {profileData?.account_type === 'BUSINESS' && (
+                                    <View style={{ backgroundColor: '#1A1A2E', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: COLORS.purple }}>
+                                        <Text style={{ color: COLORS.purple, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 }}>
+                                            🏢 Verified Business
+                                        </Text>
+                                    </View>
+                                )}
+                            </View>
+
                             {/* USERNAME */}
                             <Text style={{ color: COLORS.lightText, fontSize: 14, fontWeight: '600', marginBottom: 12 }}>
                                 @{username}
@@ -423,10 +439,20 @@ export default function ProfileScreen() {
                             {/* EDIT PROFILE BUTTON */}
                             <TouchableOpacity 
                                 onPress={() => router.push('/edit-profile')}
-                                style={{ width: '100%', backgroundColor: COLORS.cardDark, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.borderColor }}
+                                style={{ width: '100%', backgroundColor: COLORS.cardDark, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.borderColor, marginBottom: profileData?.account_type === 'INFLUENCER' || profileData?.account_type === 'BUSINESS' ? 12 : 0 }}
                             >
                                 <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1 }}>EDIT PROFILE</Text>
                             </TouchableOpacity>
+
+                            {/* MANAGE GLOBAL EVENTS BUTTON - Only for paid tiers */}
+                            {profileData?.account_type === 'INFLUENCER' || profileData?.account_type === 'BUSINESS' ? (
+                                <TouchableOpacity 
+                                    onPress={() => router.push('/manage-global-events')}
+                                    style={{ width: '100%', backgroundColor: COLORS.purple, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.purple }}
+                                >
+                                    <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1 }}>🌍 MANAGE GLOBAL EVENTS</Text>
+                                </TouchableOpacity>
+                            ) : null}
                         </View>
 
                         {/* YOUR MEMORY SECTION */}

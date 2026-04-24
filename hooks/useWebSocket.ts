@@ -1,0 +1,70 @@
+import { useEffect, useRef, useState, useCallback } from 'react';
+
+export interface WsMessage {
+  type: 'EVENT_PING' | 'NEWSLETTER' | string;
+  reference_id: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Connects to wsUrl with the session_token appended as a query parameter
+ * (?token=...) so that the API Gateway $connect route can validate it during
+ * the HTTP handshake. Exposes the latest inbound JSON message as `latestMessage`.
+ *
+ * If wsUrl or sessionToken are null/undefined the hook is a no-op.
+ * The socket is closed and cleaned up when the component unmounts or when
+ * wsUrl/sessionToken change.
+ */
+export function useWebSocket(wsUrl: string | null, sessionToken: string | null) {
+  const [latestMessage, setLatestMessage] = useState<WsMessage | null>(null);
+  const socketRef = useRef<WebSocket | null>(null);
+
+  const connect = useCallback(() => {
+    if (!wsUrl || !sessionToken) return;
+
+    // The $connect route fires during the HTTP handshake, before any messages
+    // are sent, so the session token must be in the URL query string — not the
+    // message body.
+    const urlWithToken = `${wsUrl}?token=${encodeURIComponent(sessionToken)}`;
+    const socket = new WebSocket(urlWithToken);
+    socketRef.current = socket;
+
+    socket.onopen = () => {
+      // Connection is already authenticated by $connect via the query param.
+    };
+
+    socket.onmessage = (event) => {
+      try {
+        const parsed: WsMessage = JSON.parse(event.data as string);
+        setLatestMessage(parsed);
+      } catch {
+        console.debug('[useWebSocket] Received non-JSON message');
+      }
+    };
+
+    socket.onerror = (event) => {
+      console.debug('[useWebSocket] WebSocket error');
+    };
+
+    socket.onclose = () => {
+      // Socket closed — intentional or server-side; no auto-reconnect for simplicity
+    };
+  }, [wsUrl, sessionToken]);
+
+  useEffect(() => {
+    connect();
+
+    return () => {
+      if (socketRef.current) {
+        socketRef.current.onopen = null;
+        socketRef.current.onmessage = null;
+        socketRef.current.onerror = null;
+        socketRef.current.onclose = null;
+        socketRef.current.close();
+        socketRef.current = null;
+      }
+    };
+  }, [connect]);
+
+  return { latestMessage };
+}

@@ -53,7 +53,16 @@ if (!isExpoGo && Platform.OS !== 'web') {
     });
 }
 
-export const AuthContext = createContext<any>(null);
+export const AuthContext = createContext<any>({
+    user: null,
+    isLoading: false,
+    signIn: async () => ({ success: false }),
+    signUp: async () => false,
+    verifyAndSignIn: async () => false,
+    signInWithGoogle: async () => ({ success: false }),
+    signOut: () => {},
+    updateUser: () => {},
+});
 
 export function useAuth() { return useContext(AuthContext); }
 

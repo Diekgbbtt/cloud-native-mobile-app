@@ -14,7 +14,7 @@ import {
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { useAuth } from '@/app/context/AuthContext';
+import { useAuth } from '@/context/AuthContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 
 const COLORS = {
@@ -156,7 +156,10 @@ export default function CompleteProfileScreen() {
                 throw new Error('User authentication data not available');
             }
 
+            // PAYMENT GATE: For BUSINESS and INFLUENCER, require payment first
+            // Do NOT create the profile until after payment succeeds
             if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
+                console.log('[CompleteProfile] User selected paid tier, routing to subscription...');
                 router.push({
                     pathname: '/subscription',
                     params: {
@@ -173,6 +176,8 @@ export default function CompleteProfileScreen() {
                 return;
             }
 
+            // For NORMAL users: Create profile immediately (no payment required)
+            console.log('[CompleteProfile] Creating profile for NORMAL user...');
             const body: Record<string, unknown> = {
                 user_id: user.user_id,
                 username,
@@ -189,6 +194,7 @@ export default function CompleteProfileScreen() {
                 body: JSON.stringify(body),
             });
 
+            console.log('[CompleteProfile] ✓ Profile created for NORMAL user');
             updateUser({ is_new_user: false });
             router.replace('/(tabs)');
         } catch (error: any) {

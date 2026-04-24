@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Platform } from 'react-native';
-import { useAuth } from '@/app/context/AuthContext';
-import { useWebSocket, WsMessage } from '@/app/hooks/useWebSocket';
-import { usePushNotifications } from '@/app/hooks/usePushNotifications';
+import { useAuth } from '@/context/AuthContext';
+import { useWebSocket, WsMessage } from '@/hooks/useWebSocket';
+import { usePushNotifications } from '@/hooks/usePushNotifications';
 
 // ==========================================
 // Types
@@ -75,7 +75,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       try {
         const rawUrl = process.env.EXPO_PUBLIC_BFF_LOAD_URL ?? '';
         if (!rawUrl) {
-          console.warn('[NotificationContext] EXPO_PUBLIC_BFF_LOAD_URL is not set');
+          console.debug('[NotificationContext] EXPO_PUBLIC_BFF_LOAD_URL is not set');
+          setHasFetched(true);
           return;
         }
         const bffUrl = fixLocalhostUrl(rawUrl);
@@ -85,7 +86,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         });
 
         if (!response.ok) {
-          console.warn('[NotificationContext] BFF load returned non-OK status:', response.status);
+          console.debug('[NotificationContext] BFF load returned non-OK status:', response.status);
+          if (!cancelled) setHasFetched(true);
           return;
         }
 
@@ -101,7 +103,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         setSessionToken(data.session_token ?? null);
         setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
       } catch (err) {
-        console.warn('[NotificationContext] Failed to load BFF data:', err);
+        console.debug('[NotificationContext] Failed to load BFF data');
       } finally {
         if (!cancelled) setHasFetched(true);
       }

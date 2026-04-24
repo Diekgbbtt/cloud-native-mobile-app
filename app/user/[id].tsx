@@ -11,8 +11,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useAuth } from '@/app/context/AuthContext';
-import { useToast } from '@/app/context/ToastContext';
+import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import { Ionicons } from '@expo/vector-icons';

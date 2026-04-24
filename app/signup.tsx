@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, Activi
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import { useAuth } from '@/app/context/AuthContext';
+import { useAuth } from '@/context/AuthContext';
 import * as ImagePicker from 'expo-image-picker';
 
 // ==========================================
@@ -87,41 +87,48 @@ export default function SignUpScreen() {
 
         const locationCoords = await requestLocationPermission();
 
-        if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
-                console.log("Redirecting to Subscription...");
+        try {
+            // Step 1: Create Cognito user for ALL account types
+            const signupSuccess = await signUp(username, email, password, {
+                firstName,
+                surname,
+                accountType,
+                lat: locationCoords?.latitude ?? null,
+                lon: locationCoords?.longitude ?? null,
+            });
+
+            if (!signupSuccess) {
+                return; // Error already alerted by signUp function
+            }
+
+            // Step 2: Route based on account type
+            if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
+                console.log(`Redirecting BUSINESS/INFLUENCER user to subscription flow...`);
                 
-                // Use push to keep the signup data in the background
+                // Route to subscription with all required params
+                // Note: user_id will be determined after login in subscription screen
                 router.push({
                     pathname: '/subscription',
-                    params: { 
-                        role: accountType,
-                        username,
+                    params: {
                         email,
                         password,
-                        firstName,
-                        surname,
-                        lat: locationCoords?.latitude ?? null,
-                        lon: locationCoords?.longitude ?? null,
+                        username,
+                        account_type: accountType,
+                        visibility: visibility.toUpperCase(),
+                        location_lat: locationCoords?.latitude ?? null,
+                        location_lon: locationCoords?.longitude ?? null,
+                        role: accountType,
                     }
                 });
-
-                return; // <--- THIS MUST BE HERE. Nothing below this line will execute.
-            }
-
-            // 5. This block ONLY runs for 'NORMAL' users
-            try {
-                await signUp(username, email, password, {
-                    firstName,
-                    surname,
-                    accountType: 'NORMAL',
-                    lat: locationCoords?.latitude ?? null,
-                    lon: locationCoords?.longitude ?? null,
-                });
+            } else {
+                // NORMAL users proceed to login
+                console.log("Account created. Routing to login...");
                 router.replace('/login');
-            } catch (err: any) {
-                setError(err.message);
             }
-        };
+        } catch (err: any) {
+            setError(err.message || 'An error occurred during signup');
+        }
+    };
 
 
     return (

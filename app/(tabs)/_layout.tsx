@@ -5,9 +5,9 @@ import { withLayoutContext, useRouter } from "expo-router";
 import { createMaterialTopTabNavigator, MaterialTopTabBarProps } from "@react-navigation/material-top-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { BubbleColors, DesignSystem } from '@/constants/theme';
-import { useNotifications } from '@/app/context/NotificationContext';
-import { useToast } from '@/app/context/ToastContext';
-import { formatNotificationMessage } from '@/app/notifications/notificationTypes';
+import { useNotifications } from '@/context/NotificationContext';
+import { useToast } from '@/context/ToastContext';
+import { formatNotificationMessage } from '@/notifications/notificationTypes';
 
 const { Navigator } = createMaterialTopTabNavigator();
 export const MaterialTopTabs = withLayoutContext(Navigator);
@@ -58,10 +58,10 @@ function CustomPillTabBar({ state, descriptors, navigation }: MaterialTopTabBarP
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
             >
-                {state.routes.map((route, index) => {
+                {state.routes.map((route, routeIndex) => {
                     const { options } = descriptors[route.key];
                     const label = options.title !== undefined ? options.title : route.name;
-                    const isFocused = state.index === index;
+                    const isFocused = state.index === routeIndex;
 
                     const onPress = () => {
                         const event = navigation.emit({

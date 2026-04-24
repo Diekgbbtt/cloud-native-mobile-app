@@ -64,6 +64,11 @@ class VisibilityType(str, Enum):
     PUBLIC = "public"
 
 
+class PaidAccountType(str, Enum):
+    INFLUENCER = "INFLUENCER"
+    BUSINESS = "BUSINESS"
+
+
 class CompleteRegistrationRequest(BaseModel):
     user_id: str
     username: str
@@ -73,6 +78,12 @@ class CompleteRegistrationRequest(BaseModel):
     location_lon: float | None = None
     profile_picture_url: str | None = None
     is_public: bool | None = False
+
+
+class MockPaymentRequest(BaseModel):
+    user_id: str
+    account_type: PaidAccountType
+    is_public: bool
 
 
 # ---------------------------------------------------------
@@ -314,6 +325,43 @@ def complete_registration(req: CompleteRegistrationRequest):
         ReturnValues="ALL_NEW",
     )
     return response.get("Attributes", {})
+
+
+@router.post("/subscription/mock-pay")
+def mock_pay_subscription(req: MockPaymentRequest):
+    print("[PAYMENT] Processing dummy payment for $10.00... Success!")
+
+    item = users_table.get_item(
+        Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
+    ).get("Item")
+
+    if not item:
+        raise HTTPException(status_code=404, detail="User profile not found")
+
+    visibility_value = "public" if req.is_public else "private"
+
+    response = users_table.update_item(
+        Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"},
+        UpdateExpression=(
+            "SET account_type = :account_type, "
+            "is_public = :is_public, "
+            "visibility = :visibility"
+        ),
+        ExpressionAttributeValues={
+            ":account_type": req.account_type.value,
+            ":is_public": req.is_public,
+            ":visibility": visibility_value,
+        },
+        ReturnValues="ALL_NEW",
+    )
+
+    return {
+        "message": "Mock payment successful. Subscription upgraded.",
+        "user_id": req.user_id,
+        "account_type": req.account_type.value,
+        "is_public": req.is_public,
+        "profile": response.get("Attributes", {}),
+    }
 
 
 @router.patch("/profile")

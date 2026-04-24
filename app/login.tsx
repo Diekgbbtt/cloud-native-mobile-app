@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, KeyboardAvoidingView, Platform, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, KeyboardAvoidingView, Platform, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
-import { useAuth } from '@/app/context/AuthContext';
+import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'expo-router';
 
 // ==========================================
@@ -34,6 +34,7 @@ export default function LoginScreen() {
 
     const handleSignIn = async () => {
         if (!username.trim() || !password.trim()) {
+            Alert.alert('Error', 'Please enter both an email and password.');
             setErrorMessage("CREDENTIALS MISSING. INPUT REQUIRED.");
             return;
         }
@@ -42,17 +43,40 @@ export default function LoginScreen() {
         const result = await signIn(username, password);
 
         if (result?.needsVerification) {
+            console.log('[Login] User account not verified, showing verification UI');
             setNeedsVerification(true);
         } else if (result?.success === false) {
+            console.error('[Login] Authentication failed');
             setErrorMessage("ACCESS DENIED. INCORRECT CREDENTIALS.");
+        } else if (result?.success === true) {
+            // ✅ AUTHENTICATION SUCCESSFUL - Route based on is_new_user flag
+            console.log('[Login] ✓ Authentication successful, user is_new_user:', result.is_new_user);
+            if (result.is_new_user) {
+                console.log('[Login] New user detected, routing to complete-profile');
+                router.replace('/complete-profile');
+            } else {
+                console.log('[Login] Returning user detected, routing to feed');
+                router.replace('/(tabs)');
+            }
         }
     };
 
     const handleVerify = async () => {
+        if (!username.trim() || !password.trim()) {
+            Alert.alert('Error', 'Please enter both an email and password.');
+            setErrorMessage("CREDENTIALS MISSING. INPUT REQUIRED.");
+            return;
+        }
+
         setErrorMessage('');
         const success = await verifyAndSignIn(username, password);
         if (!success) {
+            console.error('[Login] Verification failed');
             setErrorMessage("VERIFICATION FAILED. CHECK CONNECTION.");
+        } else {
+            // ✅ VERIFICATION & SIGN-IN SUCCESSFUL - Route to appropriate screen
+            console.log('[Login] ✓ Verification successful');
+            router.replace('/(tabs)');
         }
     };
 

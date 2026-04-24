@@ -31,6 +31,10 @@ locals {
           path    = "ensure-profile"
           methods = ["POST"]
         }
+        subscription_mock_pay = {
+          path    = "subscription/mock-pay"
+          methods = ["POST"]
+        }
       }
     }
     feed = {
