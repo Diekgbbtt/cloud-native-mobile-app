@@ -26,6 +26,26 @@ const API_BASE_URL = getApiBaseUrl();
 const MAX_EVENTS_PER_DAY = 5;
 const MAX_TITLE_CHARS = 50;
 const MAX_DESC_WORDS = 50;
+const MIN_PARTICIPANT_LIMIT = 1;
+const MAX_PARTICIPANT_LIMIT = 999;
+const MIN_RADIUS = 1;
+const MAX_RADIUS = 100;
+const DEFAULT_PARTICIPANT_LIMIT = 5;
+const DEFAULT_RADIUS = 20;
+const PLACE_SUGGESTIONS = [
+    'Central Park',
+    'City Mall',
+    'Downtown Cafe',
+    'Riverside Walk',
+    'Main Library',
+    'Community Center',
+    'Sports Complex',
+    'Harbor Point',
+    'Sunset Beach',
+    'Old Town Square',
+    'Metro Station',
+    'University Campus',
+];
 
 type EventType = 'SPONTANEOUS' | 'LONG_PLAN';
 
@@ -48,6 +68,9 @@ export default function CreateEventScreen() {
     const [location, setLocation] = useState('');
     const [date, setDate] = useState('');   // YYYY-MM-DD, long-plan only
     const [time, setTime] = useState('');   // HH:MM
+    const [participantLimit, setParticipantLimit] = useState(DEFAULT_PARTICIPANT_LIMIT);
+    const [radius, setRadius] = useState(DEFAULT_RADIUS);
+    const [showLocationSuggestions, setShowLocationSuggestions] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [postToGlobal, setPostToGlobal] = useState(false);
 
@@ -112,10 +135,14 @@ export default function CreateEventScreen() {
     }, [user?.user_id]);
 
     const descWords = wordCount(description);
+    const filteredPlaces = PLACE_SUGGESTIONS.filter((place) =>
+        place.toLowerCase().includes(location.trim().toLowerCase())
+    );
     const titleOk = title.trim().length > 0 && title.length <= MAX_TITLE_CHARS;
     const descOk = descWords <= MAX_DESC_WORDS;
     const dateOk = eventType === 'SPONTANEOUS' || (date.trim().length === 10);
     const timeOk = /^\d{2}:\d{2}$/.test(time.trim());
+    const displayPingRemaining = pingRemaining ?? 0;
 
     const isReady = !isLocked && !!eventType && titleOk && descOk && location.trim() && dateOk && timeOk;
 
@@ -182,9 +209,9 @@ export default function CreateEventScreen() {
 
                         {/* Title */}
                         <View style={styles.titleSection}>
-                            <Text style={styles.title}>LIVE /</Text>
-                            <Text style={styles.titleHighlight}>PING</Text>
-                            <Text style={styles.subtitle}>REQUEST A GATHERING.</Text>
+                            <Text style={styles.title}>CREATE</Text>
+                            <Text style={styles.titleHighlight}>EVENT</Text>
+                            <Text style={styles.subtitle}>SET THE DETAILS FOR YOUR GATHERING.</Text>
                         </View>
 
                         {/* Daily quota bar */}
@@ -196,7 +223,7 @@ export default function CreateEventScreen() {
                                 <Text style={[styles.quotaText, isLocked && { color: COLORS.danger }]}>
                                     {isLocked
                                         ? `DAILY LIMIT REACHED — ${MAX_EVENTS_PER_DAY}/${MAX_EVENTS_PER_DAY} EVENTS USED`
-                                        : `${pingRemaining} / ${MAX_EVENTS_PER_DAY} EVENTS REMAINING TODAY`}
+                                        : `${displayPingRemaining} / ${MAX_EVENTS_PER_DAY} EVENTS REMAINING TODAY`}
                                 </Text>
                             </View>
                         )}
@@ -319,29 +346,29 @@ export default function CreateEventScreen() {
                                         {/* Title */}
                                         <View style={styles.fieldGroup}>
                                             <View style={styles.labelRow}>
-                                                <Text style={styles.label}>TITLE</Text>
+                                                <Text style={styles.label}>Event Name</Text>
                                                 <Text style={[
                                                     styles.charCount,
                                                     title.length > MAX_TITLE_CHARS && styles.charCountOver,
                                                 ]}>
-                                                    {title.length}/{MAX_TITLE_CHARS}
+                                                    {title.length}/{MAX_TITLE_CHARS} words
                                                 </Text>
                                             </View>
                                             <TextInput
                                                 style={[styles.input, title.length > MAX_TITLE_CHARS && styles.inputError]}
-                                                placeholder="E.G. COFFEE, DRINKS, RUN"
+                                                placeholder="e.g. Coffee, Drinks, Run"
                                                 placeholderTextColor={COLORS.greyText}
                                                 value={title}
                                                 onChangeText={setTitle}
                                                 maxLength={MAX_TITLE_CHARS + 5}
-                                                autoCapitalize="characters"
+                                                autoCapitalize="words"
                                             />
                                         </View>
 
                                         {/* Description */}
                                         <View style={styles.fieldGroup}>
                                             <View style={styles.labelRow}>
-                                                <Text style={styles.label}>WHAT ARE WE DOING?</Text>
+                                                <Text style={styles.label}>Event Description</Text>
                                                 <Text style={[
                                                     styles.charCount,
                                                     descWords > MAX_DESC_WORDS && styles.charCountOver,
@@ -366,11 +393,31 @@ export default function CreateEventScreen() {
                                             <Text style={styles.label}>LOCATION</Text>
                                             <TextInput
                                                 style={styles.input}
-                                                placeholder="WHERE ARE WE MEETING?"
+                                                placeholder="Search location"
                                                 placeholderTextColor={COLORS.greyText}
                                                 value={location}
-                                                onChangeText={setLocation}
+                                                onChangeText={(value) => {
+                                                    setLocation(value);
+                                                    setShowLocationSuggestions(true);
+                                                }}
+                                                onFocus={() => setShowLocationSuggestions(true)}
                                             />
+                                            {showLocationSuggestions && filteredPlaces.length > 0 && (
+                                                <View style={styles.suggestionsCard}>
+                                                    {filteredPlaces.slice(0, 6).map((place) => (
+                                                        <TouchableOpacity
+                                                            key={place}
+                                                            style={styles.suggestionItem}
+                                                            onPress={() => {
+                                                                setLocation(place);
+                                                                setShowLocationSuggestions(false);
+                                                            }}
+                                                        >
+                                                            <Text style={styles.suggestionText}>{place}</Text>
+                                                        </TouchableOpacity>
+                                                    ))}
+                                                </View>
+                                            )}
                                         </View>
 
                                         {/* Date — long-plan only */}
@@ -391,11 +438,9 @@ export default function CreateEventScreen() {
 
                                         {/* Time */}
                                         <View style={styles.fieldGroup}>
-                                            <Text style={styles.label}>
-                                                {eventType === 'SPONTANEOUS' ? 'WHEN TODAY? (HH:MM UTC)' : 'TIME (HH:MM UTC)'}
-                                            </Text>
+                                            <Text style={styles.label}>Event Time (HH:MM UTC)</Text>
                                             <TextInput
-                                                style={[styles.input, { width: 140 }]}
+                                                style={styles.input}
                                                 placeholder="E.G. 14:30"
                                                 placeholderTextColor={COLORS.greyText}
                                                 value={time}
@@ -403,6 +448,58 @@ export default function CreateEventScreen() {
                                                 keyboardType="numbers-and-punctuation"
                                                 maxLength={5}
                                             />
+                                        </View>
+
+                                        {/* Participant Limit */}
+                                        <View style={styles.fieldGroup}>
+                                            <Text style={styles.label}>Participant Limit</Text>
+                                            <View style={styles.stepperRow}>
+                                                <TouchableOpacity
+                                                    style={[styles.stepperButton, participantLimit <= MIN_PARTICIPANT_LIMIT && styles.stepperButtonDisabled]}
+                                                    onPress={() => setParticipantLimit((current) => Math.max(MIN_PARTICIPANT_LIMIT, current - 1))}
+                                                    disabled={participantLimit <= MIN_PARTICIPANT_LIMIT}
+                                                >
+                                                    <Ionicons name="remove" size={20} color={COLORS.white} />
+                                                </TouchableOpacity>
+
+                                                <View style={styles.stepperValueBox}>
+                                                    <Text style={styles.stepperValue}>{participantLimit}</Text>
+                                                </View>
+
+                                                <TouchableOpacity
+                                                    style={[styles.stepperButton, participantLimit >= MAX_PARTICIPANT_LIMIT && styles.stepperButtonDisabled]}
+                                                    onPress={() => setParticipantLimit((current) => Math.min(MAX_PARTICIPANT_LIMIT, current + 1))}
+                                                    disabled={participantLimit >= MAX_PARTICIPANT_LIMIT}
+                                                >
+                                                    <Ionicons name="add" size={20} color={COLORS.white} />
+                                                </TouchableOpacity>
+                                            </View>
+                                        </View>
+
+                                        {/* Radius */}
+                                        <View style={styles.fieldGroup}>
+                                            <Text style={styles.label}>Event Radius (KM)</Text>
+                                            <View style={styles.stepperRow}>
+                                                <TouchableOpacity
+                                                    style={[styles.stepperButton, radius <= MIN_RADIUS && styles.stepperButtonDisabled]}
+                                                    onPress={() => setRadius((current) => Math.max(MIN_RADIUS, current - 1))}
+                                                    disabled={radius <= MIN_RADIUS}
+                                                >
+                                                    <Ionicons name="remove" size={20} color={COLORS.white} />
+                                                </TouchableOpacity>
+
+                                                <View style={styles.stepperValueBox}>
+                                                    <Text style={styles.stepperValue}>{radius}</Text>
+                                                </View>
+
+                                                <TouchableOpacity
+                                                    style={[styles.stepperButton, radius >= MAX_RADIUS && styles.stepperButtonDisabled]}
+                                                    onPress={() => setRadius((current) => Math.min(MAX_RADIUS, current + 1))}
+                                                    disabled={radius >= MAX_RADIUS}
+                                                >
+                                                    <Ionicons name="add" size={20} color={COLORS.white} />
+                                                </TouchableOpacity>
+                                            </View>
                                         </View>
 
                                     </View>
@@ -576,6 +673,59 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16, paddingVertical: 14,
         fontSize: 14, fontWeight: '700', color: COLORS.white,
         backgroundColor: COLORS.cardDark,
+    },
+    suggestionsCard: {
+        marginTop: 8,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        borderRadius: 12,
+        backgroundColor: COLORS.cardDark,
+        overflow: 'hidden',
+    },
+    suggestionItem: {
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: COLORS.borderColor,
+    },
+    suggestionText: {
+        color: COLORS.white,
+        fontSize: 13,
+        fontWeight: '600',
+    },
+    stepperRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    stepperButton: {
+        width: 44,
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        backgroundColor: COLORS.cardDark,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    stepperButtonDisabled: {
+        opacity: 0.4,
+    },
+    stepperValueBox: {
+        flex: 1,
+        minHeight: 44,
+        borderRadius: 12,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        backgroundColor: COLORS.cardDark,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    stepperValue: {
+        fontSize: 16,
+        fontWeight: '800',
+        color: COLORS.white,
+        letterSpacing: 1,
     },
     textArea: {
         borderWidth: 2, borderColor: COLORS.borderColor, borderRadius: 16,
