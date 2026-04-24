@@ -345,12 +345,19 @@ def mock_pay_subscription(req: MockPaymentRequest):
         UpdateExpression=(
             "SET account_type = :account_type, "
             "is_public = :is_public, "
-            "visibility = :visibility"
+            "visibility = :visibility, "
+            "#st = :status "
+            "REMOVE #ttl"
         ),
+        ExpressionAttributeNames={
+            "#st": "status",
+            "#ttl": "ttl",
+        },
         ExpressionAttributeValues={
             ":account_type": req.account_type.value,
             ":is_public": req.is_public,
             ":visibility": visibility_value,
+            ":status": "ENABLED",
         },
         ReturnValues="ALL_NEW",
     )
@@ -487,6 +494,7 @@ def public_profile(user_id: str):
             "username": item.get("username", ""),
             "first_name": item.get("first_name", ""),
             "last_name": item.get("last_name", ""),
+            "account_type": item.get("account_type", "NORMAL"),
             "profile_picture_url": _normalize_media_url(item.get("profile_picture_url")),
             "created_at": item.get("created_at", ""),
             "is_public": bool(item.get("is_public", item.get("visibility") == "public")),

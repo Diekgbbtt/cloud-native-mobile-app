@@ -169,7 +169,11 @@ export default function SubscriptionScreen() {
             );
 
             console.log('[SUBSCRIPTION] Mock payment succeeded — account upgraded.');
-            updateUser({ is_new_user: false });
+            updateUser({
+                is_new_user: false,
+                account_type: accountType,
+                is_public: isPublic,
+            });
             router.replace('/(tabs)');
         } catch (error: any) {
             const message = error?.message || 'PAYMENT FAILED. PLEASE TRY AGAIN.';

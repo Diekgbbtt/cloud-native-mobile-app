@@ -195,7 +195,11 @@ export default function CompleteProfileScreen() {
             });
 
             console.log('[CompleteProfile] ✓ Profile created for NORMAL user');
-            updateUser({ is_new_user: false });
+            updateUser({
+                is_new_user: false,
+                account_type: accountType,
+                is_public: visibility === 'PUBLIC',
+            });
             router.replace('/(tabs)');
         } catch (error: any) {
             console.error('[CompleteProfile] Error:', error.message);

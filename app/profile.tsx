@@ -123,6 +123,8 @@ export default function ProfileScreen() {
     const [deletingAccount, setDeletingAccount] = useState(false);
 
     const avatarUri = profileData?.profile_picture_url || user?.profile_picture_url;
+    const accountType = (profileData?.account_type || user?.account_type || 'NORMAL') as 'NORMAL' | 'INFLUENCER' | 'BUSINESS';
+    const accountTypeLabel = accountType === 'INFLUENCER' ? 'INFLUENCER' : accountType === 'BUSINESS' ? 'BUSINESS' : 'NORMAL';
     const displayName = profileData?.first_name && profileData?.last_name 
         ? `${profileData.first_name} ${profileData.last_name}` 
         : user?.first_name && user?.last_name 
@@ -414,6 +416,13 @@ export default function ProfileScreen() {
                             <Text style={{ color: COLORS.lightText, fontSize: 14, fontWeight: '600', marginBottom: 12 }}>
                                 @{username}
                             </Text>
+
+                            {/* ACCOUNT TYPE */}
+                            <View style={{ backgroundColor: accountType === 'NORMAL' ? COLORS.cardDark : COLORS.purple, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 12, borderWidth: 1, borderColor: accountType === 'NORMAL' ? COLORS.borderColor : COLORS.purple }}>
+                                <Text style={{ color: COLORS.white, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 }}>
+                                    {accountTypeLabel} ACCOUNT
+                                </Text>
+                            </View>
                             
                             {/* BIO */}
                             {bio && (
@@ -439,15 +448,15 @@ export default function ProfileScreen() {
                             {/* EDIT PROFILE BUTTON */}
                             <TouchableOpacity 
                                 onPress={() => router.push('/edit-profile')}
-                                style={{ width: '100%', backgroundColor: COLORS.cardDark, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.borderColor, marginBottom: profileData?.account_type === 'INFLUENCER' || profileData?.account_type === 'BUSINESS' ? 12 : 0 }}
+                                style={{ width: '100%', backgroundColor: COLORS.cardDark, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.borderColor, marginBottom: accountType === 'INFLUENCER' || accountType === 'BUSINESS' ? 12 : 0 }}
                             >
                                 <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1 }}>EDIT PROFILE</Text>
                             </TouchableOpacity>
 
                             {/* MANAGE GLOBAL EVENTS BUTTON - Only for paid tiers */}
-                            {profileData?.account_type === 'INFLUENCER' || profileData?.account_type === 'BUSINESS' ? (
+                            {accountType === 'INFLUENCER' || accountType === 'BUSINESS' ? (
                                 <TouchableOpacity 
-                                    onPress={() => router.push('/manage-global-events')}
+                                    onPress={() => router.push('/manage-global-events' as never)}
                                     style={{ width: '100%', backgroundColor: COLORS.purple, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.purple }}
                                 >
                                     <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1 }}>🌍 MANAGE GLOBAL EVENTS</Text>
