@@ -30,10 +30,25 @@ logger = logging.getLogger(__name__)
 class PingCreateRequest(BaseModel):
     user_id: str
     title: str                       # max 50 chars
-    description: str | None = None  # max 50 words
+    description: str | None = None  # max 50 chars
     location: str
     start_time: str                  # ISO 8601
     event_type: str                  # "SPONTANEOUS" | "LONG_PLAN"
+    participant_limit: int | None = None
+    visibility: str = "PRIVATE"
+
+
+class EventCreateRequest(BaseModel):
+    event_id: str
+    scope: str
+    start_time: str
+    creator_user_id: str
+    title: str | None = None
+    description: str | None = None
+    location: str | None = None
+    cover_image_url: str | None = None
+    participant_limit: int | None = None
+    visibility: str | None = None
 
 
 class RSVPRequest(BaseModel):
@@ -100,6 +115,34 @@ def _count_user_events_in_window(user_id: str, window_start: datetime) -> int:
         )
     )
     return len(resp.get("Items", []))
+
+
+def _validate_text_limits(title: str, description: str | None = None):
+    if len(title) > 50:
+        raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
+    if description and len(description) > 50:
+        raise HTTPException(status_code=400, detail="Description must be 50 characters or less.")
+
+
+def _validate_event_date(event_type: str, start_time: str):
+    try:
+        parsed_time = datetime.fromisoformat(start_time.replace("Z", "+00:00"))
+        if parsed_time.tzinfo is None:
+            parsed_time = parsed_time.replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="start_time must be a valid ISO 8601 date-time.")
+
+    today = datetime.now(timezone.utc).date()
+    tomorrow = today + timedelta(days=1)
+    event_date = parsed_time.date()
+
+    if event_type == "SPONTANEOUS" and event_date not in (today, tomorrow):
+        raise HTTPException(status_code=400, detail="Spontaneous events must use today's date or tomorrow's date.")
+
+    if event_type == "LONG_PLAN" and event_date < tomorrow:
+        raise HTTPException(status_code=400, detail="Long plan events must be scheduled for tomorrow or later.")
+
+
 @router.post("/create")
 def create_event(req: EventCreateRequest):
     """
@@ -107,26 +150,47 @@ def create_event(req: EventCreateRequest):
     PK = EVENT#<event_id>
     SK = METADATA
     """
+    _validate_text_limits(req.title or "", req.description)
+    created_at = datetime.now(timezone.utc).isoformat()
     item = {
         "PK": f"EVENT#{req.event_id}",
         "SK": "METADATA",
+        "event_id": req.event_id,
         "event_scope": req.scope,
-        "start_time": req.start_time,
         "created_by": req.creator_user_id,
+        "creator_id": req.creator_user_id,
+        "title": req.title,
+        "description": req.description,
+        "location": req.location,
+        "start_time": req.start_time,
+        "created_at": created_at,
+        "participant_limit": req.participant_limit,
+        "visibility": (req.visibility or req.scope).upper(),
         "cover_image_url": _normalize_media_url(req.cover_image_url),
     }
+    events_table.put_item(Item=item)
+    return item
 
 
 def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool:
     """
     Visibility rules:
-    - SPONTANEOUS: created in the current window (created_at >= window_start).
-    - LONG_PLAN: visible from 8:30 AM on the event day until the event start_time.
+    - SPONTANEOUS: visible for 24 hours from creation.
+    - LONG_PLAN: visible until the scheduled start time.
     """
     event_type = item.get("event_type", "SPONTANEOUS")
 
     if event_type == "SPONTANEOUS":
-        return item.get("created_at", "") >= window_start.isoformat()
+        created_at = item.get("created_at")
+        if not created_at:
+            return False
+        try:
+            created_time = datetime.fromisoformat(created_at)
+            if created_time.tzinfo is None:
+                created_time = created_time.replace(tzinfo=timezone.utc)
+            return created_time <= now < created_time + timedelta(hours=24)
+        except Exception:
+            return False
 
     # LONG_PLAN
     start_time_str = item.get("start_time")
@@ -151,13 +215,10 @@ def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool
 def create_ping(req: PingCreateRequest):
     """
     Create a spontaneous or long-plan event.
-    Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
+    Enforces: title ≤ 50 chars, description ≤ 50 chars, 5 events/day limit.
     """
-    if len(req.title) > 50:
-        raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
-    if req.description:
-        if len(req.description.strip().split()) > 50:
-            raise HTTPException(status_code=400, detail="Description must be 50 words or less.")
+    _validate_text_limits(req.title, req.description)
+    _validate_event_date(req.event_type, req.start_time)
 
     window_start = _get_window_start()
     used = _count_user_events_in_window(req.user_id, window_start)
@@ -181,6 +242,8 @@ def create_ping(req: PingCreateRequest):
         "event_type": req.event_type,
         "created_by": req.user_id,
         "created_at": created_at,
+        "participant_limit": req.participant_limit,
+        "visibility": req.visibility.upper(),
     }
     events_table.put_item(Item=item)
 
@@ -204,16 +267,13 @@ def create_global_event(req: PingCreateRequest):
     """
     Create a Global Bubble event — restricted to BUSINESS and INFLUENCER accounts.
     Same validation as /ping, but requires account_type authorization.
-    Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
+    Enforces: title ≤ 50 chars, description ≤ 50 chars, 5 events/day limit.
     
     Authorization: Only BUSINESS and INFLUENCER account types can post to Global Bubble.
     """
     # Step 1: Validate input
-    if len(req.title) > 50:
-        raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
-    if req.description:
-        if len(req.description.strip().split()) > 50:
-            raise HTTPException(status_code=400, detail="Description must be 50 words or less.")
+    _validate_text_limits(req.title, req.description)
+    _validate_event_date(req.event_type, req.start_time)
 
     # Step 2: Authorization check — fetch user profile and verify account_type
     try:
@@ -263,6 +323,8 @@ def create_global_event(req: PingCreateRequest):
         "created_by": req.user_id,
         "created_at": created_at,
         "is_global": True,  # Mark as global for filtering in discovery
+        "participant_limit": req.participant_limit,
+        "visibility": req.visibility.upper(),
     }
     events_table.put_item(Item=item)
 
