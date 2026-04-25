@@ -60,6 +60,8 @@ interface FriendEvent {
     created_by: string;
     created_by_username?: string;
     created_at: string;
+    participant_limit?: number;
+    radius?: number;
 }
 
 // ==========================================
@@ -93,6 +95,7 @@ export default function FeedPage() {
     const [friendEvents, setFriendEvents] = useState<FriendEvent[]>([]);
     const [eventsLoading, setEventsLoading] = useState(false);
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+    const [selectedEvent, setSelectedEvent] = useState<FriendEvent | null>(null);
 
     async function loadAll() {
         if (!userId) {
@@ -249,7 +252,12 @@ export default function FeedPage() {
                     <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
                 ) : friendEvents.length > 0 ? (
                     friendEvents.map((ev) => (
-                        <View key={ev.event_id} style={styles.blockWrapper}>
+                        <TouchableOpacity 
+                            key={ev.event_id} 
+                            style={styles.blockWrapper}
+                            onPress={() => setSelectedEvent(ev)}
+                            activeOpacity={0.7}
+                        >
                             <View style={[
                                 styles.darkCard,
                                 ev.event_type === 'SPONTANEOUS'
@@ -360,7 +368,7 @@ export default function FeedPage() {
                                     )}
                                 </View>
                             </View>
-                        </View>
+                        </TouchableOpacity>
                     ))
                 ) : null)}
 
@@ -445,6 +453,135 @@ export default function FeedPage() {
 
                 
             </ScrollView>
+
+            {/* EVENT DETAILS MODAL */}
+            <Modal
+                visible={selectedEvent !== null}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setSelectedEvent(null)}
+            >
+                <View style={styles.eventDetailsOverlay}>
+                    <View style={styles.eventDetailsContainer}>
+                        <TouchableOpacity 
+                            style={styles.eventDetailsCloseButton}
+                            onPress={() => setSelectedEvent(null)}
+                        >
+                            <Ionicons name="close" size={32} color={COLORS.white} />
+                        </TouchableOpacity>
+
+                        {selectedEvent && (
+                            <ScrollView showsVerticalScrollIndicator={false} style={styles.eventDetailsScrollContent}>
+                                <View style={styles.eventDetailsHeader}>
+                                    <Text style={styles.eventDetailsType}>
+                                        {selectedEvent.event_type === 'SPONTANEOUS' ? 'LIVE PING' : 'LONG PLAN'}
+                                    </Text>
+                                    <Text style={styles.eventDetailsTitle}>
+                                        {selectedEvent.title.toUpperCase()}
+                                    </Text>
+                                </View>
+
+                                <View style={styles.eventDetailsCard}>
+                                    {selectedEvent.description && (
+                                        <View style={styles.eventDetailsField}>
+                                            <Text style={styles.eventDetailsFieldLabel}>DESCRIPTION</Text>
+                                            <Text style={styles.eventDetailsFieldValue}>{selectedEvent.description}</Text>
+                                        </View>
+                                    )}
+
+                                    <View style={styles.eventDetailsField}>
+                                        <Text style={styles.eventDetailsFieldLabel}>LOCATION</Text>
+                                        <View style={styles.eventDetailsMetaRow}>
+                                            <Ionicons name="location" size={16} color={COLORS.purple} />
+                                            <Text style={styles.eventDetailsFieldValue}>{selectedEvent.location}</Text>
+                                        </View>
+                                    </View>
+
+                                    <View style={styles.eventDetailsField}>
+                                        <Text style={styles.eventDetailsFieldLabel}>TIME</Text>
+                                        <Text style={styles.eventDetailsFieldValue}>
+                                            {new Date(selectedEvent.start_time).toLocaleTimeString('en-US', {
+                                                hour: '2-digit', minute: '2-digit', timeZone: 'UTC'
+                                            })} UTC
+                                            {selectedEvent.event_type === 'LONG_PLAN' && ` · ${new Date(selectedEvent.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
+                                        </Text>
+                                    </View>
+
+                                    {selectedEvent.created_by_username && selectedEvent.created_by !== userId && (
+                                        <View style={styles.eventDetailsField}>
+                                            <Text style={styles.eventDetailsFieldLabel}>BY</Text>
+                                            <Text style={styles.eventDetailsFieldValue}>@{selectedEvent.created_by_username.toUpperCase()}</Text>
+                                        </View>
+                                    )}
+
+                                    <View style={styles.eventDetailsField}>
+                                        <Text style={styles.eventDetailsFieldLabel}>CREATED</Text>
+                                        <Text style={styles.eventDetailsFieldValue}>
+                                            {new Date(selectedEvent.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}
+                                        </Text>
+                                    </View>
+
+                                    {selectedEvent.participant_limit !== undefined && selectedEvent.participant_limit > 0 && (
+                                        <View style={styles.eventDetailsField}>
+                                            <Text style={styles.eventDetailsFieldLabel}>PARTICIPANT LIMIT</Text>
+                                            <Text style={styles.eventDetailsFieldValue}>{selectedEvent.participant_limit}</Text>
+                                        </View>
+                                    )}
+
+                                    {selectedEvent.radius !== undefined && selectedEvent.radius > 0 && (
+                                        <View style={styles.eventDetailsField}>
+                                            <Text style={styles.eventDetailsFieldLabel}>RADIUS</Text>
+                                            <Text style={styles.eventDetailsFieldValue}>{selectedEvent.radius} KM</Text>
+                                        </View>
+                                    )}
+                                </View>
+
+                                {selectedEvent.created_by === userId ? (
+                                    <TouchableOpacity
+                                        style={styles.eventDetailsDeleteButton}
+                                        onPress={() => {
+                                            setSelectedEvent(null);
+                                            setDeleteConfirmId(selectedEvent.event_id);
+                                        }}
+                                    >
+                                        <Text style={styles.eventDetailsDeleteButtonText}>DELETE EVENT</Text>
+                                    </TouchableOpacity>
+                                ) : (
+                                    <View style={styles.eventDetailsButtonGroup}>
+                                        <TouchableOpacity
+                                            style={styles.eventDetailsAttendButton}
+                                            onPress={() => {
+                                                handleRsvp(selectedEvent.event_id, 'ATTEND');
+                                                setSelectedEvent(null);
+                                            }}
+                                        >
+                                            <Text style={styles.eventDetailsAttendButtonText}>ATTEND</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={styles.eventDetailsMaybeButton}
+                                            onPress={() => {
+                                                handleRsvp(selectedEvent.event_id, 'MAYBE');
+                                                setSelectedEvent(null);
+                                            }}
+                                        >
+                                            <Text style={styles.eventDetailsMaybeButtonText}>MAYBE</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={styles.eventDetailsDeclineButton}
+                                            onPress={() => {
+                                                handleRsvp(selectedEvent.event_id, 'DECLINE');
+                                                setSelectedEvent(null);
+                                            }}
+                                        >
+                                            <Text style={styles.eventDetailsDeclineButtonText}>DECLINE</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                )}
+                            </ScrollView>
+                        )}
+                    </View>
+                </View>
+            </Modal>
 
             {/* DELETE CONFIRMATION MODAL */}
             <Modal
@@ -657,4 +794,135 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.red, alignItems: 'center',
     },
     modalYesText: { color: COLORS.white, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+
+    // Event Details Modal
+    eventDetailsOverlay: {
+        flex: 1, backgroundColor: 'rgba(0,0,0,0.95)',
+        justifyContent: 'flex-end',
+    },
+    eventDetailsContainer: {
+        backgroundColor: COLORS.background,
+        maxHeight: '90%',
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        borderTopWidth: 2,
+        borderLeftWidth: 2,
+        borderRightWidth: 2,
+        borderColor: COLORS.borderColor,
+        paddingTop: 20,
+        paddingHorizontal: 20,
+    },
+    eventDetailsCloseButton: {
+        alignSelf: 'flex-start',
+        padding: 4,
+        marginBottom: 16,
+    },
+    eventDetailsScrollContent: {
+        paddingBottom: 40,
+    },
+    eventDetailsHeader: {
+        marginBottom: 28,
+    },
+    eventDetailsType: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+        marginBottom: 8,
+    },
+    eventDetailsTitle: {
+        fontSize: 36,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -1,
+    },
+    eventDetailsCard: {
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderRadius: 20,
+        padding: 24,
+        marginBottom: 24,
+    },
+    eventDetailsField: {
+        marginBottom: 20,
+    },
+    eventDetailsFieldLabel: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+        marginBottom: 10,
+    },
+    eventDetailsFieldValue: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: COLORS.white,
+        lineHeight: 20,
+    },
+    eventDetailsMetaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    eventDetailsButtonGroup: {
+        flexDirection: 'column',
+        gap: 12,
+        marginBottom: 20,
+    },
+    eventDetailsAttendButton: {
+        backgroundColor: COLORS.purple,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+    },
+    eventDetailsAttendButtonText: {
+        color: COLORS.background,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+    eventDetailsMaybeButton: {
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+    },
+    eventDetailsMaybeButtonText: {
+        color: COLORS.lightText,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+    eventDetailsDeclineButton: {
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+    },
+    eventDetailsDeclineButtonText: {
+        color: COLORS.lightText,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+    eventDetailsDeleteButton: {
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        borderColor: COLORS.red,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+        marginBottom: 20,
+    },
+    eventDetailsDeleteButtonText: {
+        color: COLORS.red,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
 });

@@ -34,6 +34,8 @@ class PingCreateRequest(BaseModel):
     location: str
     start_time: str                  # ISO 8601
     event_type: str                  # "SPONTANEOUS" | "LONG_PLAN"
+    participant_limit: int | None = None
+    radius: int | None = None
 
 
 class RSVPRequest(BaseModel):
@@ -100,21 +102,6 @@ def _count_user_events_in_window(user_id: str, window_start: datetime) -> int:
         )
     )
     return len(resp.get("Items", []))
-@router.post("/create")
-def create_event(req: EventCreateRequest):
-    """
-    Create an event with basic metadata.
-    PK = EVENT#<event_id>
-    SK = METADATA
-    """
-    item = {
-        "PK": f"EVENT#{req.event_id}",
-        "SK": "METADATA",
-        "event_scope": req.scope,
-        "start_time": req.start_time,
-        "created_by": req.creator_user_id,
-        "cover_image_url": _normalize_media_url(req.cover_image_url),
-    }
 
 
 def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool:
@@ -181,6 +168,8 @@ def create_ping(req: PingCreateRequest):
         "event_type": req.event_type,
         "created_by": req.user_id,
         "created_at": created_at,
+        "participant_limit": req.participant_limit,
+        "radius": req.radius,
     }
     events_table.put_item(Item=item)
 
@@ -263,6 +252,8 @@ def create_global_event(req: PingCreateRequest):
         "created_by": req.user_id,
         "created_at": created_at,
         "is_global": True,  # Mark as global for filtering in discovery
+        "participant_limit": req.participant_limit,
+        "radius": req.radius,
     }
     events_table.put_item(Item=item)
 

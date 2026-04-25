@@ -155,6 +155,16 @@ export default function CreateEventScreen() {
 
             // Choose endpoint based on whether posting to Global Bubble
             const endpoint = postToGlobal ? '/event/global' : '/event/ping';
+            const payload = {
+                user_id: user.user_id,
+                title: title.trim(),
+                description: description.trim() || null,
+                location: location.trim(),
+                start_time: startTime,
+                event_type: eventType,
+                participant_limit: participantLimit,
+                radius: radius,
+            };
 
             const res = await fetch(`${API_BASE_URL}${endpoint}`, {
                 method: 'POST',
@@ -162,20 +172,24 @@ export default function CreateEventScreen() {
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${user.token}`,
                 },
-                body: JSON.stringify({
-                    user_id: user.user_id,
-                    title: title.trim(),
-                    description: description.trim() || null,
-                    location: location.trim(),
-                    start_time: startTime,
-                    event_type: eventType,
-                }),
+                body: JSON.stringify(payload),
             });
 
             if (!res.ok) {
                 let detail = `HTTP ${res.status}`;
-                try { const err = await res.json(); detail = err.detail ?? detail; } catch {}
-                throw new Error(detail);
+                try {
+                    const raw = await res.text();
+                    if (raw) {
+                        try {
+                            const parsed = JSON.parse(raw);
+                            if (typeof parsed?.detail === 'string') detail = parsed.detail;
+                            else detail = JSON.stringify(parsed);
+                        } catch {
+                            detail = raw;
+                        }
+                    }
+                } catch {}
+                throw new Error(`Create event failed (${endpoint}): ${detail}`);
             }
 
             router.back();
