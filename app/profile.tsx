@@ -60,6 +60,18 @@ interface FriendRequest {
     username?: string;
 }
 
+interface MyEventItem {
+    event_id: string;
+    title: string;
+    description?: string;
+    location: string;
+    start_time: string;
+    event_type: 'SPONTANEOUS' | 'LONG_PLAN' | string;
+    created_at: string;
+    participant_limit?: number;
+    radius?: number;
+}
+
 function formatRelativeTime(isoDate: string): string {
     const diff = Date.now() - new Date(isoDate).getTime();
     const hours = Math.floor(diff / 3_600_000);
@@ -110,12 +122,15 @@ export default function ProfileScreen() {
     const { user, signOut } = useAuth();
     const { showToast } = useToast();
 
-    const [activeView, setActiveView] = useState<'profile' | 'friends'>('profile');
+    const [activeView, setActiveView] = useState<'profile' | 'friends' | 'events'>('profile');
     const [profileData, setProfileData] = useState<any>(null);
     const [todayPost, setTodayPost] = useState<DailyPost | null>(null);
     const [posts, setPosts] = useState<DailyPost[]>([]);
     const [friends, setFriends] = useState<Friend[]>([]);
     const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
+    const [myEvents, setMyEvents] = useState<MyEventItem[]>([]);
+    const [myEventsMode, setMyEventsMode] = useState<'created' | 'participating'>('created');
+    const [myEventsView, setMyEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
     const [friendsView, setFriendsView] = useState<'friends' | 'requests'>('friends');
 
     const [loading, setLoading] = useState(false);
@@ -135,6 +150,9 @@ export default function ProfileScreen() {
     const bio = profileData?.bio || user?.bio || '';
     const radius = (profileData?.event_discovery_radius_km || user?.event_discovery_radius_km || 20);
     const isPublic = profileData?.is_public !== undefined ? profileData.is_public : (user?.is_public || false);
+    const filteredMyEvents = myEvents.filter((ev) => ev.event_type === myEventsView);
+    const participatingEvents: MyEventItem[] = [];
+    const displayedMyEvents = myEventsMode === 'created' ? filteredMyEvents : participatingEvents;
 
     async function fetchProfile() {
         if (!user?.user_id || !user?.token) return;
@@ -211,6 +229,24 @@ export default function ProfileScreen() {
         }
     }
 
+    async function fetchMyEvents() {
+        if (!user?.user_id || !user?.token) return;
+
+        try {
+            const data = await authenticatedFetch(
+                `/event/my-events?user_id=${user.user_id}`,
+                user.token
+            );
+            const sorted = (data.items as MyEventItem[] || []).sort(
+                (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+            );
+            setMyEvents(sorted);
+        } catch (e: any) {
+            console.error('[PROFILE] Failed to load my events:', e.message);
+            setMyEvents([]);
+        }
+    }
+
     async function handleAcceptRequest(fromUserId: string) {
         if (!user?.user_id || !user?.token) return;
         
@@ -266,6 +302,7 @@ export default function ProfileScreen() {
             fetchPosts(),
             fetchFriends(),
             fetchFriendRequests(),
+            fetchMyEvents(),
         ]).finally(() => setLoading(false));
     }, [user?.user_id, user?.token]);
 
@@ -282,6 +319,7 @@ export default function ProfileScreen() {
             fetchPosts(),
             fetchFriends(),
             fetchFriendRequests(),
+            fetchMyEvents(),
         ]);
         setRefreshing(false);
     }
@@ -342,7 +380,7 @@ export default function ProfileScreen() {
                     <Ionicons name="close" size={28} color={COLORS.white} />
                 </TouchableOpacity>
                 <Text style={{ color: COLORS.white, fontSize: 16, fontWeight: '900', letterSpacing: 1 }}>
-                    {activeView === 'profile' ? 'PROFILE' : 'CIRCLE'}
+                    {activeView === 'profile' ? 'PROFILE' : activeView === 'friends' ? 'CIRCLE' : 'MY EVENTS'}
                 </Text>
                 <TouchableOpacity onPress={() => router.push('/edit-profile')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                     <Ionicons name="pencil" size={20} color={COLORS.purple} />
@@ -377,6 +415,16 @@ export default function ProfileScreen() {
                             letterSpacing: 1 
                         }}>
                             CIRCLE
+                        </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => setActiveView('events')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                        <Text style={{
+                            color: activeView === 'events' ? COLORS.purple : COLORS.lightText,
+                            fontSize: 16,
+                            fontWeight: '900',
+                            letterSpacing: 1,
+                        }}>
+                            MY EVENT
                         </Text>
                     </TouchableOpacity>
                 </View>
@@ -660,6 +708,183 @@ export default function ProfileScreen() {
                                     ))
                                 )}
                             </>
+                        )}
+                    </View>
+                )}
+
+                {/* MY EVENTS VIEW */}
+                {activeView === 'events' && (
+                    <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
+                        <View style={{ flexDirection: 'row', gap: 24, marginBottom: 16 }}>
+                            <TouchableOpacity
+                                onPress={() => setMyEventsMode('created')}
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            >
+                                <Text style={{
+                                    color: myEventsMode === 'created' ? COLORS.purple : COLORS.lightText,
+                                    fontSize: 14,
+                                    fontWeight: '900',
+                                    letterSpacing: 1,
+                                }}>
+                                    CREATED ({myEvents.length})
+                                </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                onPress={() => setMyEventsMode('participating')}
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            >
+                                <Text style={{
+                                    color: myEventsMode === 'participating' ? COLORS.purple : COLORS.lightText,
+                                    fontSize: 14,
+                                    fontWeight: '900',
+                                    letterSpacing: 1,
+                                }}>
+                                    PARTICIPATING (0)
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+
+                        {myEventsMode === 'created' && (
+                            <View style={{ flexDirection: 'row', gap: 24, marginBottom: 20 }}>
+                                <TouchableOpacity
+                                    onPress={() => setMyEventsView('SPONTANEOUS')}
+                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                >
+                                    <Text style={{
+                                        color: myEventsView === 'SPONTANEOUS' ? COLORS.purple : COLORS.lightText,
+                                        fontSize: 14,
+                                        fontWeight: '900',
+                                        letterSpacing: 1,
+                                    }}>
+                                        SPONTANEOUS ({myEvents.filter((ev) => ev.event_type === 'SPONTANEOUS').length})
+                                    </Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => setMyEventsView('LONG_PLAN')}
+                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                >
+                                    <Text style={{
+                                        color: myEventsView === 'LONG_PLAN' ? COLORS.purple : COLORS.lightText,
+                                        fontSize: 14,
+                                        fontWeight: '900',
+                                        letterSpacing: 1,
+                                    }}>
+                                        LONG PLAN ({myEvents.filter((ev) => ev.event_type === 'LONG_PLAN').length})
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        )}
+
+                        {loading ? (
+                            <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
+                        ) : displayedMyEvents.length === 0 ? (
+                            <View style={{ alignItems: 'center', paddingVertical: 40 }}>
+                                <Ionicons name="calendar-outline" size={32} color={COLORS.lightText} />
+                                <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>
+                                    {myEventsMode === 'created'
+                                        ? `NO ${myEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENTS`
+                                        : 'NO PARTICIPATING EVENTS'}
+                                </Text>
+                                <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4 }}>
+                                    {myEventsMode === 'created'
+                                        ? `CREATE A ${myEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENT`
+                                        : 'RSVP TO EVENTS TO SEE THEM HERE'}
+                                </Text>
+                            </View>
+                        ) : (
+                            displayedMyEvents.map((ev) => (
+                                <View
+                                    key={ev.event_id}
+                                    style={{
+                                        backgroundColor: COLORS.cardDark,
+                                        borderRadius: 12,
+                                        borderWidth: 1,
+                                        borderColor: COLORS.borderColor,
+                                        overflow: 'hidden',
+                                        marginBottom: 12,
+                                    }}
+                                >
+                                    <View style={{
+                                        flexDirection: 'row',
+                                        alignItems: 'center',
+                                        borderBottomWidth: 1,
+                                        borderBottomColor: COLORS.borderColor,
+                                        paddingHorizontal: 12,
+                                        paddingVertical: 10,
+                                    }}>
+                                        <View style={{
+                                            width: 8,
+                                            height: 8,
+                                            borderRadius: 4,
+                                            backgroundColor: ev.event_type === 'SPONTANEOUS' ? COLORS.purple : COLORS.lightText,
+                                            marginRight: 8,
+                                        }} />
+                                        <Text style={{ color: COLORS.lightText, fontSize: 10, fontWeight: '900', letterSpacing: 1.2 }}>
+                                            {ev.event_type === 'SPONTANEOUS' ? 'LIVE PING // SPONTANEOUS' : 'PING // LONG PLAN'}
+                                        </Text>
+                                    </View>
+
+                                    <View style={{ padding: 12 }}>
+                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginBottom: 8 }}>
+                                            {ev.title.toUpperCase()}
+                                        </Text>
+
+                                        {ev.description ? (
+                                            <Text style={{ color: COLORS.lightText, fontSize: 12, fontWeight: '600', lineHeight: 18, marginBottom: 10 }}>
+                                                {ev.description}
+                                            </Text>
+                                        ) : null}
+
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+                                            <Ionicons name="location-outline" size={12} color={COLORS.lightText} />
+                                            <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '700', marginLeft: 6 }}>
+                                                {ev.location.toUpperCase()}
+                                            </Text>
+                                        </View>
+
+                                        <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '700', marginBottom: 8 }}>
+                                            {new Date(ev.start_time).toLocaleTimeString('en-US', {
+                                                hour: '2-digit', minute: '2-digit', timeZone: 'UTC'
+                                            })} UTC
+                                            {ev.event_type === 'LONG_PLAN' && ` · ${new Date(ev.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
+                                        </Text>
+
+                                        {(ev.participant_limit !== undefined && ev.participant_limit > 0) || (ev.radius !== undefined && ev.radius > 0) ? (
+                                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                                                {ev.participant_limit !== undefined && ev.participant_limit > 0 && (
+                                                    <View style={{
+                                                        backgroundColor: 'rgba(139,44,255,0.12)',
+                                                        borderWidth: 1,
+                                                        borderColor: 'rgba(139,44,255,0.25)',
+                                                        borderRadius: 999,
+                                                        paddingHorizontal: 10,
+                                                        paddingVertical: 5,
+                                                    }}>
+                                                        <Text style={{ color: COLORS.white, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 }}>
+                                                            PARTICIPANT LIMIT: {ev.participant_limit}
+                                                        </Text>
+                                                    </View>
+                                                )}
+
+                                                {ev.radius !== undefined && ev.radius > 0 && (
+                                                    <View style={{
+                                                        backgroundColor: 'rgba(139,44,255,0.12)',
+                                                        borderWidth: 1,
+                                                        borderColor: 'rgba(139,44,255,0.25)',
+                                                        borderRadius: 999,
+                                                        paddingHorizontal: 10,
+                                                        paddingVertical: 5,
+                                                    }}>
+                                                        <Text style={{ color: COLORS.white, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 }}>
+                                                            RADIUS: {ev.radius} KM
+                                                        </Text>
+                                                    </View>
+                                                )}
+                                            </View>
+                                        ) : null}
+                                    </View>
+                                </View>
+                            ))
                         )}
                     </View>
                 )}

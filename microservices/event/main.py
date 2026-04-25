@@ -396,21 +396,16 @@ async def delete_event(req: DeleteEventRequest):
 
 @router.get("/my-events")
 async def my_events(user_id: str):
-    """Returns the current user's own currently-visible events."""
-    now = datetime.now(timezone.utc)
-    window_start = _get_window_start()
+    """Returns the current user's own events."""
     scan_resp = events_table.scan(
         FilterExpression=(
             Attr("created_by").eq(user_id) &
             Attr("SK").eq("METADATA")
         )
     )
-    visible = [
-        item for item in scan_resp.get("Items", [])
-        if _is_event_visible(item, now, window_start)
-    ]
-    visible.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-    return {"count": len(visible), "items": visible}
+    items = scan_resp.get("Items", [])
+    items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"count": len(items), "items": items}
 
 
 @router.get("/user-events")

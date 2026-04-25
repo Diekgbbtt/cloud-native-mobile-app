@@ -515,9 +515,15 @@ export default function FeedPage() {
                                     )}
 
                                     <View style={styles.eventDetailsField}>
-                                        <Text style={styles.eventDetailsFieldLabel}>CREATED</Text>
+                                        <Text style={styles.eventDetailsFieldLabel}>
+                                            {selectedEvent.event_type === 'LONG_PLAN' ? 'EVENT DATE' : 'CREATED'}
+                                        </Text>
                                         <Text style={styles.eventDetailsFieldValue}>
-                                            {new Date(selectedEvent.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}
+                                            {new Date(
+                                                selectedEvent.event_type === 'LONG_PLAN'
+                                                    ? selectedEvent.start_time
+                                                    : selectedEvent.created_at
+                                            ).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}
                                         </Text>
                                     </View>
 
