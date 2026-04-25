@@ -424,7 +424,7 @@ export default function ProfileScreen() {
                             fontWeight: '900',
                             letterSpacing: 1,
                         }}>
-                            MY EVENT
+                            MY EVENTS
                         </Text>
                     </TouchableOpacity>
                 </View>
