@@ -17,8 +17,9 @@ import { useAuth } from '@/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import FeedView from '@/components/FeedView';
+import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { addDeletedEvent } from '@/utils/deletedEventsStore';
-import { addParticipatingEvent, removeParticipatingEvent } from '@/utils/participatingEventsStore';
+import { addParticipatingEvent, removeParticipatingEvent, getParticipatingEvents } from '@/utils/participatingEventsStore';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -62,6 +63,7 @@ interface FriendEvent {
     event_type: string;
     created_by: string;
     created_by_username?: string;
+    created_by_profile_picture_url?: string;
     created_at: string;
     participant_limit?: number;
     radius?: number;
@@ -96,9 +98,10 @@ export default function FeedPage() {
     const [innerCircleFriendIds, setInnerCircleFriendIds] = useState<Set<string>>(new Set());
     const [postsLoading, setPostsLoading] = useState(false);
     const [friendEvents, setFriendEvents] = useState<FriendEvent[]>([]);
+    const [participatingIds, setParticipatingIds] = useState<Set<string>>(new Set());
     const [eventsLoading, setEventsLoading] = useState(false);
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-    const [selectedEvent, setSelectedEvent] = useState<FriendEvent | null>(null);
+    const [selectedEvent, setSelectedEvent] = useState<EventData | null>(null);
 
     async function loadAll() {
         if (!userId) {
@@ -142,7 +145,20 @@ export default function FeedPage() {
             const merged = [...myItems, ...friendItems].sort((a, b) =>
                 b.created_at.localeCompare(a.created_at)
             );
-            setFriendEvents(merged);
+
+            // Merge participating events from local store (within 24h window for LONG_PLAN)
+            const storedParticipating = getParticipatingEvents(userId);
+            const nowMs = Date.now();
+            const participating24h = storedParticipating.filter(ev => {
+                if (ev.event_type === 'SPONTANEOUS') return true;
+                return (new Date(ev.start_time).getTime() - nowMs) <= 24 * 60 * 60 * 1000;
+            });
+            const mergedIds = new Set(merged.map(e => e.event_id));
+            const extra = participating24h
+                .filter(e => !mergedIds.has(e.event_id))
+                .map(e => e as unknown as FriendEvent);
+            setFriendEvents([...merged, ...extra].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+            setParticipatingIds(new Set(storedParticipating.map(e => e.event_id)));
 
             // 8:30 AM UTC window logic
             const now = new Date();
@@ -197,6 +213,7 @@ export default function FeedPage() {
 
     async function handleRsvp(eventId: string, response: 'ATTEND' | 'DECLINE') {
         if (!userId || !user?.token) return;
+        setSelectedEvent(null);
         setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
         const targetEvent = friendEvents.find((event) => event.event_id === eventId);
         if (targetEvent) {
@@ -206,11 +223,27 @@ export default function FeedPage() {
                 removeParticipatingEvent(userId, eventId);
             }
         }
+        setParticipatingIds(new Set(getParticipatingEvents(userId).map(e => e.event_id)));
         try {
             await fetch(`${API_BASE_URL}/event/rsvp`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
                 body: JSON.stringify({ user_id: userId, event_id: eventId, response }),
+            });
+        } catch {}
+    }
+
+    async function handleLeave(eventId: string) {
+        if (!userId || !user?.token) return;
+        setSelectedEvent(null);
+        setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
+        removeParticipatingEvent(userId, eventId);
+        setParticipatingIds(new Set(getParticipatingEvents(userId).map(e => e.event_id)));
+        try {
+            await fetch(`${API_BASE_URL}/event/rsvp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+                body: JSON.stringify({ user_id: userId, event_id: eventId, response: 'DECLINE' }),
             });
         } catch {}
     }
@@ -299,12 +332,26 @@ export default function FeedPage() {
                                         {ev.event_type === 'SPONTANEOUS' ? 'LIVE PING // SPONTANEOUS' : 'PING // LONG PLAN'}
                                     </Text>
                                     {ev.created_by !== userId && ev.created_by_username ? (
-                                        <Text style={[
-                                            styles.urgentHeaderText,
-                                            { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.lightText, opacity: 0.7 }
-                                        ]}>
-                                            {'BY // @' + ev.created_by_username.toUpperCase()}
-                                        </Text>
+                                        <View style={styles.cardByRow}>
+                                            {ev.created_by_profile_picture_url ? (
+                                                <Image
+                                                    source={{ uri: ev.created_by_profile_picture_url }}
+                                                    style={styles.cardByAvatar}
+                                                />
+                                            ) : (
+                                                <View style={[styles.cardByAvatar, styles.cardByAvatarPlaceholder,
+                                                    ev.event_type === 'SPONTANEOUS' && styles.cardByAvatarPlaceholderLight
+                                                ]}>
+                                                    <Ionicons name="person" size={10} color={ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.purple} />
+                                                </View>
+                                            )}
+                                            <Text style={[
+                                                styles.urgentHeaderText,
+                                                { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.lightText, opacity: 0.7 }
+                                            ]}>
+                                                {'BY // @' + ev.created_by_username.toUpperCase()}
+                                            </Text>
+                                        </View>
                                     ) : null}
                                 </View>
                                 <View style={styles.spontaneousContent}>
@@ -347,37 +394,32 @@ export default function FeedPage() {
                                             {ev.event_type === 'LONG_PLAN' && ` · ${new Date(ev.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
                                         </Text>
                                     </View>
-                                    {ev.created_by === userId ? (
-                                        <TouchableOpacity
-                                            style={[styles.rsvpButtonOutline, {
-                                                borderColor: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.red,
-                                                flex: undefined, paddingHorizontal: 20,
-                                            }]}
-                                            onPress={() => setDeleteConfirmId(ev.event_id)}
-                                        >
-                                            <Text style={[styles.rsvpButtonTextOutline, {
-                                                color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.red,
-                                            }]}>
-                                                DELETE EVENT
+                                    {ev.created_by === userId ? null : participatingIds.has(ev.event_id) ? (
+                                        <View style={styles.attendingBadge}>
+                                            <Ionicons name="checkmark-circle" size={14} color={ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.green} />
+                                            <Text style={[styles.attendingBadgeText, { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.green }]}>
+                                                ATTENDING
                                             </Text>
-                                        </TouchableOpacity>
+                                        </View>
                                     ) : (
                                         <View style={styles.actionRow}>
                                             <TouchableOpacity
-                                                style={[styles.rsvpButton, { backgroundColor: ev.event_type === 'SPONTANEOUS' ? COLORS.green : COLORS.green }]}
+                                                style={[styles.rsvpButton, {
+                                                    backgroundColor: ev.event_type === 'SPONTANEOUS' ? '#000000' : COLORS.purple,
+                                                }]}
                                                 onPress={() => handleRsvp(ev.event_id, 'ATTEND')}
                                             >
-                                                <Text style={[styles.rsvpButtonText, { color: COLORS.white }]}>
-                                                    ATTEND
-                                                </Text>
+                                                <Text style={[styles.rsvpButtonText, { color: COLORS.white }]}>ATTEND</Text>
                                             </TouchableOpacity>
                                             <TouchableOpacity
-                                                style={[styles.rsvpButtonOutline, { borderColor: COLORS.red }]}
+                                                style={[styles.rsvpButtonOutline, {
+                                                    borderColor: ev.event_type === 'SPONTANEOUS' ? 'rgba(0,0,0,0.45)' : COLORS.borderColor,
+                                                }]}
                                                 onPress={() => handleRsvp(ev.event_id, 'DECLINE')}
                                             >
-                                                <Text style={[styles.rsvpButtonTextOutline, { color: COLORS.red }]}>
-                                                    DECLINE
-                                                </Text>
+                                                <Text style={[styles.rsvpButtonTextOutline, {
+                                                    color: ev.event_type === 'SPONTANEOUS' ? 'rgba(0,0,0,0.65)' : COLORS.lightText,
+                                                }]}>DECLINE</Text>
                                             </TouchableOpacity>
                                         </View>
                                     )}
@@ -470,130 +512,26 @@ export default function FeedPage() {
             </ScrollView>
 
             {/* EVENT DETAILS MODAL */}
-            <Modal
-                visible={selectedEvent !== null}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setSelectedEvent(null)}
-            >
-                <View style={styles.eventDetailsOverlay}>
-                    <View style={styles.eventDetailsContainer}>
-                        <TouchableOpacity 
-                            style={styles.eventDetailsCloseButton}
-                            onPress={() => setSelectedEvent(null)}
-                        >
-                            <Ionicons name="close" size={32} color={COLORS.white} />
-                        </TouchableOpacity>
-
-                        {selectedEvent && (
-                            <ScrollView showsVerticalScrollIndicator={false} style={styles.eventDetailsScrollContent}>
-                                <View style={styles.eventDetailsHeader}>
-                                    <Text style={styles.eventDetailsType}>
-                                        {selectedEvent.event_type === 'SPONTANEOUS' ? 'LIVE PING' : 'LONG PLAN'}
-                                    </Text>
-                                    <Text style={styles.eventDetailsTitle}>
-                                        {selectedEvent.title.toUpperCase()}
-                                    </Text>
-                                </View>
-
-                                <View style={styles.eventDetailsCard}>
-                                    {selectedEvent.description && (
-                                        <View style={styles.eventDetailsField}>
-                                            <Text style={styles.eventDetailsFieldLabel}>DESCRIPTION</Text>
-                                            <Text style={styles.eventDetailsFieldValue}>{selectedEvent.description}</Text>
-                                        </View>
-                                    )}
-
-                                    <View style={styles.eventDetailsField}>
-                                        <Text style={styles.eventDetailsFieldLabel}>LOCATION</Text>
-                                        <View style={styles.eventDetailsMetaRow}>
-                                            <Ionicons name="location" size={16} color={COLORS.purple} />
-                                            <Text style={styles.eventDetailsFieldValue}>{selectedEvent.location}</Text>
-                                        </View>
-                                    </View>
-
-                                    <View style={styles.eventDetailsField}>
-                                        <Text style={styles.eventDetailsFieldLabel}>TIME</Text>
-                                        <Text style={styles.eventDetailsFieldValue}>
-                                            {new Date(selectedEvent.start_time).toLocaleTimeString('en-US', {
-                                                hour: '2-digit', minute: '2-digit', timeZone: 'UTC'
-                                            })} UTC
-                                            {selectedEvent.event_type === 'LONG_PLAN' && ` · ${new Date(selectedEvent.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
-                                        </Text>
-                                    </View>
-
-                                    {selectedEvent.created_by_username && selectedEvent.created_by !== userId && (
-                                        <View style={styles.eventDetailsField}>
-                                            <Text style={styles.eventDetailsFieldLabel}>BY</Text>
-                                            <Text style={styles.eventDetailsFieldValue}>@{selectedEvent.created_by_username.toUpperCase()}</Text>
-                                        </View>
-                                    )}
-
-                                    <View style={styles.eventDetailsField}>
-                                        <Text style={styles.eventDetailsFieldLabel}>
-                                            {selectedEvent.event_type === 'LONG_PLAN' ? 'EVENT DATE' : 'CREATED'}
-                                        </Text>
-                                        <Text style={styles.eventDetailsFieldValue}>
-                                            {new Date(
-                                                selectedEvent.event_type === 'LONG_PLAN'
-                                                    ? selectedEvent.start_time
-                                                    : selectedEvent.created_at
-                                            ).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}
-                                        </Text>
-                                    </View>
-
-                                    {selectedEvent.participant_limit !== undefined && selectedEvent.participant_limit > 0 && (
-                                        <View style={styles.eventDetailsField}>
-                                            <Text style={styles.eventDetailsFieldLabel}>PARTICIPANT LIMIT</Text>
-                                            <Text style={styles.eventDetailsFieldValue}>{selectedEvent.participant_limit}</Text>
-                                        </View>
-                                    )}
-
-                                    {selectedEvent.radius !== undefined && selectedEvent.radius > 0 && (
-                                        <View style={styles.eventDetailsField}>
-                                            <Text style={styles.eventDetailsFieldLabel}>RADIUS</Text>
-                                            <Text style={styles.eventDetailsFieldValue}>{selectedEvent.radius} KM</Text>
-                                        </View>
-                                    )}
-                                </View>
-
-                                {selectedEvent.created_by === userId ? (
-                                    <TouchableOpacity
-                                        style={styles.eventDetailsDeleteButton}
-                                        onPress={() => {
-                                            setSelectedEvent(null);
-                                            setDeleteConfirmId(selectedEvent.event_id);
-                                        }}
-                                    >
-                                        <Text style={styles.eventDetailsDeleteButtonText}>DELETE EVENT</Text>
-                                    </TouchableOpacity>
-                                ) : (
-                                    <View style={styles.eventDetailsButtonGroup}>
-                                        <TouchableOpacity
-                                            style={styles.eventDetailsAttendButton}
-                                            onPress={() => {
-                                                handleRsvp(selectedEvent.event_id, 'ATTEND');
-                                                setSelectedEvent(null);
-                                            }}
-                                        >
-                                            <Text style={styles.eventDetailsAttendButtonText}>ATTEND</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.eventDetailsDeclineButton}
-                                            onPress={() => {
-                                                handleRsvp(selectedEvent.event_id, 'DECLINE');
-                                                setSelectedEvent(null);
-                                            }}
-                                        >
-                                            <Text style={styles.eventDetailsDeclineButtonText}>DECLINE</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                )}
-                            </ScrollView>
-                        )}
-                    </View>
-                </View>
-            </Modal>
+            <EventDetailModal
+                event={selectedEvent}
+                currentUserId={userId}
+                currentUsername={user?.username}
+                token={user?.token}
+                isParticipating={selectedEvent ? participatingIds.has(selectedEvent.event_id) : false}
+                onClose={() => setSelectedEvent(null)}
+                onDelete={(eventId) => {
+                    setSelectedEvent(null);
+                    setDeleteConfirmId(eventId);
+                }}
+                onLeave={handleLeave}
+                onAttend={(eventId) => handleRsvp(eventId, 'ATTEND')}
+                onDecline={(eventId) => handleRsvp(eventId, 'DECLINE')}
+                onParticipantPress={(uid) => router.push(`/user/${uid}`)}
+                onEventUpdated={(updated) => {
+                    setSelectedEvent(updated);
+                    setFriendEvents(prev => prev.map(e => e.event_id === updated.event_id ? { ...e, ...updated } : e));
+                }}
+            />
 
             {/* DELETE CONFIRMATION MODAL */}
             <Modal
@@ -717,7 +655,18 @@ const styles = StyleSheet.create({
     eventDesc: { fontSize: 13, fontWeight: '600', lineHeight: 20, marginBottom: 12, marginTop: -10 },
     eventMeta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 20 },
     eventMetaText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
-    actionRow: { flexDirection: 'row', gap: 8 },
+    actionRow: { flexDirection: 'row', gap: 8, marginBottom: 0 },
+    attendingBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 4,
+    },
+    attendingBadgeText: {
+        fontSize: 11,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
     rsvpButton: {
         flex: 1, paddingVertical: 14, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
     },
@@ -807,122 +756,23 @@ const styles = StyleSheet.create({
     },
     modalYesText: { color: COLORS.white, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
 
-    // Event Details Modal
-    eventDetailsOverlay: {
-        flex: 1, backgroundColor: 'rgba(0,0,0,0.95)',
-        justifyContent: 'flex-end',
-    },
-    eventDetailsContainer: {
-        backgroundColor: COLORS.background,
-        maxHeight: '90%',
-        borderTopLeftRadius: 28,
-        borderTopRightRadius: 28,
-        borderTopWidth: 2,
-        borderLeftWidth: 2,
-        borderRightWidth: 2,
-        borderColor: COLORS.borderColor,
-        paddingTop: 20,
-        paddingHorizontal: 20,
-    },
-    eventDetailsCloseButton: {
-        alignSelf: 'flex-start',
-        padding: 4,
-        marginBottom: 16,
-    },
-    eventDetailsScrollContent: {
-        paddingBottom: 40,
-    },
-    eventDetailsHeader: {
-        marginBottom: 28,
-    },
-    eventDetailsType: {
-        fontSize: 12,
-        fontWeight: '900',
-        color: COLORS.lightText,
-        letterSpacing: 2,
-        marginBottom: 8,
-    },
-    eventDetailsTitle: {
-        fontSize: 36,
-        fontWeight: '900',
-        color: COLORS.white,
-        letterSpacing: -1,
-    },
-    eventDetailsCard: {
-        backgroundColor: COLORS.cardDark,
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-        borderRadius: 20,
-        padding: 24,
-        marginBottom: 24,
-    },
-    eventDetailsField: {
-        marginBottom: 20,
-    },
-    eventDetailsFieldLabel: {
-        fontSize: 11,
-        fontWeight: '900',
-        color: COLORS.lightText,
-        letterSpacing: 2,
-        marginBottom: 10,
-    },
-    eventDetailsFieldValue: {
-        fontSize: 14,
-        fontWeight: '700',
-        color: COLORS.white,
-        lineHeight: 20,
-    },
-    eventDetailsMetaRow: {
+    cardByRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        gap: 6,
     },
-    eventDetailsButtonGroup: {
-        flexDirection: 'row',
-        gap: 12,
-        marginBottom: 20,
+    cardByAvatar: {
+        width: 18,
+        height: 18,
+        borderRadius: 9,
     },
-    eventDetailsAttendButton: {
-        flex: 1,
-        backgroundColor: COLORS.green,
-        paddingVertical: 16,
-        borderRadius: 20,
+    cardByAvatarPlaceholder: {
+        backgroundColor: COLORS.borderColor,
         alignItems: 'center',
+        justifyContent: 'center',
     },
-    eventDetailsAttendButtonText: {
-        color: COLORS.white,
-        fontSize: 14,
-        fontWeight: '900',
-        letterSpacing: 1.5,
+    cardByAvatarPlaceholderLight: {
+        backgroundColor: 'rgba(0,0,0,0.25)',
     },
-    eventDetailsDeclineButton: {
-        flex: 1,
-        backgroundColor: 'transparent',
-        borderWidth: 2,
-        borderColor: COLORS.red,
-        paddingVertical: 16,
-        borderRadius: 20,
-        alignItems: 'center',
-    },
-    eventDetailsDeclineButtonText: {
-        color: COLORS.red,
-        fontSize: 14,
-        fontWeight: '900',
-        letterSpacing: 1.5,
-    },
-    eventDetailsDeleteButton: {
-        backgroundColor: 'transparent',
-        borderWidth: 2,
-        borderColor: COLORS.red,
-        paddingVertical: 16,
-        borderRadius: 20,
-        alignItems: 'center',
-        marginBottom: 20,
-    },
-    eventDetailsDeleteButtonText: {
-        color: COLORS.red,
-        fontSize: 14,
-        fontWeight: '900',
-        letterSpacing: 1.5,
-    },
+
 });

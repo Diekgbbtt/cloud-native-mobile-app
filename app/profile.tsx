@@ -8,7 +8,6 @@ import {
     ActivityIndicator,
     Alert,
     RefreshControl,
-    Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -17,8 +16,9 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import { getDeletedEvents } from '@/utils/deletedEventsStore';
-import { getParticipatingEvents } from '@/utils/participatingEventsStore';
+import { getParticipatingEvents, removeParticipatingEvent } from '@/utils/participatingEventsStore';
 import { BubbleColors } from '@/constants/theme';
+import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 
 const COLORS = {
     background: BubbleColors.background || '#000000',
@@ -74,17 +74,10 @@ interface MyEventItem {
     participant_limit?: number;
     radius?: number;
     deleted_by_creator?: boolean;
+    created_by?: string;
+    created_by_username?: string;
 }
 
-interface EventParticipant {
-    user_id: string;
-    username?: string;
-    first_name?: string;
-    last_name?: string;
-    profile_picture_url?: string;
-    response?: string;
-    joined_at?: string;
-}
 
 function formatRelativeTime(isoDate: string): string {
     const diff = Date.now() - new Date(isoDate).getTime();
@@ -148,10 +141,7 @@ export default function ProfileScreen() {
     const [myEventsView, setMyEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
     const [participatingEventsView, setParticipatingEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
     const [friendsView, setFriendsView] = useState<'friends' | 'requests'>('friends');
-    const [participantModalVisible, setParticipantModalVisible] = useState(false);
-    const [selectedParticipantEvent, setSelectedParticipantEvent] = useState<MyEventItem | null>(null);
-    const [eventParticipants, setEventParticipants] = useState<EventParticipant[]>([]);
-    const [participantsLoading, setParticipantsLoading] = useState(false);
+    const [selectedEventForDetail, setSelectedEventForDetail] = useState<EventData | null>(null);
 
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -342,67 +332,60 @@ export default function ProfileScreen() {
         }
     }
 
-    async function inferParticipantsFromFriendRsvps(eventItem: MyEventItem): Promise<EventParticipant[]> {
-        if (!user?.user_id || !user?.token || friends.length === 0) return [];
-
-        const attendeeResults = await Promise.all(
-            friends.map(async (friend) => {
-                try {
-                    const data = await authenticatedFetch(
-                        `/event/user-events?creator_id=${encodeURIComponent(user.user_id)}&viewer_id=${encodeURIComponent(friend.user_id)}`,
-                        user.token
-                    );
-                    const match = ((data.items as any[]) || []).find((item) => item.event_id === eventItem.event_id);
-                    if (match?.viewer_rsvp === 'ATTEND') {
-                        return {
-                            user_id: friend.user_id,
-                            username: friend.username,
-                            first_name: friend.first_name,
-                            last_name: friend.last_name,
-                            profile_picture_url: friend.profile_picture_url,
-                            response: 'ATTEND',
-                        } as EventParticipant;
-                    }
-                    return null;
-                } catch {
-                    return null;
-                }
-            })
-        );
-
-        return attendeeResults.filter((item): item is EventParticipant => item !== null);
+    function openEventDetailModal(ev: MyEventItem) {
+        if (ev.deleted_by_creator) return;
+        const eventData: EventData = {
+            event_id: ev.event_id,
+            title: ev.title,
+            description: ev.description,
+            location: ev.location,
+            start_time: ev.start_time,
+            event_type: ev.event_type,
+            created_by: ev.created_by || (myEventsMode === 'created' ? (user?.user_id ?? '') : ''),
+            created_by_username: ev.created_by_username,
+            created_at: ev.created_at,
+            participant_limit: ev.participant_limit,
+            radius: ev.radius,
+            deleted_by_creator: ev.deleted_by_creator,
+        };
+        setSelectedEventForDetail(eventData);
     }
 
-    async function openParticipantsModal(eventItem: MyEventItem) {
+    async function handleDeleteFromModal(eventId: string) {
         if (!user?.user_id || !user?.token) return;
-        if (myEventsMode !== 'created' || eventItem.deleted_by_creator) return;
-
-        setSelectedParticipantEvent(eventItem);
-        setParticipantModalVisible(true);
-        setParticipantsLoading(true);
-
+        setSelectedEventForDetail(null);
+        const deletedEvent = myEvents.find(e => e.event_id === eventId);
+        setMyEvents(prev => prev.filter(e => e.event_id !== eventId));
         try {
-            const data = await authenticatedFetch(
-                `/event/participants?event_id=${encodeURIComponent(eventItem.event_id)}&viewer_id=${encodeURIComponent(user.user_id)}`,
-                user.token
+            await authenticatedFetch(
+                `/event/delete`,
+                user.token,
+                { method: 'DELETE', body: JSON.stringify({ user_id: user.user_id, event_id: eventId }) }
             );
-            setEventParticipants((data.items as EventParticipant[]) || []);
-        } catch (e: any) {
-            const errorMessage = String(e?.message || 'Failed to load event participants');
-
-            if (errorMessage.includes('Missing Authentication Token')) {
-                const inferred = await inferParticipantsFromFriendRsvps(eventItem);
-                setEventParticipants(inferred);
-                if (inferred.length === 0) {
-                    showToast('Participant list is limited until backend route is deployed', 'info');
-                }
-            } else {
-                console.error('[PROFILE] Failed to load event participants:', errorMessage);
-                setEventParticipants([]);
+            if (deletedEvent) {
+                const { addDeletedEvent } = await import('@/utils/deletedEventsStore');
+                addDeletedEvent(user.user_id, {
+                    ...deletedEvent,
+                    created_by: deletedEvent.created_by ?? user.user_id,
+                });
             }
-        } finally {
-            setParticipantsLoading(false);
+        } catch {
+            if (deletedEvent) setMyEvents(prev => [deletedEvent, ...prev]);
         }
+    }
+
+    async function handleLeaveFromModal(eventId: string) {
+        if (!user?.user_id || !user?.token) return;
+        setSelectedEventForDetail(null);
+        removeParticipatingEvent(user.user_id, eventId);
+        setParticipatingEvents(prev => prev.filter(e => e.event_id !== eventId));
+        try {
+            await authenticatedFetch(
+                `/event/rsvp`,
+                user.token,
+                { method: 'POST', body: JSON.stringify({ user_id: user.user_id, event_id: eventId, response: 'DECLINE' }) }
+            );
+        } catch {}
     }
 
     useEffect(() => {
@@ -931,9 +914,9 @@ export default function ProfileScreen() {
                             displayedMyEvents.map((ev) => (
                                 <TouchableOpacity
                                     key={ev.event_id}
-                                    activeOpacity={myEventsMode === 'created' && !ev.deleted_by_creator ? 0.8 : 1}
-                                    disabled={myEventsMode !== 'created' || !!ev.deleted_by_creator}
-                                    onPress={() => openParticipantsModal(ev)}
+                                    activeOpacity={!ev.deleted_by_creator ? 0.8 : 1}
+                                    disabled={!!ev.deleted_by_creator}
+                                    onPress={() => openEventDetailModal(ev)}
                                     style={{
                                         backgroundColor: COLORS.cardDark,
                                         borderRadius: 12,
@@ -1036,92 +1019,21 @@ export default function ProfileScreen() {
                 )}
             </ScrollView>
 
-            <Modal
-                visible={participantModalVisible}
-                animationType="slide"
-                transparent
-                onRequestClose={() => setParticipantModalVisible(false)}
-            >
-                <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'flex-end' }}>
-                    <View style={{ backgroundColor: COLORS.cardDark, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '75%' }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: COLORS.borderColor }}>
-                            <View style={{ flex: 1, paddingRight: 8 }}>
-                                <Text style={{ color: COLORS.white, fontSize: 15, fontWeight: '900', letterSpacing: 0.8 }}>
-                                    PARTICIPANTS
-                                </Text>
-                                <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '700', marginTop: 4 }} numberOfLines={1}>
-                                    {selectedParticipantEvent?.title?.toUpperCase() || 'EVENT'}
-                                </Text>
-                            </View>
-                            <TouchableOpacity onPress={() => setParticipantModalVisible(false)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                                <Ionicons name="close" size={22} color={COLORS.white} />
-                            </TouchableOpacity>
-                        </View>
-
-                        <ScrollView style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
-                            {participantsLoading ? (
-                                <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 24 }} />
-                            ) : eventParticipants.length === 0 ? (
-                                <View style={{ alignItems: 'center', paddingVertical: 24 }}>
-                                    <Ionicons name="people-outline" size={28} color={COLORS.lightText} />
-                                    <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', marginTop: 10 }}>
-                                        NO PARTICIPANTS YET
-                                    </Text>
-                                </View>
-                            ) : (
-                                eventParticipants.map((participant) => {
-                                    const fullName = `${participant.first_name || ''} ${participant.last_name || ''}`.trim();
-                                    return (
-                                        <TouchableOpacity
-                                            key={participant.user_id}
-                                            activeOpacity={0.8}
-                                            onPress={() => {
-                                                setParticipantModalVisible(false);
-                                                router.push(`/user/${participant.user_id}`);
-                                            }}
-                                            style={{
-                                                flexDirection: 'row',
-                                                alignItems: 'center',
-                                                backgroundColor: COLORS.background,
-                                                borderWidth: 1,
-                                                borderColor: COLORS.borderColor,
-                                                borderRadius: 12,
-                                                padding: 10,
-                                                marginBottom: 10,
-                                            }}
-                                        >
-                                            {participant.profile_picture_url ? (
-                                                <Image
-                                                    source={{ uri: participant.profile_picture_url }}
-                                                    style={{ width: 38, height: 38, borderRadius: 19, marginRight: 10 }}
-                                                />
-                                            ) : (
-                                                <View style={{ width: 38, height: 38, borderRadius: 19, marginRight: 10, backgroundColor: COLORS.borderColor, alignItems: 'center', justifyContent: 'center' }}>
-                                                    <Ionicons name="person" size={16} color={COLORS.lightText} />
-                                                </View>
-                                            )}
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={{ color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 0.3 }}>
-                                                    {(fullName || participant.username || participant.user_id).toUpperCase()}
-                                                </Text>
-                                                {participant.username ? (
-                                                    <Text style={{ color: COLORS.lightText, fontSize: 10, fontWeight: '700', marginTop: 2 }}>
-                                                        @{participant.username}
-                                                    </Text>
-                                                ) : null}
-                                            </View>
-                                            <Text style={{ color: COLORS.purple, fontSize: 10, fontWeight: '900', letterSpacing: 0.8 }}>
-                                                ATTEND
-                                            </Text>
-                                            <Ionicons name="chevron-forward" size={14} color={COLORS.purple} style={{ marginLeft: 8 }} />
-                                        </TouchableOpacity>
-                                    );
-                                })
-                            )}
-                        </ScrollView>
-                    </View>
-                </View>
-            </Modal>
+            <EventDetailModal
+                event={selectedEventForDetail}
+                currentUserId={user?.user_id}
+                currentUsername={user?.username}
+                token={user?.token}
+                isParticipating={myEventsMode === 'participating'}
+                onClose={() => setSelectedEventForDetail(null)}
+                onDelete={handleDeleteFromModal}
+                onLeave={handleLeaveFromModal}
+                onParticipantPress={(uid) => {
+                    setSelectedEventForDetail(null);
+                    router.push(`/user/${uid}`);
+                }}
+                onEventUpdated={(updated) => setSelectedEventForDetail(updated)}
+            />
         </SafeAreaView>
     );
 }

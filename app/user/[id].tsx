@@ -17,6 +17,7 @@ import { authenticatedFetch } from '@/utils/apiClient';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import { Ionicons } from '@expo/vector-icons';
 import { addParticipatingEvent, removeParticipatingEvent } from '@/utils/participatingEventsStore';
+import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 
 const COLORS = {
     background: '#000000',
@@ -126,6 +127,7 @@ export default function PublicProfileScreen() {
     const [profileEvents, setProfileEvents] = useState<ProfileEvent[]>([]);
     const [eventsLoading, setEventsLoading] = useState(false);
     const [hasCurrentUserPostedToday, setHasCurrentUserPostedToday] = useState(false);
+    const [selectedEvent, setSelectedEvent] = useState<EventData | null>(null);
 
     const targetUserId = Array.isArray(id) ? id[0] : id;
     const isOwnProfile = user?.user_id === targetUserId && !!user?.user_id;
@@ -331,6 +333,7 @@ export default function PublicProfileScreen() {
 
     const handleEventRsvp = async (eventId: string, response: 'ATTEND' | 'DECLINE') => {
         if (!user?.user_id || !user?.token) return;
+        setSelectedEvent(null);
         setProfileEvents(prev => prev.map(e =>
             e.event_id === eventId ? { ...e, viewer_rsvp: response } : e
         ));
@@ -348,6 +351,35 @@ export default function PublicProfileScreen() {
                 body: JSON.stringify({ user_id: user.user_id, event_id: eventId, response }),
             });
         } catch {}
+    };
+
+    const handleLeaveEvent = async (eventId: string) => {
+        if (!user?.user_id || !user?.token) return;
+        setSelectedEvent(null);
+        setProfileEvents(prev => prev.map(e =>
+            e.event_id === eventId ? { ...e, viewer_rsvp: 'DECLINE' } : e
+        ));
+        removeParticipatingEvent(user.user_id, eventId);
+        try {
+            await authenticatedFetch(`/event/rsvp`, user.token, {
+                method: 'POST',
+                body: JSON.stringify({ user_id: user.user_id, event_id: eventId, response: 'DECLINE' }),
+            });
+        } catch {}
+    };
+
+    const openEventModal = (ev: ProfileEvent) => {
+        setSelectedEvent({
+            event_id: ev.event_id,
+            title: ev.title,
+            description: ev.description,
+            location: ev.location,
+            start_time: ev.start_time,
+            event_type: ev.event_type,
+            created_by: ev.created_by,
+            created_by_username: profile?.username,
+            created_at: ev.created_at,
+        });
     };
 
     const handleRemoveFriend = async () => {
@@ -612,7 +644,12 @@ export default function PublicProfileScreen() {
                             profileEvents.map(ev => {
                                 const isAttending = ev.viewer_rsvp === 'ATTEND';
                                 return (
-                                    <View key={ev.event_id} style={styles.eventCard}>
+                                    <TouchableOpacity
+                                        key={ev.event_id}
+                                        style={styles.eventCard}
+                                        onPress={() => openEventModal(ev)}
+                                        activeOpacity={0.75}
+                                    >
                                         <View style={[styles.eventCardHeader, { borderBottomColor: COLORS.borderColor }]}>
                                             <View style={[styles.eventDot, { backgroundColor: ev.event_type === 'SPONTANEOUS' ? COLORS.purple : COLORS.lightText }]} />
                                             <Text style={styles.eventCardType}>
@@ -632,31 +669,14 @@ export default function PublicProfileScreen() {
                                                     {ev.event_type === 'LONG_PLAN' && ` · ${new Date(ev.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
                                                 </Text>
                                             </View>
-                                            {!isOwnProfile && (
-                                                isAttending ? (
-                                                    <View style={styles.attendingBadge}>
-                                                        <Ionicons name="checkmark-circle" size={14} color={COLORS.purple} />
-                                                        <Text style={styles.attendingText}>YOU ARE ATTENDING THIS</Text>
-                                                    </View>
-                                                ) : (
-                                                    <View style={styles.eventRsvpRow}>
-                                                        <TouchableOpacity
-                                                            style={styles.eventAttendBtn}
-                                                            onPress={() => handleEventRsvp(ev.event_id, 'ATTEND')}
-                                                        >
-                                                            <Text style={styles.eventAttendText}>ATTEND</Text>
-                                                        </TouchableOpacity>
-                                                        <TouchableOpacity
-                                                            style={styles.eventDeclineBtn}
-                                                            onPress={() => handleEventRsvp(ev.event_id, 'DECLINE')}
-                                                        >
-                                                            <Text style={styles.eventDeclineText}>DECLINE</Text>
-                                                        </TouchableOpacity>
-                                                    </View>
-                                                )
+                                            {!isOwnProfile && isAttending && (
+                                                <View style={styles.attendingBadge}>
+                                                    <Ionicons name="checkmark-circle" size={14} color={COLORS.purple} />
+                                                    <Text style={styles.attendingText}>YOU ARE ATTENDING THIS</Text>
+                                                </View>
                                             )}
                                         </View>
-                                    </View>
+                                    </TouchableOpacity>
                                 );
                             })
                         )}
@@ -665,6 +685,23 @@ export default function PublicProfileScreen() {
 
                 <View style={{ height: 40 }} />
             </ScrollView>
+
+            <EventDetailModal
+                event={selectedEvent}
+                currentUserId={user?.user_id}
+                currentUsername={user?.username}
+                token={user?.token}
+                isParticipating={selectedEvent ? profileEvents.find(e => e.event_id === selectedEvent.event_id)?.viewer_rsvp === 'ATTEND' : false}
+                onClose={() => setSelectedEvent(null)}
+                onAttend={(eventId) => handleEventRsvp(eventId, 'ATTEND')}
+                onDecline={(eventId) => handleEventRsvp(eventId, 'DECLINE')}
+                onLeave={handleLeaveEvent}
+                onParticipantPress={(uid) => {
+                    setSelectedEvent(null);
+                    router.push(`/user/${uid}`);
+                }}
+                onEventUpdated={(updated) => setSelectedEvent(updated)}
+            />
         </SafeAreaView>
     );
 }

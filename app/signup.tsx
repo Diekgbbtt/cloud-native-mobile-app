@@ -78,14 +78,13 @@ export default function SignUpScreen() {
 
     const handleSignUp = async () => {
         setError('');
-        setLocationError('');
 
         if (!isFormValid) {
             setError('COMPLETE ALL FIELDS & MEET PASSWORD SEC LEVEL.');
             return;
         }
 
-        const locationCoords = await requestLocationPermission();
+        const locationCoords = null;
 
         try {
             // Step 1: Create Cognito user for ALL account types

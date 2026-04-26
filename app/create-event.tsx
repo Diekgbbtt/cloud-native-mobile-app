@@ -33,7 +33,7 @@ const MIN_RADIUS = 1;
 const MAX_RADIUS = 100;
 const DEFAULT_PARTICIPANT_LIMIT = 5;
 const DEFAULT_RADIUS = 20;
-const MAX_RECIPIENTS = 15;
+
 const PLACE_SUGGESTIONS = [
     'Central Park',
     'City Mall',
@@ -136,10 +136,11 @@ export default function CreateEventScreen() {
 
     const [dailyUsed, setDailyUsed] = useState<number | null>(null);
     const [dailyLoading, setDailyLoading] = useState(true);
-    
+
     // Global Bubble subscription status
     const [accountType, setAccountType] = useState<string | null>(null);
     const [accountTypeLoading, setAccountTypeLoading] = useState(true);
+    const [lockedCardExpanded, setLockedCardExpanded] = useState(false);
 
     const pingRemaining = dailyUsed === null ? null : Math.max(0, MAX_EVENTS_PER_DAY - dailyUsed);
     const isLocked = pingRemaining === 0;
@@ -204,7 +205,15 @@ export default function CreateEventScreen() {
     const timeOk = /^\d{2}:\d{2}$/.test(time.trim());
     const displayPingRemaining = pingRemaining ?? 0;
     const selectedCount = selectedFriends.size;
-    const atLimit = selectedCount >= MAX_RECIPIENTS;
+    const allSelected = friends.length > 0 && friends.every(f => selectedFriends.has(f.friend_id));
+
+    function toggleSelectAll() {
+        if (allSelected) {
+            setSelectedFriends(new Set());
+        } else {
+            setSelectedFriends(new Set(friends.map(f => f.friend_id)));
+        }
+    }
 
     const isReady = !isLocked && !!eventType && titleOk && descOk && location.trim() && dateOk && timeOk;
 
@@ -213,7 +222,7 @@ export default function CreateEventScreen() {
             const next = new Set<string>(prev);
             if (next.has(id)) {
                 next.delete(id);
-            } else if (next.size < MAX_RECIPIENTS) {
+            } else {
                 next.add(id);
             }
             return next;
@@ -474,27 +483,42 @@ export default function CreateEventScreen() {
                                         </TouchableOpacity>
                                     </View>
                                 ) : (
-                                    <View style={styles.globalBubbleLockedCard}>
+                                    <TouchableOpacity
+                                        style={styles.globalBubbleLockedCard}
+                                        onPress={() => setLockedCardExpanded(prev => !prev)}
+                                        activeOpacity={0.8}
+                                    >
                                         <View style={styles.lockedHeader}>
-                                            <Ionicons name="lock-closed" size={18} color={COLORS.danger} style={{ marginRight: 8 }} />
+                                            <Ionicons name="lock-closed" size={18} color={COLORS.lightText} style={{ marginRight: 8 }} />
                                             <Text style={styles.lockedHeaderText}>GLOBAL BUBBLE — LOCKED</Text>
+                                            <Ionicons
+                                                name={lockedCardExpanded ? 'chevron-up' : 'chevron-down'}
+                                                size={16}
+                                                color={COLORS.lightText}
+                                                style={{ marginLeft: 'auto' }}
+                                            />
                                         </View>
-                                        <Text style={styles.lockedMessage}>
-                                            Upgrade to a Business or Influencer account to post events to the Global Bubble and reach all users in your area.
-                                        </Text>
-                                        <TouchableOpacity
-                                            style={styles.upgradeButton}
-                                            onPress={() => {
-                                                Alert.alert(
-                                                    'Upgrade Account',
-                                                    'Visit your profile settings to upgrade your account type.',
-                                                    [{ text: 'OK' }]
-                                                );
-                                            }}
-                                        >
-                                            <Text style={styles.upgradeButtonText}>UPGRADE ACCOUNT</Text>
-                                        </TouchableOpacity>
-                                    </View>
+                                        {lockedCardExpanded && (
+                                            <>
+                                                <Text style={styles.lockedMessage}>
+                                                    Upgrade to a Business or Influencer account to post events to the Global Bubble and reach all users in your area.
+                                                </Text>
+                                                <TouchableOpacity
+                                                    style={styles.upgradeButton}
+                                                    onPress={(e) => {
+                                                        e.stopPropagation();
+                                                        Alert.alert(
+                                                            'Upgrade Account',
+                                                            'Visit your profile settings to upgrade your account type.',
+                                                            [{ text: 'OK' }]
+                                                        );
+                                                    }}
+                                                >
+                                                    <Text style={styles.upgradeButtonText}>UPGRADE ACCOUNT</Text>
+                                                </TouchableOpacity>
+                                            </>
+                                        )}
+                                    </TouchableOpacity>
                                 )}
 
                                 {/* Fields */}
@@ -706,16 +730,15 @@ export default function CreateEventScreen() {
                                     <Text style={styles.modalTitle}>WHO TO ASK TO JOIN?</Text>
                                 </View>
                                 <Text style={styles.modalSubtitle}>
-                                    Pick up to {MAX_RECIPIENTS} close friends for this spontaneous event.
+                                    Choose which friends to invite to this spontaneous event.
                                 </Text>
 
                                 <View style={styles.counterRow}>
-                                    <View style={[styles.counterPill, atLimit && styles.counterPillFull]}>
-                                        <Text style={[styles.counterText, atLimit && styles.counterTextFull]}>
-                                            {selectedCount} / {MAX_RECIPIENTS} SELECTED
+                                    <View style={styles.counterPill}>
+                                        <Text style={styles.counterText}>
+                                            {selectedCount} SELECTED
                                         </Text>
                                     </View>
-                                    {atLimit && <Text style={styles.limitNote}>MAX REACHED</Text>}
                                 </View>
                             </View>
 
@@ -729,20 +752,41 @@ export default function CreateEventScreen() {
                             ) : friends.length === 0 ? (
                                 <View style={styles.modalEmpty}>
                                     <Ionicons name="people-outline" size={40} color={COLORS.greyText} />
-                                    <Text style={styles.modalEmptyText}>NO FRIENDS YET</Text>
+                                    <Text style={styles.modalEmptyText}>
+                                        Seems like you have not added any friends yet :(
+                                    </Text>
                                     <Text style={styles.modalEmptySubtext}>
-                                        You can still create the event now.
+                                        Search for other users{' '}
+                                        <Text
+                                            style={styles.modalEmptyLink}
+                                            onPress={() => { cancelShare(); router.push('/(tabs)/search'); }}
+                                        >here</Text>
                                     </Text>
                                 </View>
                             ) : (
                                 <FlatList<FriendItem>
                                     data={friends}
                                     keyExtractor={(item: FriendItem) => item.friend_id}
+                                    ListHeaderComponent={
+                                        <TouchableOpacity
+                                            style={styles.selectAllRow}
+                                            onPress={toggleSelectAll}
+                                            activeOpacity={0.7}
+                                        >
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.selectAllText}>SELECT ALL</Text>
+                                                <Text style={styles.selectAllSubtext}>{friends.length} FRIENDS</Text>
+                                            </View>
+                                            <View style={[styles.checkbox, allSelected && styles.checkboxSelected]}>
+                                                {allSelected && <Ionicons name="checkmark" size={14} color={COLORS.white} />}
+                                            </View>
+                                        </TouchableOpacity>
+                                    }
                                     renderItem={({ item }: { item: FriendItem }) => (
                                         <FriendRow
                                             item={item}
                                             selected={selectedFriends.has(item.friend_id)}
-                                            disabled={atLimit}
+                                            disabled={false}
                                             onToggle={() => toggleFriend(item.friend_id)}
                                         />
                                     )}
@@ -894,25 +938,26 @@ const styles = StyleSheet.create({
 
     // GLOBAL BUBBLE LOCKED STYLES
     globalBubbleLockedCard: {
-        borderWidth: 2, borderColor: COLORS.danger, borderRadius: 16,
-        padding: 16, marginBottom: 24, backgroundColor: 'rgba(229, 57, 53, 0.08)',
+        borderWidth: 1, borderColor: COLORS.borderColor, borderRadius: 16,
+        padding: 16, marginBottom: 24, backgroundColor: COLORS.cardDark,
     },
     lockedHeader: {
-        flexDirection: 'row', alignItems: 'center', marginBottom: 10,
+        flexDirection: 'row', alignItems: 'center',
     },
     lockedHeaderText: {
-        fontSize: 12, fontWeight: '900', color: COLORS.danger, letterSpacing: 1.5,
+        fontSize: 12, fontWeight: '900', color: COLORS.lightText, letterSpacing: 1.5,
     },
     lockedMessage: {
-        fontSize: 12, fontWeight: '500', color: COLORS.lightText, lineHeight: 18, marginBottom: 14,
+        fontSize: 12, fontWeight: '500', color: COLORS.lightText, lineHeight: 18,
+        marginTop: 12, marginBottom: 14,
     },
     upgradeButton: {
-        borderWidth: 1, borderColor: COLORS.danger, borderRadius: 12,
+        borderWidth: 1, borderColor: COLORS.purple, borderRadius: 12,
         paddingHorizontal: 14, paddingVertical: 10,
-        alignItems: 'center', backgroundColor: 'rgba(229, 57, 53, 0.1)',
+        alignItems: 'center', backgroundColor: 'rgba(139, 44, 255, 0.15)',
     },
     upgradeButtonText: {
-        fontSize: 11, fontWeight: '900', color: COLORS.danger, letterSpacing: 1.5,
+        fontSize: 11, fontWeight: '900', color: COLORS.purple, letterSpacing: 1.5,
     },
 
     formSection: { gap: 0 },
@@ -1186,5 +1231,31 @@ const styles = StyleSheet.create({
         fontWeight: '900',
         color: COLORS.lightText,
         letterSpacing: 2,
+    },
+    modalEmptyLink: {
+        color: COLORS.purple,
+        fontWeight: '700',
+        textDecorationLine: 'underline',
+    },
+    selectAllRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 20,
+        paddingVertical: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: COLORS.borderColor,
+        gap: 14,
+    },
+    selectAllText: {
+        fontSize: 13,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 1,
+        marginBottom: 2,
+    },
+    selectAllSubtext: {
+        fontSize: 11,
+        fontWeight: '600',
+        color: COLORS.lightText,
     },
 });

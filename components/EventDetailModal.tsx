@@ -1,0 +1,853 @@
+import { useState, useEffect } from 'react';
+import {
+    Modal,
+    View,
+    Text,
+    ScrollView,
+    TouchableOpacity,
+    ActivityIndicator,
+    Image,
+    StyleSheet,
+    TextInput,
+    Alert,
+    Platform,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { getApiBaseUrl } from '@/constants/apiUrl';
+
+const API_BASE_URL = getApiBaseUrl();
+
+const COLORS = {
+    background: '#000000',
+    cardDark: '#111111',
+    purple: '#8B2CFF',
+    white: '#FFFFFF',
+    lightText: '#A0A0A0',
+    borderColor: '#333333',
+    red: '#E53935',
+    green: '#22C55E',
+};
+
+export interface EventData {
+    event_id: string;
+    title: string;
+    description?: string;
+    location: string;
+    start_time: string;
+    event_type: string;
+    created_by: string;
+    created_by_username?: string;
+    created_at: string;
+    participant_limit?: number;
+    radius?: number;
+    deleted_by_creator?: boolean;
+}
+
+interface EventParticipant {
+    user_id: string;
+    username?: string;
+    first_name?: string;
+    last_name?: string;
+    profile_picture_url?: string;
+    isCreator?: boolean;
+}
+
+interface EventDetailModalProps {
+    event: EventData | null;
+    currentUserId: string | undefined;
+    currentUsername?: string;
+    token: string | undefined;
+    isParticipating?: boolean;
+    onClose: () => void;
+    onDelete?: (eventId: string) => void;
+    onLeave?: (eventId: string) => void;
+    onAttend?: (eventId: string) => void;
+    onDecline?: (eventId: string) => void;
+    onParticipantPress: (userId: string) => void;
+    onEventUpdated?: (updated: EventData) => void;
+}
+
+export default function EventDetailModal({
+    event,
+    currentUserId,
+    currentUsername,
+    token,
+    isParticipating = false,
+    onClose,
+    onDelete,
+    onLeave,
+    onAttend,
+    onDecline,
+    onParticipantPress,
+    onEventUpdated,
+}: EventDetailModalProps) {
+    const [participants, setParticipants] = useState<EventParticipant[]>([]);
+    const [participantsLoading, setParticipantsLoading] = useState(false);
+    const [creatorPicUrl, setCreatorPicUrl] = useState<string | null>(null);
+
+    // Edit mode
+    const [editMode, setEditMode] = useState(false);
+    const [editTitle, setEditTitle] = useState('');
+    const [editDescription, setEditDescription] = useState('');
+    const [editLocation, setEditLocation] = useState('');
+    const [editDate, setEditDate] = useState('');
+    const [editTime, setEditTime] = useState('');
+    const [editParticipantLimit, setEditParticipantLimit] = useState('');
+    const [editRadius, setEditRadius] = useState('');
+    const [saving, setSaving] = useState(false);
+
+    const isCreator = !!event && !!currentUserId && event.created_by === currentUserId;
+
+    useEffect(() => {
+        setCreatorPicUrl(null);
+        if (event?.event_id && token && currentUserId) {
+            fetchParticipants(event.event_id);
+        } else {
+            setParticipants([]);
+        }
+    }, [event?.event_id, isParticipating]);
+
+    async function fetchParticipants(eventId: string) {
+        if (!token || !currentUserId || !event) return;
+        setParticipantsLoading(true);
+
+        // Creator entry — use event.created_by_username if available, fall back to
+        // currentUsername when the creator happens to be the viewer themselves
+        const resolvedCreatorUsername =
+            event.created_by_username ||
+            (event.created_by === currentUserId ? currentUsername : undefined);
+
+        const creatorEntry: EventParticipant = {
+            user_id: event.created_by,
+            username: resolvedCreatorUsername,
+            isCreator: true,
+        };
+
+        // Fetch creator's profile picture for the header
+        try {
+            const profileRes = await fetch(
+                `${API_BASE_URL}/user/profile?user_id=${encodeURIComponent(event.created_by)}`,
+                { headers: { Authorization: `Bearer ${token}` } }
+            );
+            if (profileRes.ok) {
+                const profile = await profileRes.json();
+                creatorEntry.profile_picture_url = profile.profile_picture_url ?? undefined;
+                setCreatorPicUrl(profile.profile_picture_url ?? null);
+            }
+        } catch {}
+
+        // If the viewer is attending and is NOT the creator, always show them too
+        const selfEntry: EventParticipant | null =
+            isParticipating && currentUserId !== event.created_by
+                ? { user_id: currentUserId, username: currentUsername }
+                : null;
+
+        try {
+            const res = await fetch(
+                `${API_BASE_URL}/event/participants?event_id=${encodeURIComponent(eventId)}&viewer_id=${encodeURIComponent(currentUserId)}`,
+                { headers: { Authorization: `Bearer ${token}` } }
+            );
+            const apiParticipants: EventParticipant[] = res.ok
+                ? ((await res.json()).items || [])
+                : [];
+
+            // Deduplicate API results against creator and self entries
+            const excludeIds = new Set(
+                [event.created_by, selfEntry ? currentUserId : undefined].filter(Boolean) as string[]
+            );
+            const others = apiParticipants.filter(p => !excludeIds.has(p.user_id));
+
+            setParticipants([creatorEntry, ...(selfEntry ? [selfEntry] : []), ...others]);
+        } catch {
+            setParticipants([creatorEntry, ...(selfEntry ? [selfEntry] : [])]);
+        } finally {
+            setParticipantsLoading(false);
+        }
+    }
+
+    function openEditMode() {
+        if (!event) return;
+        const dt = new Date(event.start_time);
+        setEditTitle(event.title);
+        setEditDescription(event.description ?? '');
+        setEditLocation(event.location);
+        setEditDate(dt.toISOString().slice(0, 10));
+        setEditTime(dt.toISOString().slice(11, 16));
+        setEditParticipantLimit(event.participant_limit != null ? String(event.participant_limit) : '');
+        setEditRadius(event.radius != null ? String(event.radius) : '');
+        setEditMode(true);
+    }
+
+    async function saveEdit() {
+        if (!event || !currentUserId || !token) return;
+        const titleTrimmed = editTitle.trim();
+        const locationTrimmed = editLocation.trim();
+        const timeTrimmed = editTime.trim();
+        if (!titleTrimmed || !locationTrimmed || !/^\d{2}:\d{2}$/.test(timeTrimmed)) {
+            Alert.alert('Missing fields', 'Title, location, and a valid time (HH:MM) are required.');
+            return;
+        }
+        const dateStr = event.event_type === 'SPONTANEOUS'
+            ? new Date().toISOString().slice(0, 10)
+            : editDate.trim();
+        if (event.event_type === 'LONG_PLAN' && dateStr.length !== 10) {
+            Alert.alert('Missing fields', 'A date (YYYY-MM-DD) is required for long plans.');
+            return;
+        }
+        const startTime = new Date(`${dateStr}T${timeTrimmed}:00Z`).toISOString();
+        setSaving(true);
+        try {
+            const res = await fetch(`${API_BASE_URL}/event/update`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({
+                    user_id: currentUserId,
+                    event_id: event.event_id,
+                    title: titleTrimmed,
+                    description: editDescription.trim() || null,
+                    location: locationTrimmed,
+                    start_time: startTime,
+                    participant_limit: editParticipantLimit ? parseInt(editParticipantLimit) : null,
+                    radius: editRadius ? parseInt(editRadius) : null,
+                }),
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.detail ?? `HTTP ${res.status}`);
+            }
+            const updated: EventData = {
+                ...event,
+                title: titleTrimmed,
+                description: editDescription.trim() || undefined,
+                location: locationTrimmed,
+                start_time: startTime,
+                participant_limit: editParticipantLimit ? parseInt(editParticipantLimit) : undefined,
+                radius: editRadius ? parseInt(editRadius) : undefined,
+            };
+            setEditMode(false);
+            onEventUpdated?.(updated);
+        } catch (err: any) {
+            Alert.alert('Error', err.message ?? 'Could not save changes.');
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    if (!event) return null;
+
+    return (
+        <Modal visible animationType="fade" transparent onRequestClose={editMode ? () => setEditMode(false) : onClose}>
+            <View style={styles.overlay}>
+                <View style={styles.container}>
+                    <TouchableOpacity style={styles.closeButton} onPress={editMode ? () => setEditMode(false) : onClose}>
+                        <Ionicons name="close" size={32} color={COLORS.white} />
+                    </TouchableOpacity>
+
+                    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+
+                        {editMode ? (
+                            /* ── EDIT FORM ── */
+                            <>
+                                <Text style={styles.editModeTitle}>EDIT EVENT</Text>
+
+                                <View style={styles.editField}>
+                                    <Text style={styles.editLabel}>EVENT NAME</Text>
+                                    <TextInput
+                                        style={styles.editInput}
+                                        value={editTitle}
+                                        onChangeText={setEditTitle}
+                                        placeholder="Event name"
+                                        placeholderTextColor={COLORS.lightText}
+                                        maxLength={55}
+                                        autoCapitalize="words"
+                                    />
+                                </View>
+
+                                <View style={styles.editField}>
+                                    <Text style={styles.editLabel}>DESCRIPTION</Text>
+                                    <TextInput
+                                        style={[styles.editInput, styles.editTextArea]}
+                                        value={editDescription}
+                                        onChangeText={setEditDescription}
+                                        placeholder="Description (optional)"
+                                        placeholderTextColor={COLORS.lightText}
+                                        multiline
+                                        numberOfLines={3}
+                                        textAlignVertical="top"
+                                    />
+                                </View>
+
+                                <View style={styles.editField}>
+                                    <Text style={styles.editLabel}>LOCATION</Text>
+                                    <TextInput
+                                        style={styles.editInput}
+                                        value={editLocation}
+                                        onChangeText={setEditLocation}
+                                        placeholder="Location"
+                                        placeholderTextColor={COLORS.lightText}
+                                    />
+                                </View>
+
+                                {event.event_type === 'LONG_PLAN' && (
+                                    <View style={styles.editField}>
+                                        <Text style={styles.editLabel}>DATE (YYYY-MM-DD)</Text>
+                                        <TextInput
+                                            style={styles.editInput}
+                                            value={editDate}
+                                            onChangeText={setEditDate}
+                                            placeholder="E.G. 2026-05-20"
+                                            placeholderTextColor={COLORS.lightText}
+                                            keyboardType="numbers-and-punctuation"
+                                            maxLength={10}
+                                        />
+                                    </View>
+                                )}
+
+                                <View style={styles.editField}>
+                                    <Text style={styles.editLabel}>TIME (HH:MM UTC)</Text>
+                                    <TextInput
+                                        style={styles.editInput}
+                                        value={editTime}
+                                        onChangeText={setEditTime}
+                                        placeholder="E.G. 14:30"
+                                        placeholderTextColor={COLORS.lightText}
+                                        keyboardType="numbers-and-punctuation"
+                                        maxLength={5}
+                                    />
+                                </View>
+
+                                <View style={styles.editField}>
+                                    <Text style={styles.editLabel}>PARTICIPANT LIMIT</Text>
+                                    <TextInput
+                                        style={styles.editInput}
+                                        value={editParticipantLimit}
+                                        onChangeText={setEditParticipantLimit}
+                                        placeholder="Leave blank for unlimited"
+                                        placeholderTextColor={COLORS.lightText}
+                                        keyboardType="number-pad"
+                                    />
+                                </View>
+
+                                <View style={styles.editField}>
+                                    <Text style={styles.editLabel}>RADIUS (KM)</Text>
+                                    <TextInput
+                                        style={styles.editInput}
+                                        value={editRadius}
+                                        onChangeText={setEditRadius}
+                                        placeholder="Leave blank for none"
+                                        placeholderTextColor={COLORS.lightText}
+                                        keyboardType="number-pad"
+                                    />
+                                </View>
+
+                                <TouchableOpacity
+                                    style={[styles.confirmEditButton, saving && { opacity: 0.6 }]}
+                                    onPress={saveEdit}
+                                    disabled={saving}
+                                >
+                                    {saving
+                                        ? <ActivityIndicator color={COLORS.white} />
+                                        : <Text style={styles.confirmEditText}>CONFIRM EDIT CHANGES</Text>
+                                    }
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={styles.cancelEditButton}
+                                    onPress={() => setEditMode(false)}
+                                    disabled={saving}
+                                >
+                                    <Text style={styles.cancelEditText}>CANCEL EDIT</Text>
+                                </TouchableOpacity>
+                            </>
+                        ) : (
+                            /* ── NORMAL DETAIL VIEW ── */
+                            <>
+                                <View style={styles.header}>
+                                    <Text style={styles.typeText}>
+                                        {event.event_type === 'SPONTANEOUS' ? 'LIVE PING' : 'LONG PLAN'}
+                                    </Text>
+                                    <Text style={styles.titleText}>{event.title.toUpperCase()}</Text>
+                                    {event.created_by_username && !isCreator ? (
+                                        <View style={styles.byRow}>
+                                            {creatorPicUrl ? (
+                                                <Image source={{ uri: creatorPicUrl }} style={styles.byAvatar} />
+                                            ) : (
+                                                <View style={[styles.byAvatar, styles.byAvatarPlaceholder]}>
+                                                    <Ionicons name="person" size={14} color={COLORS.purple} />
+                                                </View>
+                                            )}
+                                            <Text style={styles.byText}>@{event.created_by_username.toLowerCase()}</Text>
+                                        </View>
+                                    ) : null}
+                                </View>
+
+                                <View style={styles.detailsCard}>
+                                    {event.description ? (
+                                        <View style={styles.field}>
+                                            <Text style={styles.fieldLabel}>DESCRIPTION</Text>
+                                            <Text style={styles.fieldValue}>{event.description}</Text>
+                                        </View>
+                                    ) : null}
+
+                                    <View style={styles.field}>
+                                        <Text style={styles.fieldLabel}>LOCATION</Text>
+                                        <View style={styles.metaRow}>
+                                            <Ionicons name="location" size={16} color={COLORS.purple} />
+                                            <Text style={styles.fieldValue}>{event.location}</Text>
+                                        </View>
+                                    </View>
+
+                                    <View style={styles.field}>
+                                        <Text style={styles.fieldLabel}>TIME</Text>
+                                        <Text style={styles.fieldValue}>
+                                            {new Date(event.start_time).toLocaleTimeString('en-US', {
+                                                hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+                                            })} UTC
+                                            {event.event_type === 'LONG_PLAN' &&
+                                                ` · ${new Date(event.start_time).toLocaleDateString('en-US', {
+                                                    month: 'short', day: 'numeric', timeZone: 'UTC',
+                                                }).toUpperCase()}`}
+                                        </Text>
+                                    </View>
+
+                                    {event.participant_limit !== undefined && event.participant_limit > 0 ? (
+                                        <View style={styles.field}>
+                                            <Text style={styles.fieldLabel}>PARTICIPANT LIMIT</Text>
+                                            <Text style={styles.fieldValue}>{event.participant_limit}</Text>
+                                        </View>
+                                    ) : null}
+
+                                    {event.radius !== undefined && event.radius > 0 ? (
+                                        <View style={styles.field}>
+                                            <Text style={styles.fieldLabel}>RADIUS</Text>
+                                            <Text style={styles.fieldValue}>{event.radius} KM</Text>
+                                        </View>
+                                    ) : null}
+                                </View>
+
+                                {/* Participants Section */}
+                                <View style={styles.participantsSection}>
+                                    <View style={styles.participantsSectionHeader}>
+                                        <Ionicons name="people-outline" size={14} color={COLORS.lightText} />
+                                        <Text style={styles.participantsSectionTitle}>
+                                            PARTICIPANTS{participants.length > 0 ? ` (${participants.length})` : ''}
+                                        </Text>
+                                    </View>
+
+                                    {participantsLoading ? (
+                                        <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 16 }} />
+                                    ) : participants.length === 0 ? (
+                                        <Text style={styles.noParticipantsText}>NO PARTICIPANTS YET</Text>
+                                    ) : (
+                                        participants.map((p) => {
+                                            const fullName = `${p.first_name || ''} ${p.last_name || ''}`.trim();
+                                            return (
+                                                <TouchableOpacity
+                                                    key={p.user_id}
+                                                    style={[styles.participantRow, p.isCreator && styles.participantRowCreator]}
+                                                    activeOpacity={0.7}
+                                                    onPress={() => {
+                                                        onClose();
+                                                        onParticipantPress(p.user_id);
+                                                    }}
+                                                >
+                                                    {p.profile_picture_url ? (
+                                                        <Image source={{ uri: p.profile_picture_url }} style={styles.participantAvatar} />
+                                                    ) : (
+                                                        <View style={[styles.participantAvatar, styles.participantAvatarPlaceholder]}>
+                                                            <Ionicons name="person" size={16} color={COLORS.lightText} />
+                                                        </View>
+                                                    )}
+                                                    <View style={{ flex: 1 }}>
+                                                        <View style={styles.participantNameRow}>
+                                                            <Text style={styles.participantName}>
+                                                                {(fullName || p.username || p.user_id).toUpperCase()}
+                                                            </Text>
+                                                            {p.isCreator ? (
+                                                                <View style={styles.creatorBadge}>
+                                                                    <Text style={styles.creatorBadgeText}>HOST</Text>
+                                                                </View>
+                                                            ) : null}
+                                                        </View>
+                                                        {p.username && fullName ? (
+                                                            <Text style={styles.participantUsername}>@{p.username}</Text>
+                                                        ) : null}
+                                                    </View>
+                                                    <Ionicons name="chevron-forward" size={14} color={COLORS.purple} />
+                                                </TouchableOpacity>
+                                            );
+                                        })
+                                    )}
+                                </View>
+
+                                {/* Action Buttons */}
+                                {isCreator ? (
+                                    !event.deleted_by_creator ? (
+                                        <>
+                                            <TouchableOpacity
+                                                style={styles.editButton}
+                                                onPress={openEditMode}
+                                            >
+                                                <Text style={styles.editButtonText}>EDIT EVENT</Text>
+                                            </TouchableOpacity>
+                                            {onDelete ? (
+                                                <TouchableOpacity
+                                                    style={styles.deleteButton}
+                                                    onPress={() => onDelete(event.event_id)}
+                                                >
+                                                    <Text style={styles.deleteButtonText}>DELETE EVENT</Text>
+                                                </TouchableOpacity>
+                                            ) : null}
+                                        </>
+                                    ) : null
+                                ) : isParticipating ? (
+                                    onLeave ? (
+                                        <TouchableOpacity
+                                            style={styles.leaveButton}
+                                            onPress={() => onLeave(event.event_id)}
+                                        >
+                                            <Text style={styles.leaveButtonText}>LEAVE EVENT</Text>
+                                        </TouchableOpacity>
+                                    ) : null
+                                ) : (
+                                    <View style={styles.buttonGroup}>
+                                        {onAttend ? (
+                                            <TouchableOpacity
+                                                style={styles.attendButton}
+                                                onPress={() => onAttend(event.event_id)}
+                                            >
+                                                <Text style={styles.attendButtonText}>ATTEND</Text>
+                                            </TouchableOpacity>
+                                        ) : null}
+                                        {onDecline ? (
+                                            <TouchableOpacity
+                                                style={styles.declineButton}
+                                                onPress={() => onDecline(event.event_id)}
+                                            >
+                                                <Text style={styles.declineButtonText}>DECLINE</Text>
+                                            </TouchableOpacity>
+                                        ) : null}
+                                    </View>
+                                )}
+                            </>
+                        )}
+                    </ScrollView>
+                </View>
+            </View>
+        </Modal>
+    );
+}
+
+const styles = StyleSheet.create({
+    overlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.95)',
+        justifyContent: 'flex-end',
+    },
+    container: {
+        backgroundColor: COLORS.background,
+        maxHeight: '90%',
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        borderTopWidth: 2,
+        borderLeftWidth: 2,
+        borderRightWidth: 2,
+        borderColor: COLORS.borderColor,
+        paddingTop: 20,
+        paddingHorizontal: 20,
+    },
+    closeButton: {
+        alignSelf: 'flex-start',
+        padding: 4,
+        marginBottom: 16,
+    },
+    scrollContent: {
+        paddingBottom: 40,
+    },
+    header: {
+        marginBottom: 28,
+    },
+    typeText: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+        marginBottom: 8,
+    },
+    titleText: {
+        fontSize: 36,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -1,
+    },
+    byRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginTop: 8,
+    },
+    byAvatar: {
+        width: 26,
+        height: 26,
+        borderRadius: 13,
+    },
+    byAvatarPlaceholder: {
+        backgroundColor: COLORS.borderColor,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    byText: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: COLORS.lightText,
+    },
+    detailsCard: {
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderRadius: 20,
+        padding: 24,
+        marginBottom: 24,
+    },
+    field: {
+        marginBottom: 20,
+    },
+    fieldLabel: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+        marginBottom: 10,
+    },
+    fieldValue: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: COLORS.white,
+        lineHeight: 20,
+    },
+    metaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    participantsSection: {
+        marginBottom: 24,
+    },
+    participantsSectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginBottom: 12,
+    },
+    participantsSectionTitle: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+    },
+    noParticipantsText: {
+        color: COLORS.lightText,
+        fontSize: 12,
+        fontWeight: '700',
+        letterSpacing: 1,
+        paddingVertical: 8,
+    },
+    participantRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        borderRadius: 12,
+        padding: 10,
+        marginBottom: 8,
+    },
+    participantRowCreator: {
+        borderColor: COLORS.purple,
+        backgroundColor: 'rgba(139,44,255,0.08)',
+    },
+    participantNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        flexWrap: 'wrap',
+    },
+    creatorBadge: {
+        backgroundColor: COLORS.purple,
+        borderRadius: 6,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+    },
+    creatorBadgeText: {
+        color: COLORS.white,
+        fontSize: 9,
+        fontWeight: '900',
+        letterSpacing: 1,
+    },
+    participantAvatar: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        marginRight: 10,
+    },
+    participantAvatarPlaceholder: {
+        backgroundColor: COLORS.borderColor,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    participantName: {
+        color: COLORS.white,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 0.3,
+    },
+    participantUsername: {
+        color: COLORS.lightText,
+        fontSize: 10,
+        fontWeight: '700',
+        marginTop: 2,
+    },
+    buttonGroup: {
+        flexDirection: 'row',
+        gap: 12,
+        marginBottom: 20,
+    },
+    attendButton: {
+        flex: 1,
+        backgroundColor: COLORS.green,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+    },
+    attendButtonText: {
+        color: COLORS.white,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+    declineButton: {
+        flex: 1,
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        borderColor: COLORS.red,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+    },
+    declineButtonText: {
+        color: COLORS.red,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+    deleteButton: {
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        borderColor: COLORS.red,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+        marginBottom: 20,
+    },
+    deleteButtonText: {
+        color: COLORS.red,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+    leaveButton: {
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        borderColor: COLORS.red,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+        marginBottom: 20,
+    },
+    leaveButtonText: {
+        color: COLORS.red,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+
+    // Edit button (above delete)
+    editButton: {
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        borderColor: COLORS.purple,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+        marginBottom: 12,
+    },
+    editButtonText: {
+        color: COLORS.purple,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+
+    // Edit form
+    editModeTitle: {
+        fontSize: 28,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -1,
+        marginBottom: 24,
+    },
+    editField: {
+        marginBottom: 18,
+    },
+    editLabel: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+        marginBottom: 8,
+    },
+    editInput: {
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderRadius: 14,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        fontSize: 14,
+        fontWeight: '700',
+        color: COLORS.white,
+        backgroundColor: COLORS.cardDark,
+    },
+    editTextArea: {
+        minHeight: 80,
+        textAlignVertical: 'top',
+    },
+    confirmEditButton: {
+        backgroundColor: COLORS.purple,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+        marginBottom: 12,
+        marginTop: 8,
+    },
+    confirmEditText: {
+        color: COLORS.white,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+    cancelEditButton: {
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        paddingVertical: 16,
+        borderRadius: 20,
+        alignItems: 'center',
+        marginBottom: 20,
+    },
+    cancelEditText: {
+        color: COLORS.lightText,
+        fontSize: 14,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+});

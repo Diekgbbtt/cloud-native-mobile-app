@@ -36,6 +36,18 @@ class PingCreateRequest(BaseModel):
     event_type: str                  # "SPONTANEOUS" | "LONG_PLAN"
     participant_limit: int | None = None
     radius: int | None = None
+    invited_friend_ids: list[str] = []
+
+
+class EventUpdateRequest(BaseModel):
+    user_id: str
+    event_id: str
+    title: str
+    description: str | None = None
+    location: str
+    start_time: str
+    participant_limit: int | None = None
+    radius: int | None = None
 
 
 class RSVPRequest(BaseModel):
@@ -173,15 +185,25 @@ def create_ping(req: PingCreateRequest):
     }
     events_table.put_item(Item=item)
 
-    # Publish notification to SQS — failure must never break the HTTP response
+    # Publish notifications — if specific friends were invited, target only them;
+    # otherwise broadcast to all friends of the creator.
     try:
         if events_notification_queue_url:
-            sqs_client.send_message(
-                QueueUrl=events_notification_queue_url,
-                MessageBody=json.dumps(
-                    {"event_id": event_id, "creator_user_id": req.user_id}
-                ),
-            )
+            if req.invited_friend_ids:
+                for friend_id in req.invited_friend_ids:
+                    sqs_client.send_message(
+                        QueueUrl=events_notification_queue_url,
+                        MessageBody=json.dumps(
+                            {"event_id": event_id, "target_friend_id": friend_id}
+                        ),
+                    )
+            else:
+                sqs_client.send_message(
+                    QueueUrl=events_notification_queue_url,
+                    MessageBody=json.dumps(
+                        {"event_id": event_id, "creator_user_id": req.user_id}
+                    ),
+                )
     except Exception:
         logger.exception("Failed to publish event notification to SQS")
 
@@ -368,18 +390,21 @@ async def friends_events(user_id: str):
             if _is_event_visible(item, now, window_start):
                 all_events.append(item)
 
-    # Enrich each event with the creator's username
+    # Enrich each event with the creator's username and profile picture
     creator_ids = {item.get("created_by") for item in all_events if item.get("created_by")}
     creator_usernames: dict[str, str] = {}
+    creator_pics: dict[str, str | None] = {}
     for creator_id in creator_ids:
         resp = users_table.get_item(Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"})
         profile = resp.get("Item")
         if profile:
             creator_usernames[creator_id] = profile.get("username", creator_id)
+            creator_pics[creator_id] = profile.get("profile_picture_url")
 
     for item in all_events:
         creator_id = item.get("created_by", "")
         item["created_by_username"] = creator_usernames.get(creator_id, creator_id)
+        item["created_by_profile_picture_url"] = creator_pics.get(creator_id)
 
     all_events.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     return {"count": len(all_events), "items": all_events}
@@ -398,6 +423,60 @@ async def delete_event(req: DeleteEventRequest):
     return {"status": "deleted", "event_id": req.event_id}
 
 
+@router.put("/update")
+def update_event(req: EventUpdateRequest):
+    """
+    Update an event's fields. Only the creator can update.
+    Does NOT consume a daily event slot.
+    Notifies all current participants (ATTEND) of the change.
+    """
+    resp = events_table.get_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
+    item = resp.get("Item")
+    if not item:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if item.get("created_by") != req.user_id:
+        raise HTTPException(status_code=403, detail="Only the creator can update this event")
+
+    events_table.update_item(
+        Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"},
+        UpdateExpression=(
+            "SET title = :t, description = :d, #loc = :l, "
+            "start_time = :st, participant_limit = :pl, radius = :r"
+        ),
+        ExpressionAttributeNames={"#loc": "location"},
+        ExpressionAttributeValues={
+            ":t": req.title,
+            ":d": req.description,
+            ":l": req.location,
+            ":st": req.start_time,
+            ":pl": req.participant_limit,
+            ":r": req.radius,
+        },
+    )
+
+    # Notify attending participants of the change
+    try:
+        participant_resp = events_table.query(
+            KeyConditionExpression=(
+                Key("PK").eq(f"EVENT#{req.event_id}") &
+                Key("SK").begins_with("PARTICIPANT#")
+            )
+        )
+        for p_item in participant_resp.get("Items", []):
+            participant_id = p_item.get("user_id")
+            if participant_id and participant_id != req.user_id and events_notification_queue_url:
+                sqs_client.send_message(
+                    QueueUrl=events_notification_queue_url,
+                    MessageBody=json.dumps(
+                        {"event_id": req.event_id, "target_friend_id": participant_id}
+                    ),
+                )
+    except Exception:
+        logger.exception("Failed to notify participants of event update")
+
+    return {"status": "updated", "event_id": req.event_id}
+
+
 @router.get("/my-events")
 async def my_events(user_id: str):
     """Returns the current user's own events."""
@@ -414,14 +493,11 @@ async def my_events(user_id: str):
 
 @router.get("/participants")
 async def event_participants(event_id: str, viewer_id: str):
-    """Returns participant list for an event. Only the creator can view this list."""
+    """Returns participant list for an event. Visible to all authenticated users."""
     event_resp = events_table.get_item(Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"})
     event_item = event_resp.get("Item")
     if not event_item:
         raise HTTPException(status_code=404, detail="Event not found")
-
-    if event_item.get("created_by") != viewer_id:
-        raise HTTPException(status_code=403, detail="Only the event creator can view participants")
 
     participant_resp = events_table.query(
         KeyConditionExpression=(
