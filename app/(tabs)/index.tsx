@@ -18,6 +18,7 @@ import { getApiBaseUrl } from '@/constants/apiUrl';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import FeedView from '@/components/FeedView';
 import { addDeletedEvent } from '@/utils/deletedEventsStore';
+import { addParticipatingEvent, removeParticipatingEvent } from '@/utils/participatingEventsStore';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -31,6 +32,7 @@ const COLORS = {
     lightText: '#A0A0A0',
     borderColor: '#333333',
     red: '#E53935',
+    green: '#22C55E',
     offWhite: '#F4F4F4',
     black: '#000000',
 };
@@ -193,9 +195,17 @@ export default function FeedPage() {
         ? posts.filter(p => p.sender_id === 'you' || innerCircleFriendIds.has(p.sender_id))
         : posts;
 
-    async function handleRsvp(eventId: string, response: 'ATTEND' | 'MAYBE' | 'DECLINE') {
+    async function handleRsvp(eventId: string, response: 'ATTEND' | 'DECLINE') {
         if (!userId || !user?.token) return;
         setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
+        const targetEvent = friendEvents.find((event) => event.event_id === eventId);
+        if (targetEvent) {
+            if (response === 'ATTEND') {
+                addParticipatingEvent(userId, { ...targetEvent, viewer_rsvp: 'ATTEND' });
+            } else {
+                removeParticipatingEvent(userId, eventId);
+            }
+        }
         try {
             await fetch(`${API_BASE_URL}/event/rsvp`, {
                 method: 'POST',
@@ -354,26 +364,18 @@ export default function FeedPage() {
                                     ) : (
                                         <View style={styles.actionRow}>
                                             <TouchableOpacity
-                                                style={[styles.rsvpButton, { backgroundColor: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.purple }]}
+                                                style={[styles.rsvpButton, { backgroundColor: ev.event_type === 'SPONTANEOUS' ? COLORS.green : COLORS.green }]}
                                                 onPress={() => handleRsvp(ev.event_id, 'ATTEND')}
                                             >
-                                                <Text style={[styles.rsvpButtonText, { color: ev.event_type === 'SPONTANEOUS' ? COLORS.purple : COLORS.background }]}>
+                                                <Text style={[styles.rsvpButtonText, { color: COLORS.white }]}>
                                                     ATTEND
                                                 </Text>
                                             </TouchableOpacity>
                                             <TouchableOpacity
-                                                style={[styles.rsvpButtonOutline, { borderColor: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.borderColor }]}
-                                                onPress={() => handleRsvp(ev.event_id, 'MAYBE')}
-                                            >
-                                                <Text style={[styles.rsvpButtonTextOutline, { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.lightText }]}>
-                                                    MAYBE
-                                                </Text>
-                                            </TouchableOpacity>
-                                            <TouchableOpacity
-                                                style={[styles.rsvpButtonOutline, { borderColor: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.borderColor }]}
+                                                style={[styles.rsvpButtonOutline, { borderColor: COLORS.red }]}
                                                 onPress={() => handleRsvp(ev.event_id, 'DECLINE')}
                                             >
-                                                <Text style={[styles.rsvpButtonTextOutline, { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.lightText }]}>
+                                                <Text style={[styles.rsvpButtonTextOutline, { color: COLORS.red }]}>
                                                     DECLINE
                                                 </Text>
                                             </TouchableOpacity>
@@ -575,15 +577,6 @@ export default function FeedPage() {
                                             }}
                                         >
                                             <Text style={styles.eventDetailsAttendButtonText}>ATTEND</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.eventDetailsMaybeButton}
-                                            onPress={() => {
-                                                handleRsvp(selectedEvent.event_id, 'MAYBE');
-                                                setSelectedEvent(null);
-                                            }}
-                                        >
-                                            <Text style={styles.eventDetailsMaybeButtonText}>MAYBE</Text>
                                         </TouchableOpacity>
                                         <TouchableOpacity
                                             style={styles.eventDetailsDeclineButton}
@@ -885,46 +878,34 @@ const styles = StyleSheet.create({
         gap: 8,
     },
     eventDetailsButtonGroup: {
-        flexDirection: 'column',
+        flexDirection: 'row',
         gap: 12,
         marginBottom: 20,
     },
     eventDetailsAttendButton: {
-        backgroundColor: COLORS.purple,
+        flex: 1,
+        backgroundColor: COLORS.green,
         paddingVertical: 16,
         borderRadius: 20,
         alignItems: 'center',
     },
     eventDetailsAttendButtonText: {
-        color: COLORS.background,
-        fontSize: 14,
-        fontWeight: '900',
-        letterSpacing: 1.5,
-    },
-    eventDetailsMaybeButton: {
-        backgroundColor: 'transparent',
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-        paddingVertical: 16,
-        borderRadius: 20,
-        alignItems: 'center',
-    },
-    eventDetailsMaybeButtonText: {
-        color: COLORS.lightText,
+        color: COLORS.white,
         fontSize: 14,
         fontWeight: '900',
         letterSpacing: 1.5,
     },
     eventDetailsDeclineButton: {
+        flex: 1,
         backgroundColor: 'transparent',
         borderWidth: 2,
-        borderColor: COLORS.borderColor,
+        borderColor: COLORS.red,
         paddingVertical: 16,
         borderRadius: 20,
         alignItems: 'center',
     },
     eventDetailsDeclineButtonText: {
-        color: COLORS.lightText,
+        color: COLORS.red,
         fontSize: 14,
         fontWeight: '900',
         letterSpacing: 1.5,

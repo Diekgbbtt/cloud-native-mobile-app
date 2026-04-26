@@ -8,6 +8,7 @@ import {
     ActivityIndicator,
     Alert,
     RefreshControl,
+    Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -16,6 +17,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import { getDeletedEvents } from '@/utils/deletedEventsStore';
+import { getParticipatingEvents } from '@/utils/participatingEventsStore';
 import { BubbleColors } from '@/constants/theme';
 
 const COLORS = {
@@ -72,6 +74,16 @@ interface MyEventItem {
     participant_limit?: number;
     radius?: number;
     deleted_by_creator?: boolean;
+}
+
+interface EventParticipant {
+    user_id: string;
+    username?: string;
+    first_name?: string;
+    last_name?: string;
+    profile_picture_url?: string;
+    response?: string;
+    joined_at?: string;
 }
 
 function formatRelativeTime(isoDate: string): string {
@@ -131,9 +143,15 @@ export default function ProfileScreen() {
     const [friends, setFriends] = useState<Friend[]>([]);
     const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
     const [myEvents, setMyEvents] = useState<MyEventItem[]>([]);
+    const [participatingEvents, setParticipatingEvents] = useState<MyEventItem[]>([]);
     const [myEventsMode, setMyEventsMode] = useState<'created' | 'participating'>('created');
     const [myEventsView, setMyEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
+    const [participatingEventsView, setParticipatingEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
     const [friendsView, setFriendsView] = useState<'friends' | 'requests'>('friends');
+    const [participantModalVisible, setParticipantModalVisible] = useState(false);
+    const [selectedParticipantEvent, setSelectedParticipantEvent] = useState<MyEventItem | null>(null);
+    const [eventParticipants, setEventParticipants] = useState<EventParticipant[]>([]);
+    const [participantsLoading, setParticipantsLoading] = useState(false);
 
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -167,13 +185,14 @@ export default function ProfileScreen() {
         ...myEvents.filter((ev) => !deletedMap.has(ev.event_id)),
     ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     const filteredMyEvents = mergedCreatedEvents.filter((ev) => ev.event_type === myEventsView);
-    const participatingEvents: MyEventItem[] = [];
-    const displayedMyEvents = myEventsMode === 'created' ? filteredMyEvents : participatingEvents;
+    const filteredParticipatingEvents = participatingEvents.filter((ev) => ev.event_type === participatingEventsView);
+    const displayedMyEvents = myEventsMode === 'created' ? filteredMyEvents : filteredParticipatingEvents;
 
     useFocusEffect(
         React.useCallback(() => {
             // Force refresh when coming back from INNER delete action.
             fetchMyEvents();
+            loadParticipatingEventsFromStore();
         }, [user?.user_id, user?.token])
     );
 
@@ -270,6 +289,14 @@ export default function ProfileScreen() {
         }
     }
 
+    function loadParticipatingEventsFromStore() {
+        if (!user?.user_id) return;
+
+        const sorted = getParticipatingEvents(user.user_id)
+            .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        setParticipatingEvents(sorted as MyEventItem[]);
+    }
+
     async function handleAcceptRequest(fromUserId: string) {
         if (!user?.user_id || !user?.token) return;
         
@@ -315,6 +342,69 @@ export default function ProfileScreen() {
         }
     }
 
+    async function inferParticipantsFromFriendRsvps(eventItem: MyEventItem): Promise<EventParticipant[]> {
+        if (!user?.user_id || !user?.token || friends.length === 0) return [];
+
+        const attendeeResults = await Promise.all(
+            friends.map(async (friend) => {
+                try {
+                    const data = await authenticatedFetch(
+                        `/event/user-events?creator_id=${encodeURIComponent(user.user_id)}&viewer_id=${encodeURIComponent(friend.user_id)}`,
+                        user.token
+                    );
+                    const match = ((data.items as any[]) || []).find((item) => item.event_id === eventItem.event_id);
+                    if (match?.viewer_rsvp === 'ATTEND') {
+                        return {
+                            user_id: friend.user_id,
+                            username: friend.username,
+                            first_name: friend.first_name,
+                            last_name: friend.last_name,
+                            profile_picture_url: friend.profile_picture_url,
+                            response: 'ATTEND',
+                        } as EventParticipant;
+                    }
+                    return null;
+                } catch {
+                    return null;
+                }
+            })
+        );
+
+        return attendeeResults.filter((item): item is EventParticipant => item !== null);
+    }
+
+    async function openParticipantsModal(eventItem: MyEventItem) {
+        if (!user?.user_id || !user?.token) return;
+        if (myEventsMode !== 'created' || eventItem.deleted_by_creator) return;
+
+        setSelectedParticipantEvent(eventItem);
+        setParticipantModalVisible(true);
+        setParticipantsLoading(true);
+
+        try {
+            const data = await authenticatedFetch(
+                `/event/participants?event_id=${encodeURIComponent(eventItem.event_id)}&viewer_id=${encodeURIComponent(user.user_id)}`,
+                user.token
+            );
+            setEventParticipants((data.items as EventParticipant[]) || []);
+        } catch (e: any) {
+            const errorMessage = String(e?.message || 'Failed to load event participants');
+
+            if (errorMessage.includes('Missing Authentication Token')) {
+                const inferred = await inferParticipantsFromFriendRsvps(eventItem);
+                setEventParticipants(inferred);
+                if (inferred.length === 0) {
+                    showToast('Participant list is limited until backend route is deployed', 'info');
+                }
+            } else {
+                console.error('[PROFILE] Failed to load event participants:', errorMessage);
+                setEventParticipants([]);
+            }
+        } finally {
+            setParticipantsLoading(false);
+        }
+    }
+
     useEffect(() => {
         if (!user?.user_id || !user?.token) return;
         
@@ -327,6 +417,7 @@ export default function ProfileScreen() {
             fetchFriendRequests(),
             fetchMyEvents(),
         ]).finally(() => setLoading(false));
+        loadParticipatingEventsFromStore();
     }, [user?.user_id, user?.token]);
 
     async function onRefresh() {
@@ -344,6 +435,7 @@ export default function ProfileScreen() {
             fetchFriendRequests(),
             fetchMyEvents(),
         ]);
+        loadParticipatingEventsFromStore();
         setRefreshing(false);
     }
 
@@ -519,20 +611,10 @@ export default function ProfileScreen() {
                             {/* EDIT PROFILE BUTTON */}
                             <TouchableOpacity 
                                 onPress={() => router.push('/edit-profile')}
-                                style={{ width: '100%', backgroundColor: COLORS.cardDark, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.borderColor, marginBottom: accountType === 'INFLUENCER' || accountType === 'BUSINESS' ? 12 : 0 }}
+                                style={{ width: '100%', backgroundColor: COLORS.cardDark, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.borderColor }}
                             >
                                 <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1 }}>EDIT PROFILE</Text>
                             </TouchableOpacity>
-
-                            {/* MANAGE GLOBAL EVENTS BUTTON - Only for paid tiers */}
-                            {accountType === 'INFLUENCER' || accountType === 'BUSINESS' ? (
-                                <TouchableOpacity 
-                                    onPress={() => router.push('/manage-global-events' as never)}
-                                    style={{ width: '100%', backgroundColor: COLORS.purple, borderRadius: 25, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: COLORS.purple }}
-                                >
-                                    <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1 }}>🌍 MANAGE GLOBAL EVENTS</Text>
-                                </TouchableOpacity>
-                            ) : null}
                         </View>
 
                         {/* YOUR MEMORY SECTION */}
@@ -762,7 +844,7 @@ export default function ProfileScreen() {
                                     fontWeight: '900',
                                     letterSpacing: 1,
                                 }}>
-                                    PARTICIPATING (0)
+                                    PARTICIPATING ({participatingEvents.length})
                                 </Text>
                             </TouchableOpacity>
                         </View>
@@ -798,6 +880,37 @@ export default function ProfileScreen() {
                             </View>
                         )}
 
+                        {myEventsMode === 'participating' && (
+                            <View style={{ flexDirection: 'row', gap: 24, marginBottom: 20 }}>
+                                <TouchableOpacity
+                                    onPress={() => setParticipatingEventsView('SPONTANEOUS')}
+                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                >
+                                    <Text style={{
+                                        color: participatingEventsView === 'SPONTANEOUS' ? COLORS.purple : COLORS.lightText,
+                                        fontSize: 14,
+                                        fontWeight: '900',
+                                        letterSpacing: 1,
+                                    }}>
+                                        SPONTANEOUS ({participatingEvents.filter((ev) => ev.event_type === 'SPONTANEOUS').length})
+                                    </Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => setParticipatingEventsView('LONG_PLAN')}
+                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                >
+                                    <Text style={{
+                                        color: participatingEventsView === 'LONG_PLAN' ? COLORS.purple : COLORS.lightText,
+                                        fontSize: 14,
+                                        fontWeight: '900',
+                                        letterSpacing: 1,
+                                    }}>
+                                        LONG PLAN ({participatingEvents.filter((ev) => ev.event_type === 'LONG_PLAN').length})
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        )}
+
                         {loading ? (
                             <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
                         ) : displayedMyEvents.length === 0 ? (
@@ -806,18 +919,21 @@ export default function ProfileScreen() {
                                 <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>
                                     {myEventsMode === 'created'
                                         ? `NO ${myEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENTS`
-                                        : 'NO PARTICIPATING EVENTS'}
+                                        : `NO ${participatingEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} PARTICIPATING EVENTS`}
                                 </Text>
                                 <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4 }}>
                                     {myEventsMode === 'created'
                                         ? `CREATE A ${myEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENT`
-                                        : 'RSVP TO EVENTS TO SEE THEM HERE'}
+                                        : `ATTEND A ${participatingEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENT TO SEE IT HERE`}
                                 </Text>
                             </View>
                         ) : (
                             displayedMyEvents.map((ev) => (
-                                <View
+                                <TouchableOpacity
                                     key={ev.event_id}
+                                    activeOpacity={myEventsMode === 'created' && !ev.deleted_by_creator ? 0.8 : 1}
+                                    disabled={myEventsMode !== 'created' || !!ev.deleted_by_creator}
+                                    onPress={() => openParticipantsModal(ev)}
                                     style={{
                                         backgroundColor: COLORS.cardDark,
                                         borderRadius: 12,
@@ -913,12 +1029,99 @@ export default function ProfileScreen() {
                                             </View>
                                         ) : null}
                                     </View>
-                                </View>
+                                </TouchableOpacity>
                             ))
                         )}
                     </View>
                 )}
             </ScrollView>
+
+            <Modal
+                visible={participantModalVisible}
+                animationType="slide"
+                transparent
+                onRequestClose={() => setParticipantModalVisible(false)}
+            >
+                <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'flex-end' }}>
+                    <View style={{ backgroundColor: COLORS.cardDark, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '75%' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: COLORS.borderColor }}>
+                            <View style={{ flex: 1, paddingRight: 8 }}>
+                                <Text style={{ color: COLORS.white, fontSize: 15, fontWeight: '900', letterSpacing: 0.8 }}>
+                                    PARTICIPANTS
+                                </Text>
+                                <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '700', marginTop: 4 }} numberOfLines={1}>
+                                    {selectedParticipantEvent?.title?.toUpperCase() || 'EVENT'}
+                                </Text>
+                            </View>
+                            <TouchableOpacity onPress={() => setParticipantModalVisible(false)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                                <Ionicons name="close" size={22} color={COLORS.white} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <ScrollView style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
+                            {participantsLoading ? (
+                                <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 24 }} />
+                            ) : eventParticipants.length === 0 ? (
+                                <View style={{ alignItems: 'center', paddingVertical: 24 }}>
+                                    <Ionicons name="people-outline" size={28} color={COLORS.lightText} />
+                                    <Text style={{ color: COLORS.white, fontSize: 13, fontWeight: '900', marginTop: 10 }}>
+                                        NO PARTICIPANTS YET
+                                    </Text>
+                                </View>
+                            ) : (
+                                eventParticipants.map((participant) => {
+                                    const fullName = `${participant.first_name || ''} ${participant.last_name || ''}`.trim();
+                                    return (
+                                        <TouchableOpacity
+                                            key={participant.user_id}
+                                            activeOpacity={0.8}
+                                            onPress={() => {
+                                                setParticipantModalVisible(false);
+                                                router.push(`/user/${participant.user_id}`);
+                                            }}
+                                            style={{
+                                                flexDirection: 'row',
+                                                alignItems: 'center',
+                                                backgroundColor: COLORS.background,
+                                                borderWidth: 1,
+                                                borderColor: COLORS.borderColor,
+                                                borderRadius: 12,
+                                                padding: 10,
+                                                marginBottom: 10,
+                                            }}
+                                        >
+                                            {participant.profile_picture_url ? (
+                                                <Image
+                                                    source={{ uri: participant.profile_picture_url }}
+                                                    style={{ width: 38, height: 38, borderRadius: 19, marginRight: 10 }}
+                                                />
+                                            ) : (
+                                                <View style={{ width: 38, height: 38, borderRadius: 19, marginRight: 10, backgroundColor: COLORS.borderColor, alignItems: 'center', justifyContent: 'center' }}>
+                                                    <Ionicons name="person" size={16} color={COLORS.lightText} />
+                                                </View>
+                                            )}
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={{ color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 0.3 }}>
+                                                    {(fullName || participant.username || participant.user_id).toUpperCase()}
+                                                </Text>
+                                                {participant.username ? (
+                                                    <Text style={{ color: COLORS.lightText, fontSize: 10, fontWeight: '700', marginTop: 2 }}>
+                                                        @{participant.username}
+                                                    </Text>
+                                                ) : null}
+                                            </View>
+                                            <Text style={{ color: COLORS.purple, fontSize: 10, fontWeight: '900', letterSpacing: 0.8 }}>
+                                                ATTEND
+                                            </Text>
+                                            <Ionicons name="chevron-forward" size={14} color={COLORS.purple} style={{ marginLeft: 8 }} />
+                                        </TouchableOpacity>
+                                    );
+                                })
+                            )}
+                        </ScrollView>
+                    </View>
+                </View>
+            </Modal>
         </SafeAreaView>
     );
 }

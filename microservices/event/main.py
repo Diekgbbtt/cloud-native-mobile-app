@@ -296,7 +296,7 @@ def rsvp_event(req: RSVPRequest):
     }
     events_table.put_item(Item=rsvp_item)
 
-    # Add as participant if attending or maybe
+    # Keep participant membership in sync with RSVP status
     if req.response in ("ATTEND", "MAYBE"):
         participant_item = {
             "PK": f"EVENT#{req.event_id}",
@@ -307,6 +307,10 @@ def rsvp_event(req: RSVPRequest):
             "joined_at": datetime.now(timezone.utc).isoformat(),
         }
         events_table.put_item(Item=participant_item)
+    else:
+        events_table.delete_item(
+            Key={"PK": f"EVENT#{req.event_id}", "SK": f"PARTICIPANT#{req.user_id}"}
+        )
 
     return {"status": "ok", "event_id": req.event_id, "response": req.response}
 
@@ -404,6 +408,88 @@ async def my_events(user_id: str):
         )
     )
     items = scan_resp.get("Items", [])
+    items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"count": len(items), "items": items}
+
+
+@router.get("/participants")
+async def event_participants(event_id: str, viewer_id: str):
+    """Returns participant list for an event. Only the creator can view this list."""
+    event_resp = events_table.get_item(Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"})
+    event_item = event_resp.get("Item")
+    if not event_item:
+        raise HTTPException(status_code=404, detail="Event not found")
+
+    if event_item.get("created_by") != viewer_id:
+        raise HTTPException(status_code=403, detail="Only the event creator can view participants")
+
+    participant_resp = events_table.query(
+        KeyConditionExpression=(
+            Key("PK").eq(f"EVENT#{event_id}") &
+            Key("SK").begins_with("PARTICIPANT#")
+        )
+    )
+
+    participants: list[dict] = []
+    for item in participant_resp.get("Items", []):
+        participant_user_id = item.get("user_id")
+        if not participant_user_id:
+            continue
+
+        profile_resp = users_table.get_item(Key={"PK": f"USER#{participant_user_id}", "SK": "PROFILE"})
+        profile = profile_resp.get("Item") or {}
+
+        participants.append(
+            {
+                "user_id": participant_user_id,
+                "username": profile.get("username", ""),
+                "first_name": profile.get("first_name", ""),
+                "last_name": profile.get("last_name", ""),
+                "profile_picture_url": profile.get("profile_picture_url"),
+                "response": item.get("response"),
+                "joined_at": item.get("joined_at"),
+            }
+        )
+
+    participants.sort(key=lambda x: x.get("joined_at") or "", reverse=True)
+    return {"count": len(participants), "items": participants}
+
+
+@router.get("/participating-events")
+async def participating_events(user_id: str):
+    """Returns events the user is actively attending."""
+    rsvp_resp = events_table.query(
+        KeyConditionExpression=(
+            Key("PK").eq(f"USER#{user_id}#RSVP") &
+            Key("SK").begins_with("EVENT#")
+        )
+    )
+
+    event_ids = [
+        item["event_id"]
+        for item in rsvp_resp.get("Items", [])
+        if item.get("response") == "ATTEND" and item.get("event_id")
+    ]
+
+    items: list[dict] = []
+    for event_id in event_ids:
+        resp = events_table.get_item(Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"})
+        item = resp.get("Item")
+        if item:
+            items.append(item)
+
+    creator_ids = {item.get("created_by") for item in items if item.get("created_by")}
+    creator_usernames: dict[str, str] = {}
+    for creator_id in creator_ids:
+        profile_resp = users_table.get_item(Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"})
+        profile = profile_resp.get("Item")
+        if profile:
+            creator_usernames[creator_id] = profile.get("username", creator_id)
+
+    for item in items:
+        creator_id = item.get("created_by", "")
+        item["created_by_username"] = creator_usernames.get(creator_id, creator_id)
+
     items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     return {"count": len(items), "items": items}
 

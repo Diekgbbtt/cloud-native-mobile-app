@@ -16,12 +16,14 @@ import { useToast } from '@/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import { Ionicons } from '@expo/vector-icons';
+import { addParticipatingEvent, removeParticipatingEvent } from '@/utils/participatingEventsStore';
 
 const COLORS = {
     background: '#000000',
     surface: '#111111',
     purple: '#8B2CFF',
     white: '#FFFFFF',
+    green: '#22C55E',
     greyText: '#444444',
     lightText: '#A0A0A0',
     borderColor: '#333333',
@@ -319,7 +321,7 @@ export default function PublicProfileScreen() {
             setIsPrivate(false);
             showToast('Friend request accepted!', 'success');
             // Now that they're friends, try to fetch the post
-            await fetchFriendPost('FRIENDS');
+            await fetchFriendPost();
         } catch (error: any) {
             showToast(error.message || 'Failed to accept request', 'error');
         } finally {
@@ -327,11 +329,19 @@ export default function PublicProfileScreen() {
         }
     };
 
-    const handleEventRsvp = async (eventId: string, response: 'ATTEND' | 'MAYBE') => {
+    const handleEventRsvp = async (eventId: string, response: 'ATTEND' | 'DECLINE') => {
         if (!user?.user_id || !user?.token) return;
         setProfileEvents(prev => prev.map(e =>
             e.event_id === eventId ? { ...e, viewer_rsvp: response } : e
         ));
+        const targetEvent = profileEvents.find((event) => event.event_id === eventId);
+        if (targetEvent) {
+            if (response === 'ATTEND') {
+                addParticipatingEvent(user.user_id, { ...targetEvent, viewer_rsvp: 'ATTEND' });
+            } else {
+                removeParticipatingEvent(user.user_id, eventId);
+            }
+        }
         try {
             await authenticatedFetch(`/event/rsvp`, user.token, {
                 method: 'POST',
@@ -600,7 +610,7 @@ export default function PublicProfileScreen() {
                             </View>
                         ) : (
                             profileEvents.map(ev => {
-                                const isAttending = ev.viewer_rsvp === 'ATTEND' || ev.viewer_rsvp === 'MAYBE';
+                                const isAttending = ev.viewer_rsvp === 'ATTEND';
                                 return (
                                     <View key={ev.event_id} style={styles.eventCard}>
                                         <View style={[styles.eventCardHeader, { borderBottomColor: COLORS.borderColor }]}>
@@ -637,10 +647,10 @@ export default function PublicProfileScreen() {
                                                             <Text style={styles.eventAttendText}>ATTEND</Text>
                                                         </TouchableOpacity>
                                                         <TouchableOpacity
-                                                            style={styles.eventMaybeBtn}
-                                                            onPress={() => handleEventRsvp(ev.event_id, 'MAYBE')}
+                                                            style={styles.eventDeclineBtn}
+                                                            onPress={() => handleEventRsvp(ev.event_id, 'DECLINE')}
                                                         >
-                                                            <Text style={styles.eventMaybeText}>MAYBE</Text>
+                                                            <Text style={styles.eventDeclineText}>DECLINE</Text>
                                                         </TouchableOpacity>
                                                     </View>
                                                 )
@@ -972,14 +982,14 @@ const styles = StyleSheet.create({
     eventRsvpRow: { flexDirection: 'row', gap: 10 },
     eventAttendBtn: {
         flex: 1, paddingVertical: 12, borderRadius: 14,
-        backgroundColor: COLORS.purple, alignItems: 'center',
+        backgroundColor: COLORS.green, alignItems: 'center',
     },
     eventAttendText: { fontSize: 12, fontWeight: '900', color: COLORS.white, letterSpacing: 1.5 },
-    eventMaybeBtn: {
+    eventDeclineBtn: {
         flex: 1, paddingVertical: 12, borderRadius: 14,
-        borderWidth: 2, borderColor: COLORS.borderColor, alignItems: 'center',
+        borderWidth: 2, borderColor: COLORS.error, alignItems: 'center',
     },
-    eventMaybeText: { fontSize: 12, fontWeight: '900', color: COLORS.lightText, letterSpacing: 1.5 },
+    eventDeclineText: { fontSize: 12, fontWeight: '900', color: COLORS.error, letterSpacing: 1.5 },
 
     privateAccountCard: {
         backgroundColor: COLORS.surface,

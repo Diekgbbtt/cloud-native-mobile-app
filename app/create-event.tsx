@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity, TextInput,
     KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
+    Modal, FlatList, Image, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -32,6 +33,7 @@ const MIN_RADIUS = 1;
 const MAX_RADIUS = 100;
 const DEFAULT_PARTICIPANT_LIMIT = 5;
 const DEFAULT_RADIUS = 20;
+const MAX_RECIPIENTS = 15;
 const PLACE_SUGGESTIONS = [
     'Central Park',
     'City Mall',
@@ -49,6 +51,58 @@ const PLACE_SUGGESTIONS = [
 
 type EventType = 'SPONTANEOUS' | 'LONG_PLAN';
 
+interface FriendItem {
+    friend_id: string;
+    username: string;
+    display_name: string;
+    profile_picture_url?: string;
+}
+
+function FriendRow({
+    item,
+    selected,
+    disabled,
+    onToggle,
+}: {
+    item: FriendItem;
+    selected: boolean;
+    disabled: boolean;
+    onToggle: () => void;
+}) {
+    const initials = item.display_name
+        .split(' ')
+        .map((w) => w[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2);
+
+    return (
+        <TouchableOpacity
+            style={[styles.friendRow, selected && styles.friendRowSelected]}
+            onPress={onToggle}
+            disabled={disabled && !selected}
+            activeOpacity={0.7}
+        >
+            {item.profile_picture_url ? (
+                <Image source={{ uri: item.profile_picture_url }} style={styles.friendAvatar} />
+            ) : (
+                <View style={[styles.friendAvatar, styles.friendAvatarPlaceholder]}>
+                    <Text style={styles.friendAvatarInitials}>{initials}</Text>
+                </View>
+            )}
+
+            <View style={styles.friendInfo}>
+                <Text style={styles.friendName}>{item.display_name}</Text>
+                <Text style={styles.friendUsername}>@{item.username}</Text>
+            </View>
+
+            <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
+                {selected && <Ionicons name="checkmark" size={14} color={COLORS.white} />}
+            </View>
+        </TouchableOpacity>
+    );
+}
+
 function wordCount(text: string): number {
     return text.trim() ? text.trim().split(/\s+/).length : 0;
 }
@@ -61,6 +115,7 @@ function todayUTC(): string {
 export default function CreateEventScreen() {
     const router = useRouter();
     const { user } = useAuth();
+    const { height: screenHeight } = useWindowDimensions();
 
     const [eventType, setEventType] = useState<EventType | null>(null);
     const [title, setTitle] = useState('');
@@ -73,6 +128,11 @@ export default function CreateEventScreen() {
     const [showLocationSuggestions, setShowLocationSuggestions] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [postToGlobal, setPostToGlobal] = useState(false);
+    const [showShareModal, setShowShareModal] = useState(false);
+    const [friends, setFriends] = useState<FriendItem[]>([]);
+    const [selectedFriends, setSelectedFriends] = useState<Set<string>>(new Set());
+    const [loadingFriends, setLoadingFriends] = useState(false);
+    const [sharing, setSharing] = useState(false);
 
     const [dailyUsed, setDailyUsed] = useState<number | null>(null);
     const [dailyLoading, setDailyLoading] = useState(true);
@@ -143,12 +203,67 @@ export default function CreateEventScreen() {
     const dateOk = eventType === 'SPONTANEOUS' || (date.trim().length === 10);
     const timeOk = /^\d{2}:\d{2}$/.test(time.trim());
     const displayPingRemaining = pingRemaining ?? 0;
+    const selectedCount = selectedFriends.size;
+    const atLimit = selectedCount >= MAX_RECIPIENTS;
 
     const isReady = !isLocked && !!eventType && titleOk && descOk && location.trim() && dateOk && timeOk;
 
-    async function handleSubmit() {
+    function toggleFriend(id: string) {
+        setSelectedFriends((prev: Set<string>) => {
+            const next = new Set<string>(prev);
+            if (next.has(id)) {
+                next.delete(id);
+            } else if (next.size < MAX_RECIPIENTS) {
+                next.add(id);
+            }
+            return next;
+        });
+    }
+
+    async function loadFriends() {
+        if (!user?.user_id || !user?.token) return;
+        setLoadingFriends(true);
+        try {
+            const res = await fetch(`${API_BASE_URL}/social/friends?user_id=${user.user_id}`, {
+                headers: { Authorization: `Bearer ${user.token}` },
+            });
+            if (!res.ok) {
+                setFriends([]);
+                return;
+            }
+            const data = await res.json();
+            const friendList: { friend_id: string }[] = data.friends ?? [];
+
+            const profileResults = await Promise.allSettled(
+                friendList.map((f: { friend_id: string }) =>
+                    fetch(`${API_BASE_URL}/user/profile?user_id=${f.friend_id}`, {
+                        headers: { Authorization: `Bearer ${user.token}` },
+                    }).then((r) => (r.ok ? r.json() : null))
+                )
+            );
+
+            const enriched: FriendItem[] = friendList.map((f: { friend_id: string }, i: number) => {
+                const result = profileResults[i];
+                const p = result.status === 'fulfilled' ? result.value : null;
+                const first = p?.first_name ?? '';
+                const last = p?.last_name ?? '';
+                return {
+                    friend_id: f.friend_id,
+                    username: p?.username ?? f.friend_id,
+                    display_name: (first + ' ' + last).trim() || (p?.username ?? f.friend_id),
+                    profile_picture_url: p?.profile_picture_url,
+                };
+            });
+            setFriends(enriched);
+        } catch {
+            setFriends([]);
+        } finally {
+            setLoadingFriends(false);
+        }
+    }
+
+    async function createEvent(invitedFriendIds: string[] = []) {
         if (!isReady || !user?.user_id || !user?.token) return;
-        setSubmitting(true);
         try {
             const dateStr = eventType === 'SPONTANEOUS' ? todayUTC() : date.trim();
             const startTime = new Date(`${dateStr}T${time.trim()}:00Z`).toISOString();
@@ -164,6 +279,7 @@ export default function CreateEventScreen() {
                 event_type: eventType,
                 participant_limit: participantLimit,
                 radius: radius,
+                invited_friend_ids: invitedFriendIds,
             };
 
             const res = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -192,12 +308,40 @@ export default function CreateEventScreen() {
                 throw new Error(`Create event failed (${endpoint}): ${detail}`);
             }
 
+            setShowShareModal(false);
             router.back();
         } catch (err: any) {
             Alert.alert('Error', err.message ?? 'Could not create event.');
+        }
+    }
+
+    async function handleSubmit() {
+        if (!isReady || !user?.user_id || !user?.token) return;
+        setSubmitting(true);
+        try {
+            if (eventType === 'SPONTANEOUS') {
+                setSelectedFriends(new Set());
+                await loadFriends();
+                setShowShareModal(true);
+                return;
+            }
+            await createEvent([]);
         } finally {
             setSubmitting(false);
         }
+    }
+
+    async function sendShareInvites() {
+        setSharing(true);
+        try {
+            await createEvent(Array.from(selectedFriends));
+        } finally {
+            setSharing(false);
+        }
+    }
+
+    function cancelShare() {
+        setShowShareModal(false);
     }
 
     const dotColor = (remaining: number | null) => {
@@ -546,6 +690,97 @@ export default function CreateEventScreen() {
                     )}
 
                 </KeyboardAvoidingView>
+
+                <Modal
+                    visible={showShareModal}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={cancelShare}
+                    statusBarTranslucent
+                >
+                    <View style={styles.modalBackdrop}>
+                        <View style={[styles.modalCard, { maxHeight: screenHeight * 0.72 }]}>
+                            <View style={styles.modalHeader}>
+                                <View style={styles.modalTitleRow}>
+                                    <Ionicons name="flash" size={18} color={COLORS.purple} />
+                                    <Text style={styles.modalTitle}>WHO TO ASK TO JOIN?</Text>
+                                </View>
+                                <Text style={styles.modalSubtitle}>
+                                    Pick up to {MAX_RECIPIENTS} close friends for this spontaneous event.
+                                </Text>
+
+                                <View style={styles.counterRow}>
+                                    <View style={[styles.counterPill, atLimit && styles.counterPillFull]}>
+                                        <Text style={[styles.counterText, atLimit && styles.counterTextFull]}>
+                                            {selectedCount} / {MAX_RECIPIENTS} SELECTED
+                                        </Text>
+                                    </View>
+                                    {atLimit && <Text style={styles.limitNote}>MAX REACHED</Text>}
+                                </View>
+                            </View>
+
+                            <View style={styles.modalDivider} />
+
+                            {loadingFriends ? (
+                                <View style={styles.modalLoading}>
+                                    <ActivityIndicator size="large" color={COLORS.purple} />
+                                    <Text style={styles.modalLoadingText}>LOADING FRIENDS...</Text>
+                                </View>
+                            ) : friends.length === 0 ? (
+                                <View style={styles.modalEmpty}>
+                                    <Ionicons name="people-outline" size={40} color={COLORS.greyText} />
+                                    <Text style={styles.modalEmptyText}>NO FRIENDS YET</Text>
+                                    <Text style={styles.modalEmptySubtext}>
+                                        You can still create the event now.
+                                    </Text>
+                                </View>
+                            ) : (
+                                <FlatList<FriendItem>
+                                    data={friends}
+                                    keyExtractor={(item: FriendItem) => item.friend_id}
+                                    renderItem={({ item }: { item: FriendItem }) => (
+                                        <FriendRow
+                                            item={item}
+                                            selected={selectedFriends.has(item.friend_id)}
+                                            disabled={atLimit}
+                                            onToggle={() => toggleFriend(item.friend_id)}
+                                        />
+                                    )}
+                                    style={styles.friendList}
+                                    showsVerticalScrollIndicator={false}
+                                    contentContainerStyle={{ paddingVertical: 8 }}
+                                />
+                            )}
+
+                            <View style={styles.modalDivider} />
+
+                            <View style={styles.modalFooter}>
+                                <TouchableOpacity
+                                    style={[styles.modalSendButton, sharing && styles.submitButtonDisabled]}
+                                    onPress={sendShareInvites}
+                                    disabled={sharing}
+                                >
+                                    {sharing ? (
+                                        <ActivityIndicator color={COLORS.white} />
+                                    ) : (
+                                        <>
+                                            <Ionicons name="send" size={16} color={COLORS.white} style={{ marginRight: 8 }} />
+                                            <Text style={styles.modalSendText}>SEND</Text>
+                                        </>
+                                    )}
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={styles.modalSkipButton}
+                                    onPress={cancelShare}
+                                    disabled={sharing}
+                                >
+                                    <Text style={styles.modalSkipText}>CANCEL</Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    </View>
+                </Modal>
             </View>
         </LocationGate>
     );
@@ -760,4 +995,196 @@ const styles = StyleSheet.create({
     },
     submitButtonDisabled: { backgroundColor: COLORS.cardDark, opacity: 0.6 },
     submitButtonText: { fontSize: 15, fontWeight: '900', color: COLORS.background, letterSpacing: 2 },
+
+    modalBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.88)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 20,
+    },
+    modalCard: {
+        width: '100%',
+        maxWidth: 480,
+        backgroundColor: COLORS.cardDark,
+        borderRadius: 28,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        overflow: 'hidden',
+    },
+    modalHeader: {
+        paddingHorizontal: 20,
+        paddingTop: 24,
+        paddingBottom: 16,
+    },
+    modalTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 8,
+    },
+    modalTitle: {
+        fontSize: 16,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 1.5,
+    },
+    modalSubtitle: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: COLORS.lightText,
+        lineHeight: 18,
+        marginBottom: 14,
+    },
+    counterRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    counterPill: {
+        backgroundColor: '#1A1A1A',
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        borderRadius: 20,
+        paddingVertical: 5,
+        paddingHorizontal: 12,
+    },
+    counterPillFull: {
+        backgroundColor: COLORS.purpleDim,
+        borderColor: COLORS.purple,
+    },
+    counterText: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 1.5,
+    },
+    counterTextFull: {
+        color: COLORS.purple,
+    },
+    limitNote: {
+        fontSize: 10,
+        fontWeight: '900',
+        color: COLORS.purple,
+        letterSpacing: 2,
+    },
+    modalDivider: {
+        height: 1,
+        backgroundColor: COLORS.borderColor,
+    },
+    friendList: {
+        flexGrow: 0,
+    },
+    friendRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 20,
+        paddingVertical: 12,
+        gap: 14,
+    },
+    friendRowSelected: {
+        backgroundColor: '#18102A',
+    },
+    friendAvatar: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+    },
+    friendAvatarPlaceholder: {
+        backgroundColor: '#2A1045',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    friendAvatarInitials: {
+        fontSize: 14,
+        fontWeight: '900',
+        color: COLORS.purple,
+    },
+    friendInfo: {
+        flex: 1,
+    },
+    friendName: {
+        fontSize: 14,
+        fontWeight: '800',
+        color: COLORS.white,
+        marginBottom: 2,
+    },
+    friendUsername: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: COLORS.lightText,
+    },
+    checkbox: {
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    checkboxSelected: {
+        backgroundColor: COLORS.purple,
+        borderColor: COLORS.purple,
+    },
+    modalLoading: {
+        paddingVertical: 40,
+        alignItems: 'center',
+        gap: 12,
+    },
+    modalLoadingText: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+    },
+    modalEmpty: {
+        paddingVertical: 36,
+        alignItems: 'center',
+        gap: 10,
+    },
+    modalEmptyText: {
+        fontSize: 13,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+    },
+    modalEmptySubtext: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: COLORS.greyText,
+        textAlign: 'center',
+        paddingHorizontal: 24,
+    },
+    modalFooter: {
+        padding: 16,
+        gap: 10,
+    },
+    modalSendButton: {
+        backgroundColor: COLORS.purple,
+        borderRadius: 24,
+        paddingVertical: 16,
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    modalSendText: {
+        fontSize: 13,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 1.5,
+    },
+    modalSkipButton: {
+        borderRadius: 24,
+        paddingVertical: 12,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+    },
+    modalSkipText: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 2,
+    },
 });
