@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { useAuth } from '@/context/AuthContext';
+import { useAuth } from '@/app/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import FeedView from '@/components/FeedView';

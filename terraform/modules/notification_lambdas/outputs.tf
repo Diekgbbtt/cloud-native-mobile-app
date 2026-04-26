@@ -5,3 +5,11 @@ output "newsletter_queue_url" {
 output "events_notification_queue_url" {
   value = aws_sqs_queue.events_notification.url
 }
+
+output "newsletter_dlq_url" {
+  value = aws_sqs_queue.newsletter_dlq.url
+}
+
+output "events_notification_dlq_url" {
+  value = aws_sqs_queue.events_notification_dlq.url
+}

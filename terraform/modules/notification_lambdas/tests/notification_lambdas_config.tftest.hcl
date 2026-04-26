@@ -71,11 +71,12 @@ variables {
   notifications_table     = "Notifications"
   users_table             = "Users"
   events_table            = "Events"
+  daily_posts_table       = "DailyPosts"
+  newsletters_table       = "Newsletters"
   social_graph_table      = "SocialGraph"
   rest_api_id             = "mock-api-id"
   root_resource_id        = "mock-root-id"
   cognito_authorizer_id   = "mock-auth-id"
-  stage_name              = "api"
   ws_url                  = "ws://localhost:4566/ws"
   ws_execute_api_endpoint = "http://localhost:4566/ws"
 }
@@ -277,8 +278,23 @@ run "newsletter_scheduler_env_vars" {
   }
 
   assert {
+    condition     = aws_lambda_function.newsletter_scheduler.environment[0].variables["SOCIAL_GRAPH_TABLE"] == var.social_graph_table
+    error_message = "newsletter_scheduler SOCIAL_GRAPH_TABLE must match var.social_graph_table"
+  }
+
+  assert {
+    condition     = aws_lambda_function.newsletter_scheduler.environment[0].variables["DAILY_POSTS_TABLE"] == var.daily_posts_table
+    error_message = "newsletter_scheduler DAILY_POSTS_TABLE must match var.daily_posts_table"
+  }
+
+  assert {
     condition     = aws_lambda_function.newsletter_scheduler.environment[0].variables["EVENTS_TABLE"] == var.events_table
     error_message = "newsletter_scheduler EVENTS_TABLE must match var.events_table"
+  }
+
+  assert {
+    condition     = aws_lambda_function.newsletter_scheduler.environment[0].variables["NEWSLETTERS_TABLE"] == var.newsletters_table
+    error_message = "newsletter_scheduler NEWSLETTERS_TABLE must match var.newsletters_table"
   }
 
   assert {

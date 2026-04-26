@@ -66,7 +66,7 @@ resource "aws_dynamodb_table" "events" {
   }
 
   attribute {
-    name = "creator_id"
+    name = "created_by"
     type = "S"
   }
 
@@ -78,10 +78,33 @@ resource "aws_dynamodb_table" "events" {
   }
 
   global_secondary_index {
-    name            = "CreatorTimeIndex"
-    hash_key        = "creator_id"
+    name            = "CreatedByTimeIndex"
+    hash_key        = "created_by"
     range_key       = "start_time"
     projection_type = "ALL"
+  }
+}
+
+resource "aws_dynamodb_table" "newsletters" {
+  name         = "Newsletters"
+  billing_mode = "PAY_PER_REQUEST"
+
+  hash_key  = "PK"
+  range_key = "SK"
+
+  attribute {
+    name = "PK"
+    type = "S"
+  }
+
+  attribute {
+    name = "SK"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expires_at"
+    enabled        = true
   }
 }
 resource "aws_dynamodb_table" "content" {

@@ -176,3 +176,33 @@ class TestDeviceToken:
         registered_at = item.get("registered_at", "")
         assert "T" in registered_at
         assert registered_at.endswith("Z")
+
+    def test_google_backed_claims_store_token_under_profile_user_id(self, dtl_handler, users):
+        users.put_item(
+            Item={
+                "PK": "USER#google-user-123",
+                "SK": "PROFILE",
+                "email": "google@example.com",
+                "username": "google-user-123",
+            }
+        )
+        event = {
+            "requestContext": {
+                "authorizer": {
+                    "claims": {
+                        "sub": "cognito-sub-456",
+                        "email": "google@example.com",
+                    }
+                }
+            },
+            "body": json.dumps({"expo_token": "ExpoToken[google]", "platform": "ios"}),
+        }
+
+        result = dtl_handler.lambda_handler(event, {})
+
+        assert result["statusCode"] == 200
+        item = users.get_item(
+            Key={"PK": "USER#google-user-123", "SK": "DEVICE_TOKEN#ios"}
+        ).get("Item")
+        assert item is not None
+        assert item["expo_token"] == "ExpoToken[google]"

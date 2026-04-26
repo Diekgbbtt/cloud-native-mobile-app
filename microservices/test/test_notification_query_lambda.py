@@ -13,6 +13,7 @@ import time
 
 import boto3
 import pytest
+from boto3.dynamodb.conditions import Attr
 
 # ---------------------------------------------------------------------------
 # Path setup
@@ -68,20 +69,40 @@ def notifications():
     return boto3.resource("dynamodb", region_name="eu-west-3").Table("Notifications")
 
 
+@pytest.fixture()
+def users():
+    """Return the moto-backed Users DynamoDB Table resource."""
+    return boto3.resource("dynamodb", region_name="eu-west-3").Table("Users")
+
+
 # ---------------------------------------------------------------------------
 # Helper
 # ---------------------------------------------------------------------------
 
 
-def _cognito_event(user_id):
+def _cognito_event(user_id, *, email=None):
     """Build a minimal API Gateway REST event with Cognito authorizer claims."""
+    claims = {"sub": user_id}
+    if email is not None:
+        claims["email"] = email
     return {
         "requestContext": {
             "authorizer": {
-                "claims": {"sub": user_id}
+                "claims": claims
             }
         }
     }
+
+
+def _seed_profile(users_table, user_id, email):
+    users_table.put_item(
+        Item={
+            "PK": f"USER#{user_id}",
+            "SK": "PROFILE",
+            "email": email,
+            "username": user_id,
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +244,56 @@ class TestBffLoad:
 
         body = json.loads(result["body"])
         assert len(body["notifications"]) == 3
+
+    def test_google_backed_claims_resolve_to_profile_user_id(self, nql_handler, connections, notifications, users):
+        _seed_profile(users, "google-user-123", "google@example.com")
+        notifications.put_item(
+            Item={
+                "PK": "USER#google-user-123",
+                "SK": "NOTIF#1",
+                "type": "NEWSLETTER",
+                "reference_id": "NEWSLETTER#google-user-123#2026-04-25",
+            }
+        )
+
+        result = nql_handler.lambda_handler(
+            _cognito_event("cognito-sub-456", email="google@example.com"),
+            {},
+        )
+
+        body = json.loads(result["body"])
+        session_token = body["session_token"]
+        session_item = connections.get_item(
+            Key={"PK": f"SESSION#{session_token}", "SK": "USER#google-user-123"}
+        ).get("Item")
+
+        assert session_item is not None
+        assert body["notifications"][0]["reference_id"] == "NEWSLETTER#google-user-123#2026-04-25"
+
+    def test_google_user_id_resolved_when_many_profiles_exist(self, nql_handler, connections, users):
+        """_resolve_app_user_id must return the Google sub even when multiple PROFILE items
+        precede it in the table (regression for the scan(Limit=1) bug)."""
+        # Seed 5 decoy profiles before the target to force the Limit=1 scan to miss it
+        for i in range(5):
+            _seed_profile(users, f"decoy-user-{i}", f"decoy{i}@example.com")
+
+        _seed_profile(users, "google-real-sub", "real@example.com")
+
+        result = nql_handler.lambda_handler(
+            _cognito_event("cognito-sub-xyz", email="real@example.com"),
+            {},
+        )
+
+        body = json.loads(result["body"])
+        session_token = body["session_token"]
+        session_item = connections.get_item(
+            Key={"PK": f"SESSION#{session_token}", "SK": "USER#google-real-sub"}
+        ).get("Item")
+
+        assert session_item is not None, (
+            "Session must be stored under the Google sub, not the Cognito sub. "
+            "This fails when _resolve_app_user_id uses scan(Limit=1) instead of SKIndex query."
+        )
 
     def test_notifications_isolated_per_user(self, nql_handler, notifications):
         """Notifications for user A are not returned when user B calls the handler."""

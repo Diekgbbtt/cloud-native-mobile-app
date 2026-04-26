@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { View, StyleSheet, Text, Animated } from 'react-native';
 import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
 
-import { AuthProvider, useAuth } from '@/context/AuthContext';
-import { ToastProvider } from '@/context/ToastContext';
-import { NotificationProvider } from '@/context/NotificationContext';
+import { AuthProvider, useAuth } from '@/app/context/AuthContext';
+import { ToastProvider } from '@/app/context/ToastContext';
+import { NotificationProvider } from '@/app/context/NotificationContext';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE

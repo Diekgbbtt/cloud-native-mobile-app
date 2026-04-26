@@ -1,77 +1,28 @@
-import { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef, memo } from 'react';
 import {
   View,
   Text,
-  ScrollView,
   Image,
   StyleSheet,
   Pressable,
   ActivityIndicator,
-  RefreshControl,
+  FlatList,
   Platform,
+  ListRenderItemInfo,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/app/context/AuthContext';
-import { getApiBaseUrl } from '@/constants/apiUrl';
 import { BubbleColors, DesignSystem } from '@/constants/theme';
-
-const API_BASE_URL = getApiBaseUrl();
-
-// ==========================================
-// DEVELOPMENT: BYPASS TIME-GATE FOR TESTING
-// ==========================================
-// Set to true to bypass the 8:30 AM requirement and test the newsletter feature
-const BYPASS_TIME_GATE = false;
-
-// ==========================================
-// TYPE DEFINITIONS
-// ==========================================
-
-interface DailyPostData {
-  content_id: string;
-  post_text: string;
-  image_url?: string;
-  created_at: string;
-  likes_count: number;
-}
-
-interface EventData {
-  event_id: string;
-  title: string;
-  description?: string;
-  location_lat: number;
-  location_lon: number;
-  location_name?: string;
-  event_type: string;
-  start_time: string;
-  end_time?: string;
-  cover_image_url?: string;
-  attendees_count: number;
-}
-
-interface FriendNewsletterData {
-  friend_id: string;
-  friend_name: string;
-  friend_avatar_url?: string;
-  daily_post?: DailyPostData;
-  events: EventData[];
-}
-
-interface MorningNewsletterPayload {
-  newsletter_id: string;
-  user_id: string;
-  date: string;
-  generated_at_utc: string;
-  user_local_time: string;
-  friends_data: FriendNewsletterData[];
-  metadata: {
-    total_friends_featured: number;
-    total_posts: number;
-    total_events: number;
-    caching_ttl_days: number;
-  };
-}
+import {
+  loadNewsletterSnapshot as loadPersistedNewsletter,
+  fetchNewsletterSnapshot,
+  type DailyPostData,
+  type EventData,
+  type FriendNewsletterData,
+  type MorningNewsletterPayload,
+} from '@/app/hooks/useNewsletterSnapshots';
 
 // ==========================================
 // COLORS & DESIGN SYSTEM
@@ -120,35 +71,6 @@ const NewsletterHeader = ({ date, localTime }: { date: string; localTime: string
 };
 
 // ==========================================
-// UNAVAILABLE STATE (Before 8:30 AM)
-// ==========================================
-
-const NewsletterUnavailable = ({ userLocalTime }: { userLocalTime: string }) => (
-  <View style={styles.unavailableContainer}>
-    <View style={styles.unavailableCard}>
-      <Ionicons
-        name="time"
-        size={48}
-        color={COLORS.purple}
-        style={styles.unavailableIcon}
-      />
-      <Text style={styles.unavailableTitle}>Newsletter Not Ready Yet</Text>
-      <Text style={styles.unavailableSubtitle}>
-        Your morning newsletter will be available at 8:30 AM
-      </Text>
-      <Text style={styles.unavailableTime}>
-        Current time: {userLocalTime}
-      </Text>
-      <View style={styles.unavailableFeatures}>
-        <Text style={styles.featureText}>✓ Friends' daily posts</Text>
-        <Text style={styles.featureText}>✓ Recent events nearby</Text>
-        <Text style={styles.featureText}>✓ Curated in your timezone</Text>
-      </View>
-    </View>
-  </View>
-);
-
-// ==========================================
 // DAILY POST COMPONENT
 // ==========================================
 
@@ -157,7 +79,7 @@ interface PostDisplayProps {
   friendName: string;
 }
 
-const DailyPostDisplay: React.FC<PostDisplayProps> = ({ post, friendName }) => {
+const DailyPostDisplay = ({ post, friendName }: PostDisplayProps) => {
   const [showImage, setShowImage] = useState(!!post.image_url);
 
   return (
@@ -166,7 +88,7 @@ const DailyPostDisplay: React.FC<PostDisplayProps> = ({ post, friendName }) => {
 
       {post.image_url && (
         <Pressable
-          onPress={() => setShowImage(!showImage)}
+          onPress={() => setShowImage((current) => !current)}
           style={styles.postImageWrapper}
           accessibilityRole="button"
           accessibilityHint={`Toggle between image and caption for ${friendName}'s post`}
@@ -229,7 +151,7 @@ interface EventCardProps {
   event: EventData;
 }
 
-const EventCard: React.FC<EventCardProps> = ({ event }) => {
+const EventCard = ({ event }: EventCardProps) => {
   const startTime = new Date(event.start_time).toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit',
@@ -264,12 +186,16 @@ const EventCard: React.FC<EventCardProps> = ({ event }) => {
         )}
 
         <View style={styles.eventDetails}>
-          <View style={styles.eventDetail}>
-            <Ionicons name="location" size={14} color={COLORS.blue} />
-            <Text style={styles.eventDetailText}>
-              {event.location_name || `${event.location_lat.toFixed(2)}, ${event.location_lon.toFixed(2)}`}
-            </Text>
-          </View>
+          {(event.location_name != null || (event.location_lat != null && event.location_lon != null)) && (
+            <View style={styles.eventDetail}>
+              <Ionicons name="location" size={14} color={COLORS.blue} />
+              <Text style={styles.eventDetailText}>
+                {event.location_name != null
+                  ? event.location_name
+                  : `${event.location_lat!.toFixed(2)}, ${event.location_lon!.toFixed(2)}`}
+              </Text>
+            </View>
+          )}
 
           <View style={styles.eventDetail}>
             <Ionicons name="time" size={14} color={COLORS.blue} />
@@ -298,7 +224,7 @@ interface FriendSectionProps {
   friend: FriendNewsletterData;
 }
 
-const FriendSection: React.FC<FriendSectionProps> = ({ friend }) => {
+const FriendSection = memo(({ friend }: FriendSectionProps) => {
   const hasContent = friend.daily_post || friend.events.length > 0;
 
   if (!hasContent) {
@@ -343,7 +269,8 @@ const FriendSection: React.FC<FriendSectionProps> = ({ friend }) => {
       <View style={styles.friendDivider} />
     </View>
   );
-};
+});
+FriendSection.displayName = 'FriendSection';
 
 // ==========================================
 // EMPTY STATE COMPONENT
@@ -352,11 +279,10 @@ const FriendSection: React.FC<FriendSectionProps> = ({ friend }) => {
 const EmptyState = () => (
   <View style={styles.emptyStateContainer}>
     <Ionicons name="newspaper" size={64} color={COLORS.purple} />
-    <Text style={styles.emptyStateTitle}>No Stories Today</Text>
+    <Text style={styles.emptyStateTitle}>Nothing from your circle today</Text>
     <Text style={styles.emptyStateText}>
-      Your friends haven't posted or created events in the last 24 hours.
+      No friend activity in the past 24 hours. Check back after 8:30 AM for a fresh newsletter.
     </Text>
-    <Text style={styles.emptyStateText}>Check back later!</Text>
   </View>
 );
 
@@ -366,51 +292,42 @@ const EmptyState = () => (
 
 export default function Newsletter() {
   const { user } = useAuth();
+  const navigation = useNavigation<any>();
+  const route = useRoute<RouteProp<Record<string, { newsletterId?: string; refreshNonce?: number }>, string>>();
   const [newsletter, setNewsletter] = useState<MorningNewsletterPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
+  const activeNewsletterIdRef = useRef<string | null>(null);
+  const activeModeRef = useRef<'latest' | 'snapshot'>('latest');
 
-  const userId = (user as any)?.userId || (user as any)?.sub || '999';
+  const userId = (user as any)?.user_id || (user as any)?.userId || (user as any)?.sub || '';
   const authToken = (user as any)?.token || (user as any)?.idToken;
 
-  // Fetch newsletter data
-  const fetchNewsletter = useCallback(async () => {
-    if (!userId) return;
+  const hasNewsletter = newsletter !== null;
+
+  const applyNewsletter = useCallback((data: MorningNewsletterPayload, mode: 'latest' | 'snapshot') => {
+    activeModeRef.current = mode;
+    activeNewsletterIdRef.current = data.newsletter_id;
+    setNewsletter(data);
+    setError(null);
+  }, []);
+
+  const loadLatestNewsletter = useCallback(async () => {
+    if (!userId || !authToken) {
+      return;
+    }
+
+    setError(null);
+    if (hasNewsletter) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
 
     try {
-      setError(null);
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-
-      if (authToken) {
-        headers['Authorization'] = `Bearer ${authToken}`;
-      }
-
-      const response = await fetch(`${API_BASE_URL}/newsletter/daily?user_id=${userId}`, {
-        headers,
-      });
-
-      if (!response.ok) {
-        const data = await response.json();
-        if (data.error?.includes('8:30')) {
-          // Newsletter not yet available
-          if (!BYPASS_TIME_GATE) {
-            setUnavailable(true);
-            setNewsletter(null);
-            return;
-          }
-          // BYPASS_TIME_GATE is true, so ignore the time error and try to fetch anyway
-        } else {
-          throw new Error(data.error || 'Failed to fetch newsletter');
-        }
-      }
-
-      const data: MorningNewsletterPayload = await response.json();
-      setNewsletter(data);
-      setUnavailable(false);
+      const data = await loadPersistedNewsletter({ userId, authToken });
+      applyNewsletter(data, 'latest');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error occurred';
       setError(message);
@@ -419,23 +336,127 @@ export default function Newsletter() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [userId, authToken]);
+  }, [applyNewsletter, authToken, hasNewsletter, userId]);
 
-  // Load newsletter on focus
-  useFocusEffect(
-    useCallback(() => {
-      setLoading(true);
-      fetchNewsletter();
-    }, [fetchNewsletter])
+  const loadNewsletterSnapshot = useCallback(
+    async (newsletterId: string, forceRefresh = false) => {
+      if (!userId || !authToken) {
+        return;
+      }
+
+      setError(null);
+      if (hasNewsletter) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
+      try {
+        const data = await fetchNewsletterSnapshot({
+          userId,
+          authToken,
+          newsletterId,
+          forceRefresh,
+        });
+        applyNewsletter(data, 'snapshot');
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unknown error occurred';
+        setError(message);
+        console.error('Newsletter snapshot fetch error:', err);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [applyNewsletter, authToken, hasNewsletter, userId],
   );
 
-  // Handle refresh
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    fetchNewsletter();
-  }, [fetchNewsletter]);
+  useEffect(() => {
+    const refreshNonce = route.params?.refreshNonce;
+    if (!refreshNonce) {
+      return;
+    }
 
-  // Loading state
+    const newsletterId = typeof route.params?.newsletterId === 'string'
+      ? route.params.newsletterId.trim()
+      : '';
+
+    const shouldForceRefresh =
+      activeModeRef.current === 'snapshot' && !!newsletterId && activeNewsletterIdRef.current === newsletterId;
+
+    (async () => {
+      try {
+        if (newsletterId) {
+          await loadNewsletterSnapshot(newsletterId, shouldForceRefresh);
+        } else {
+          await loadLatestNewsletter();
+        }
+      } finally {
+        navigation.setParams({ newsletterId: undefined, refreshNonce: undefined });
+      }
+    })();
+  }, [loadLatestNewsletter, loadNewsletterSnapshot, navigation, route.params?.newsletterId, route.params?.refreshNonce]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (route.params?.refreshNonce) {
+        return;
+      }
+
+      if (!newsletter || activeModeRef.current === 'latest') {
+        void loadLatestNewsletter();
+      }
+    }, [loadLatestNewsletter, newsletter, route.params?.refreshNonce])
+  );
+
+  const onRefresh = useCallback(() => {
+    if (activeModeRef.current === 'snapshot' && activeNewsletterIdRef.current) {
+      void loadNewsletterSnapshot(activeNewsletterIdRef.current, true);
+      return;
+    }
+
+    void loadLatestNewsletter();
+  }, [loadLatestNewsletter, loadNewsletterSnapshot]);
+
+  const visibleFriends = newsletter?.friends_data.filter((friend) => friend.daily_post || friend.events.length > 0) ?? [];
+
+  const isEmptySnapshot = newsletter !== null && newsletter.newsletter_id === '';
+
+  const renderFriend = useCallback(({ item }: ListRenderItemInfo<FriendNewsletterData>) => {
+    return <FriendSection friend={item} />;
+  }, []);
+
+  const keyExtractor = useCallback((item: FriendNewsletterData) => item.friend_id, []);
+
+  const listHeader = newsletter && !isEmptySnapshot ? (
+    <>
+      <NewsletterHeader date={newsletter.date} localTime={newsletter.user_local_time} />
+
+      <View style={styles.metadataBar}>
+        <View style={styles.metadataItem}>
+          <Ionicons name="people" size={16} color={COLORS.blue} />
+          <Text style={styles.metadataText}>{newsletter.metadata.total_friends_featured} friends</Text>
+        </View>
+        <View style={styles.metadataDivider} />
+        <View style={styles.metadataItem}>
+          <Ionicons name="document" size={16} color={COLORS.blue} />
+          <Text style={styles.metadataText}>{newsletter.metadata.total_posts} posts</Text>
+        </View>
+        <View style={styles.metadataDivider} />
+        <View style={styles.metadataItem}>
+          <Ionicons name="calendar" size={16} color={COLORS.blue} />
+          <Text style={styles.metadataText}>{newsletter.metadata.total_events} events</Text>
+        </View>
+      </View>
+    </>
+  ) : null;
+
+  const listFooter = newsletter ? (
+    <View style={styles.footer}>
+      <Text style={styles.footerText}>That&apos;s all for today. See you tomorrow morning!</Text>
+    </View>
+  ) : null;
+
   if (loading && !newsletter) {
     return (
       <View style={styles.container}>
@@ -444,19 +465,6 @@ export default function Newsletter() {
     );
   }
 
-  // Unavailable state (before 8:30 AM)
-  if (unavailable) {
-    return (
-      <ScrollView
-        style={styles.container}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-      >
-        <NewsletterUnavailable userLocalTime="Loading..." />
-      </ScrollView>
-    );
-  }
-
-  // Error state
   if (error && !newsletter) {
     return (
       <View style={styles.container}>
@@ -472,62 +480,23 @@ export default function Newsletter() {
     );
   }
 
-  // Success state
   return (
-    <ScrollView
+    <FlatList
       style={styles.container}
+      data={visibleFriends}
+      keyExtractor={keyExtractor}
+      renderItem={renderFriend}
+      ListHeaderComponent={listHeader}
+      ListEmptyComponent={newsletter ? <EmptyState /> : null}
+      ListFooterComponent={listFooter}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
       contentContainerStyle={styles.scrollContent}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-    >
-      {newsletter && (
-        <>
-          <NewsletterHeader
-            date={newsletter.date}
-            localTime={newsletter.user_local_time}
-          />
-
-          {/* Metadata Bar */}
-          <View style={styles.metadataBar}>
-            <View style={styles.metadataItem}>
-              <Ionicons name="people" size={16} color={COLORS.blue} />
-              <Text style={styles.metadataText}>
-                {newsletter.metadata.total_friends_featured} friends
-              </Text>
-            </View>
-            <View style={styles.metadataDivider} />
-            <View style={styles.metadataItem}>
-              <Ionicons name="document" size={16} color={COLORS.blue} />
-              <Text style={styles.metadataText}>
-                {newsletter.metadata.total_posts} posts
-              </Text>
-            </View>
-            <View style={styles.metadataDivider} />
-            <View style={styles.metadataItem}>
-              <Ionicons name="calendar" size={16} color={COLORS.blue} />
-              <Text style={styles.metadataText}>
-                {newsletter.metadata.total_events} events
-              </Text>
-            </View>
-          </View>
-
-          {/* Friends Content */}
-          {newsletter.friends_data.length > 0 ? (
-            newsletter.friends_data.map((friend) => (
-              <FriendSection key={friend.friend_id} friend={friend} />
-            ))
-          ) : (
-            <EmptyState />
-          )}
-
-          {/* Footer */}
-          <View style={styles.footer}>
-            <Text style={styles.footerText}>
-              That's all for today. See you tomorrow morning!
-            </Text>
-          </View>
-        </>
-      )}
-    </ScrollView>
+      initialNumToRender={4}
+      maxToRenderPerBatch={4}
+      windowSize={5}
+      removeClippedSubviews={Platform.OS === 'android'}
+    />
   );
 }
 

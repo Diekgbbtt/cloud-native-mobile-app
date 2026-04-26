@@ -37,6 +37,10 @@ _connections = _dynamodb.Table(_CONNECTIONS_TABLE)
 _notifications = _dynamodb.Table(_NOTIFICATIONS_TABLE)
 
 
+def _resolve_app_user_id(claims: dict) -> str:
+    return claims.get("sub", "")
+
+
 # ---------------------------------------------------------------------------
 # Handler
 # ---------------------------------------------------------------------------
@@ -57,7 +61,7 @@ def lambda_handler(event, context):
         .get("authorizer", {})
         .get("claims", {})
     )
-    user_id = claims.get("sub", "")
+    user_id = _resolve_app_user_id(claims)
 
     token = str(uuid.uuid4())
     ttl = int(time.time()) + 60

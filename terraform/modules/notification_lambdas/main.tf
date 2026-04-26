@@ -1,15 +1,33 @@
 # ──────────────────────────────────────────────
-# SQS queues
+# SQS queues + dead-letter queues
 # ──────────────────────────────────────────────
+
+resource "aws_sqs_queue" "newsletter_dlq" {
+  name                      = "newsletter-dlq"
+  message_retention_seconds = 1209600
+}
+
+resource "aws_sqs_queue" "events_notification_dlq" {
+  name                      = "events-notification-dlq"
+  message_retention_seconds = 1209600
+}
 
 resource "aws_sqs_queue" "newsletter" {
   name                      = "newsletter-queue"
   message_retention_seconds = 86400
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.newsletter_dlq.arn
+    maxReceiveCount     = 3
+  })
 }
 
 resource "aws_sqs_queue" "events_notification" {
   name                      = "events-notification-queue"
   message_retention_seconds = 86400
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.events_notification_dlq.arn
+    maxReceiveCount     = 3
+  })
 }
 
 # ──────────────────────────────────────────────
@@ -19,37 +37,37 @@ resource "aws_sqs_queue" "events_notification" {
 data "archive_file" "notification_query_lambda" {
   type        = "zip"
   source_dir  = "${path.module}/lambda/notification_query_lambda"
-  output_path = "/tmp/notification_query_lambda.zip"
+  output_path = "${path.module}/build/notification_query_lambda.zip"
 }
 
 data "archive_file" "device_token_lambda" {
   type        = "zip"
   source_dir  = "${path.module}/lambda/device_token_lambda"
-  output_path = "/tmp/device_token_lambda.zip"
+  output_path = "${path.module}/build/device_token_lambda.zip"
 }
 
 data "archive_file" "newsletter_scheduler" {
   type        = "zip"
   source_dir  = "${path.module}/lambda/newsletter_scheduler"
-  output_path = "/tmp/newsletter_scheduler.zip"
+  output_path = "${path.module}/build/newsletter_scheduler.zip"
 }
 
 data "archive_file" "newsletter_dispatcher" {
   type        = "zip"
   source_dir  = "${path.module}/lambda/newsletter_dispatcher"
-  output_path = "/tmp/newsletter_dispatcher.zip"
+  output_path = "${path.module}/build/newsletter_dispatcher.zip"
 }
 
 data "archive_file" "event_ping_dispatcher" {
   type        = "zip"
   source_dir  = "${path.module}/lambda/event_ping_dispatcher"
-  output_path = "/tmp/event_ping_dispatcher.zip"
+  output_path = "${path.module}/build/event_ping_dispatcher.zip"
 }
 
 data "archive_file" "push_receipt_checker" {
   type        = "zip"
   source_dir  = "${path.module}/lambda/push_receipt_checker"
-  output_path = "/tmp/push_receipt_checker.zip"
+  output_path = "${path.module}/build/push_receipt_checker.zip"
 }
 
 # ──────────────────────────────────────────────
@@ -84,6 +102,16 @@ resource "aws_iam_role_policy" "notification_query_lambda_inline" {
       {
         Effect   = "Allow"
         Action   = ["dynamodb:PutItem"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:Scan"]
         Resource = "*"
       },
       {
@@ -127,6 +155,16 @@ resource "aws_iam_role_policy" "device_token_lambda_inline" {
       Effect   = "Allow"
       Action   = ["dynamodb:PutItem"]
       Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:Scan"]
+        Resource = "*"
     }]
   })
 }
@@ -162,7 +200,7 @@ resource "aws_iam_role_policy" "newsletter_scheduler_inline" {
     Statement = [
       {
         Effect   = "Allow"
-        Action   = ["dynamodb:Query"]
+        Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:PutItem"]
         Resource = "*"
       },
       {
@@ -309,6 +347,41 @@ resource "aws_iam_role_policy" "push_receipt_checker_inline" {
 }
 
 # ──────────────────────────────────────────────
+# CloudWatch log groups (explicit, 7-day retention)
+# ──────────────────────────────────────────────
+
+
+# resource "aws_cloudwatch_log_group" "notification_query_lambda" {
+#   name              = "/aws/lambda/notification-query-lambda"
+#   retention_in_days = 7
+# }
+
+# resource "aws_cloudwatch_log_group" "device_token_lambda" {
+#  name              = "/aws/lambda/device-token-lambda"
+#  retention_in_days = 7
+# }
+
+# resource "aws_cloudwatch_log_group" "newsletter_scheduler" {
+#  name              = "/aws/lambda/newsletter-scheduler"
+#  retention_in_days = 7
+# }
+
+#resource "aws_cloudwatch_log_group" "newsletter_dispatcher" {
+#  name              = "/aws/lambda/newsletter-dispatcher"
+#  retention_in_days = 7
+# }
+
+#resource "aws_cloudwatch_log_group" "event_ping_dispatcher" {
+#  name              = "/aws/lambda/event-ping-dispatcher"
+#  retention_in_days = 7
+#}
+
+#resource "aws_cloudwatch_log_group" "push_receipt_checker" {
+#  name              = "/aws/lambda/push-receipt-checker"
+#  retention_in_days = 7
+#}"
+
+# ──────────────────────────────────────────────
 # Lambda functions
 # ──────────────────────────────────────────────
 
@@ -319,7 +392,8 @@ resource "aws_lambda_function" "notification_query_lambda" {
   role             = aws_iam_role.notification_query_lambda.arn
   filename         = data.archive_file.notification_query_lambda.output_path
   source_code_hash = data.archive_file.notification_query_lambda.output_base64sha256
-
+  timeout          = 10
+  memory_size      = 256
   environment {
     variables = {
       CONNECTIONS_TABLE     = var.connections_table
@@ -340,7 +414,8 @@ resource "aws_lambda_function" "device_token_lambda" {
   role             = aws_iam_role.device_token_lambda.arn
   filename         = data.archive_file.device_token_lambda.output_path
   source_code_hash = data.archive_file.device_token_lambda.output_base64sha256
-
+  timeout          = 10
+  memory_size      = 256
   environment {
     variables = {
       USERS_TABLE           = var.users_table
@@ -359,7 +434,8 @@ resource "aws_lambda_function" "newsletter_scheduler" {
   role             = aws_iam_role.newsletter_scheduler.arn
   filename         = data.archive_file.newsletter_scheduler.output_path
   source_code_hash = data.archive_file.newsletter_scheduler.output_base64sha256
-
+  timeout          = 120
+  memory_size      = 512
   environment {
     variables = {
       DYNAMODB_ENDPOINT     = var.dynamodb_endpoint
@@ -368,7 +444,10 @@ resource "aws_lambda_function" "newsletter_scheduler" {
       AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
       AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
       USERS_TABLE           = var.users_table
+      SOCIAL_GRAPH_TABLE    = var.social_graph_table
+      DAILY_POSTS_TABLE     = var.daily_posts_table
       EVENTS_TABLE          = var.events_table
+      NEWSLETTERS_TABLE     = var.newsletters_table
       NEWSLETTER_QUEUE_URL  = aws_sqs_queue.newsletter.url
     }
   }
@@ -381,7 +460,8 @@ resource "aws_lambda_function" "newsletter_dispatcher" {
   role             = aws_iam_role.newsletter_dispatcher.arn
   filename         = data.archive_file.newsletter_dispatcher.output_path
   source_code_hash = data.archive_file.newsletter_dispatcher.output_base64sha256
-
+  timeout          = 60
+  memory_size      = 256
   environment {
     variables = {
       DYNAMODB_ENDPOINT       = var.dynamodb_endpoint
@@ -405,7 +485,8 @@ resource "aws_lambda_function" "event_ping_dispatcher" {
   role             = aws_iam_role.event_ping_dispatcher.arn
   filename         = data.archive_file.event_ping_dispatcher.output_path
   source_code_hash = data.archive_file.event_ping_dispatcher.output_base64sha256
-
+  timeout          = 30
+  memory_size      = 256
   environment {
     variables = {
       DYNAMODB_ENDPOINT       = var.dynamodb_endpoint
@@ -428,7 +509,8 @@ resource "aws_lambda_function" "push_receipt_checker" {
   role             = aws_iam_role.push_receipt_checker.arn
   filename         = data.archive_file.push_receipt_checker.output_path
   source_code_hash = data.archive_file.push_receipt_checker.output_base64sha256
-
+  timeout          = 60
+  memory_size      = 256
   environment {
     variables = {
       DYNAMODB_ENDPOINT     = var.dynamodb_endpoint

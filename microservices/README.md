@@ -12,7 +12,7 @@ Each microservice is a FastAPI app running as its own ECS Fargate task inside Lo
 |---|---|---|
 | `user` | 3001 | Registration, profile, search, presigned S3 upload URL |
 | `feed` | 3002 | Main feed, search, like, comment |
-| `newsletter` | 3003 | Daily newsletter, friend selection, settings |
+| `newsletter` | 3003 | Read-only newsletter snapshots (`/latest`, `/fetch`) |
 | `event` | 3004 | Create event (FRIEND_CIRCLE / CLOSE_CIRCLE / GLOBAL_BUBBLE visibility), event details, RSVP, participant list, media upload URL |
 | `chat` | 3005 | Send message, chat history |
 | `dailypost` | 3006 | Create daily post, fetch feed of delivered posts, share posts, media upload URL |
@@ -61,6 +61,9 @@ pytest test_google_auth_lambda.py test_user_service.py -q
 pytest test_user_service.py
 pytest test_chat_service.py
 
+# Run the newsletter snapshot API tests
+pytest test_newsletter_service.py -v
+
 # Run a single test
 pytest test_user_service.py::TestRegister::test_register_success -v
 ```
@@ -71,7 +74,7 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 |---|---|
 | `test_user_service.py` | user |
 | `test_feed_service.py` | feed |
-| `test_newsletter_service.py` | newsletter |
+| `test_newsletter_service.py` | newsletter snapshot API |
 | `test_event_service.py` | event |
 | `test_chat_service.py` | chat |
 | `test_dailypost_service.py` | dailypost |
@@ -86,6 +89,37 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_push_receipt_checker.py` | Push receipt checker Lambda (`terraform/modules/notification_lambdas/lambda/push_receipt_checker/handler.py`) |
 
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
+
+`aws_mocks` now also creates the `Newsletters` table and standardizes the Events GSI name to `CreatedByTimeIndex` (`created_by` hash key, `start_time` range key) so the newsletter snapshot and event tests use the same schema the services expect.
+
+---
+
+#### Newsletter snapshot API tests (`test_newsletter_service.py`)
+
+`test_newsletter_service.py` tests the FastAPI `newsletter` service (port 3003) via an in-process `TestClient`.
+
+Run only these tests:
+
+```bash
+pytest test_newsletter_service.py -v
+```
+
+**Behaviour contracts established by the tests:**
+
+`GET /newsletter/latest?user_id=<id>`
+- When at least one snapshot exists for the user, returns HTTP 200 with the most-recent `NewsletterPayload` (sorted descending by `SK`).
+- `items` and `friends_data` are identical lists; `Decimal` values are converted to Python `int`/`float`.
+- **When no snapshot exists, returns HTTP 200 with an empty payload** — `newsletter_id=""`, `items=[]`, `friends_data=[]`, `metadata` with all counts zero, `date` set to today (UTC), `generated_at_utc` and `user_local_time` set to the current server time, and `user_id` echoed from the query parameter. No 404 is raised.
+
+`GET /newsletter/fetch?user_id=<id>&newsletter_id=<id>`
+- Returns HTTP 200 with the identified snapshot when it exists and the `user_id` matches the owner encoded in `newsletter_id` (`NEWSLETTER#{owner_id}#{date}`).
+- Returns HTTP 403 when `user_id` does not match the encoded owner.
+- Returns HTTP 404 when the `newsletter_id` format is invalid or no matching record exists (404 behaviour is preserved for `/fetch`; only `/latest` was changed).
+- Returns HTTP 404 for malformed `newsletter_id` strings that do not start with `NEWSLETTER#` or do not contain a valid date segment.
+
+`GET /newsletter/daily` — removed; returns HTTP 404 (route does not exist).
+
+---
 
 #### Google Auth Lambda tests
 
@@ -135,19 +169,23 @@ pytest test_google_auth_lambda.py -v
 - The optional registration fields round-trip correctly.
 - All existing registration tests continue to pass (backward-compatible defaults).
 
-#### Event service create-event tests (`test_event_service.py` — `TestCreateEvent`)
+#### Event service ping tests (`test_event_service.py` — `TestPingCreate`)
 
 `POST /event/global` creates an event and publishes an SQS notification after a successful DynamoDB write. SPONTANEOUS events trigger push notifications; LONG_PLAN events do not.
+`POST /event/ping` is the active event creation endpoint. It generates a UUID `event_id` server-side, persists the event, and publishes a notification to SQS.
 
-**Request body fields:**
+**Request body fields (`PingCreateRequest`):**
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `event_id` | `str` | yes | Unique event identifier |
 | `visibility` | `str` | no | `"FRIEND_CIRCLE"` (default), `"CLOSE_CIRCLE"`, or `"GLOBAL_BUBBLE"` |
+| `user_id` | `str` | yes | ID of the user creating the event; stored as `created_by` in DynamoDB |
+| `title` | `str` | yes | Maximum 50 characters |
+| `description` | `str \| null` | no | Maximum 50 words |
+| `location` | `str` | yes | Human-readable location string |
 | `start_time` | `str` | yes | ISO 8601 timestamp |
-| `creator_user_id` | `str` | yes | ID of the user creating the event; stored as `creator_id` in DynamoDB |
-| `cover_image_url` | `str \| null` | no | Public URL or `s3://` URI (normalized to HTTP on write) |
+| `event_type` | `str` | yes | `"SPONTANEOUS"` or `"LONG_PLAN"` |
 
 **Visibility behaviour:**
 - `FRIEND_CIRCLE` — visible to all friends of the creator.
@@ -159,12 +197,18 @@ pytest test_google_auth_lambda.py -v
 - `creator_id` is persisted on the DynamoDB item (`PK=EVENT#{event_id}`, `SK=METADATA`) and returned in the response.
 - After a successful PutItem for SPONTANEOUS events, a JSON message `{"event_id": ..., "creator_user_id": ...}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`.
 - LONG_PLAN events are stored but no SQS message is sent (no push notification).
+- `user_id`, `title`, `location`, `start_time`, and `event_type` are required; omitting any yields HTTP 422.
+- Title > 50 characters returns HTTP 400; description > 50 words returns HTTP 400.
+- A UUID `event_id` is generated server-side and returned in the response alongside `PK=EVENT#{event_id}` and `SK=METADATA`.
+- `created_by` in the DynamoDB item equals `req.user_id` (not a missing field).
+- After a successful PutItem, a JSON message `{"event_id": <generated_uuid>, "creator_user_id": <req.user_id>}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`. The `event_id` in the SQS message matches the value returned in the HTTP response.
 - SQS publish failures are caught and logged; the HTTP response is always 200 when DynamoDB write succeeds.
 - No `INVITE#` records are created — invitation management has been removed.
 
-**conftest.py additions:**
-- `SQS_ENDPOINT` is cleared from environment (same pattern as `DYNAMODB_ENDPOINT`).
-- `aws_mocks` fixture now creates: `Events` table with `CreatorTimeIndex` GSI (hash=`creator_id`, range=`start_time`) and `EventScopeStartIndex` GSI; `Users` table with `SKIndex` GSI; `Connections` table with `UserConnectionsIndex` GSI; `Notifications` plain table; SQS queues `newsletter-queue` and `events-notification-queue` with their URLs injected into `EVENTS_NOTIFICATION_QUEUE_URL` and `NEWSLETTER_QUEUE_URL`.
+**Bug fixed (2026-04-26):** The SQS publish previously referenced `req.event_id` and `req.creator_user_id`, which are not fields on `PingCreateRequest`. This caused a silent `AttributeError` on every call, meaning no event notifications were ever dispatched. The fix changes the message body to use the locally-generated `event_id` variable and `req.user_id`.
+
+**conftest.py setup:**
+- `aws_mocks` fixture creates the `Events` table with `CreatedByTimeIndex` GSI (hash=`created_by`, range=`start_time`) and `EventScopeStartIndex` GSI; `Users` table with `SKIndex` GSI; SQS queues `newsletter-queue` and `events-notification-queue` with their URLs injected into `EVENTS_NOTIFICATION_QUEUE_URL` and `NEWSLETTER_QUEUE_URL`.
 
 ---
 
@@ -311,15 +355,15 @@ pytest test_newsletter_dispatcher.py -v
 
 - An empty queue returns `{"statusCode": 200}` immediately (no-op).
 - The queue is fully drained in a loop: `receive_message` is called repeatedly until `Messages` is `[]`.
-- For each message, the body is parsed as JSON. `user_id` and `newsletter_items` are expected fields.
+- For each message, the body is parsed as JSON. `user_id` and `newsletter_id` are expected fields.
 - **WebSocket delivery**: `Connections` table is queried via `UserConnectionsIndex` GSI (`SK=USER#{user_id}`, `FilterExpression status=ACTIVE`). If at least one active connection exists, `_post_to_connection` is called with the first connection ID.
 - **Expo push fallback**: If no active WebSocket connection is found, the `Users` table is checked for `PK=USER#{user_id}`, `SK=DEVICE_TOKEN#ios`. If an Expo token is found, a push is sent; the returned ticket ID is stored as `receipt_id`.
 - A `GoneException` (410) from `_post_to_connection` is swallowed gracefully — does not abort dispatch.
 - If `_send_push` raises any exception, the error is silently caught; the notification is still written without `receipt_id`.
-- A Notification record is always written regardless of delivery outcome: `PK=USER#{user_id}`, `SK=NOTIF#{ts_ms}`, `type=NEWSLETTER`, `reference_id=NEWSLETTER#{ts_ms}`. `receipt_id` and `delivery_verified=False` are added only when a push ticket was obtained.
+- A Notification record is always written regardless of delivery outcome: `PK=USER#{user_id}`, `SK=NOTIF#{ts_ms}`, `type=NEWSLETTER`, `reference_id=newsletter_id`. `receipt_id` and `delivery_verified=False` are added only when a push ticket was obtained.
 - A malformed JSON body is silently skipped but the message is still deleted from the queue.
 - A message with a missing `user_id` key is silently skipped; remaining messages in the same batch continue to be processed.
-- An empty `newsletter_items` list is valid; the notification record is still written.
+- Missing `newsletter_id` or `user_id` values are skipped safely and still deleted from the queue.
 - Per-message exceptions must not abort processing of subsequent messages in the batch.
 - The handler always returns `{"statusCode": 200}`.
 
@@ -360,14 +404,16 @@ pytest test_newsletter_scheduler.py -v
 
 **Behaviour contracts established by the tests:**
 
-- All items with `SK="NEWSLETTER_SELECTION"` are fetched from the Users table via the `SKIndex` GSI.
-- For each subscribed user, the `friends` list is read and the Events table is queried via `CreatorTimeIndex` GSI for each friend's events with `start_time` between `now - 24h` and `now`.
-- If a `NEWSLETTER_SELECTION` item exists but has no `friends` key, it is treated as an empty list (no crash, no message).
-- If a user's friends list is empty, no SQS message is sent.
-- If all friend events fall outside the 24-hour look-back window (too old or in the future), no SQS message is sent.
-- If at least one friend has a recent event, exactly one SQS message is sent to `NEWSLETTER_QUEUE_URL` per subscribed user.
-- Events from multiple friends are aggregated into a single message per user (one message, many items).
-- Multiple subscribed users each receive their own independent SQS message.
-- The `user_id` field in the SQS payload is the raw user ID — the `USER#` prefix is stripped.
-- The SQS message body is valid JSON with shape `{"user_id": str, "newsletter_items": list}`.
+- All users are enumerated from the Users table via the `SKIndex` GSI and `SK="PROFILE"`.
+- Accepted friendships are resolved from `SocialGraph` items with `status="FRIENDS"`.
+- For each friend, the scheduler queries `DailyPosts` for the latest 24-hour post and `Events` via `CreatedByTimeIndex` for recent events.
+- **Event selection is by `created_at`, not `start_time`**: `_recent_events()` queries the `CreatedByTimeIndex` GSI by `created_by` only (no range key filter on `start_time`) and applies a `FilterExpression` on the `created_at` attribute. Consequently:
+  - An event whose `start_time` is outside the 24h window but `created_at` is inside the window IS included.
+  - An event whose `start_time` is inside the 24h window but `created_at` is outside the window is NOT included.
+  - Events with a missing or empty-string `created_at` are excluded (the `FilterExpression` on `created_at` naturally excludes them via DynamoDB's `between` semantics).
+- The `_seed_event` test helper accepts an optional `created_at` keyword argument so tests can set `start_time` and `created_at` independently to verify the correct filter.
+- If a user has no recent friend activity, no snapshot is persisted and no queue message is sent.
+- If at least one friend has activity, exactly one snapshot is written to `Newsletters` and one SQS message is sent to `NEWSLETTER_QUEUE_URL` per user.
+- The persisted snapshot stores `newsletter_id`, `items`, `friends_data`, `metadata`, and `expires_at`.
+- The SQS message body is valid JSON with shape `{"user_id": str, "newsletter_id": str}`.
 - The handler always returns `{"statusCode": 200}`.

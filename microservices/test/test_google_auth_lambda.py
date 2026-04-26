@@ -51,6 +51,13 @@ def _b64url(data: dict) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
+def _decode_jwt_payload(token: str) -> dict:
+    """Decode a JWT payload without verifying its signature."""
+    payload_part = token.split(".")[1]
+    padded = payload_part + "=" * ((4 - len(payload_part) % 4) % 4)
+    return json.loads(base64.urlsafe_b64decode(padded.encode()))
+
+
 def make_google_jwt(
     *,
     iss: str = "https://accounts.google.com",
@@ -180,29 +187,35 @@ class TestNewUserCreation:
 
     def test_new_user_creates_dynamodb_profile(self, handler):
         token = make_google_jwt(sub="sub-profile-test", email="profile@example.com")
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        body = json.loads(resp["body"])
+        cognito_sub = _decode_jwt_payload(body["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         table = db.Table("Users")
-        item = table.get_item(Key={"PK": "USER#sub-profile-test", "SK": "PROFILE"}).get("Item")
+        item = table.get_item(Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}).get("Item")
         assert item is not None
         assert item["email"] == "profile@example.com"
         assert item["auth_provider"] == "google"
         assert item["google_sub"] == "sub-profile-test"
+        assert item["user_id"] == cognito_sub
 
-    def test_new_user_profile_pk_uses_google_sub(self, handler):
+    def test_new_user_profile_pk_uses_cognito_sub(self, handler):
         token = make_google_jwt(sub="unique-sub-42", email="sub42@example.com")
         resp = handler.lambda_handler(_auth_event(token), {})
         body = json.loads(resp["body"])
-        assert body["user_id"] == "unique-sub-42"
+        cognito_sub = _decode_jwt_payload(body["IdToken"])["sub"]
+        assert body["user_id"] == cognito_sub
 
     def test_new_user_username_defaults_to_email_prefix_when_name_absent(self, handler):
         token = make_google_jwt(sub="no-name-sub", email="janedoe@example.com", name="")
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        body = json.loads(resp["body"])
+        cognito_sub = _decode_jwt_payload(body["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#no-name-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item["username"] == "janedoe"
 
@@ -214,11 +227,13 @@ class TestNewUserCreation:
         token = make_google_jwt(
             sub="pic-sub", email="pic@example.com", picture="https://pic.example.com/avatar.jpg"
         )
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        body = json.loads(resp["body"])
+        cognito_sub = _decode_jwt_payload(body["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#pic-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert "profile_picture_url" not in item
 
@@ -227,32 +242,39 @@ class TestExistingUserLogin:
     def test_existing_user_returns_200(self, handler):
         token = make_google_jwt(sub="existing-sub", email="existing@example.com")
         # First call creates the user
-        handler.lambda_handler(_auth_event(token), {})
+        first_resp = handler.lambda_handler(_auth_event(token), {})
+        first_body = json.loads(first_resp["body"])
+        cognito_sub = _decode_jwt_payload(first_body["IdToken"])["sub"]
         # Second call is the existing-user path
         resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
+        assert json.loads(resp["body"])["user_id"] == cognito_sub
 
     def test_existing_user_does_not_duplicate_dynamodb_profile(self, handler):
         token = make_google_jwt(sub="dup-sub", email="dup@example.com")
-        handler.lambda_handler(_auth_event(token), {})
+        first_resp = handler.lambda_handler(_auth_event(token), {})
+        first_body = json.loads(first_resp["body"])
+        cognito_sub = _decode_jwt_payload(first_body["IdToken"])["sub"]
         handler.lambda_handler(_auth_event(token), {})
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         # Scan to count items with this PK
         items = db.Table("Users").scan(
             FilterExpression="PK = :pk",
-            ExpressionAttributeValues={":pk": "USER#dup-sub"},
+            ExpressionAttributeValues={":pk": f"USER#{cognito_sub}"},
         )["Items"]
         assert len(items) == 1
 
     def test_existing_user_returns_cognito_tokens(self, handler):
         token = make_google_jwt(sub="repeat-sub", email="repeat@example.com")
-        handler.lambda_handler(_auth_event(token), {})
+        first_resp = handler.lambda_handler(_auth_event(token), {})
+        first_body = json.loads(first_resp["body"])
+        cognito_sub = _decode_jwt_payload(first_body["IdToken"])["sub"]
         resp = handler.lambda_handler(_auth_event(token), {})
         body = json.loads(resp["body"])
         assert "AccessToken" in body
         assert "IdToken" in body
-        assert body["user_id"] == "repeat-sub"
+        assert body["user_id"] == cognito_sub
 
     def test_auth_request_with_id_token_only_is_accepted(self, handler):
         token = make_google_jwt(sub="missing-access-token", email="missing@example.com")
@@ -495,11 +517,13 @@ class TestNewUserProfileFields:
             given_name="Alice",
             family_name="Smith",
         )
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        body = json.loads(resp["body"])
+        cognito_sub = _decode_jwt_payload(body["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#fn-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item is not None
         assert item["first_name"] == "Alice"
@@ -521,11 +545,13 @@ class TestNewUserProfileFields:
             # deliberately omit given_name and family_name
         }
         token = f"{_b64url(header)}.{_b64url(payload_dict)}.fakesig"
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        body = json.loads(resp["body"])
+        cognito_sub = _decode_jwt_payload(body["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#no-names-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item is not None
         assert item["first_name"] == ""
@@ -542,11 +568,12 @@ class TestLocationFromRequestBody:
             "location_lat": "37.7749",
             "location_lon": "-122.4194",
         }
-        handler.lambda_handler(_make_event(body), {})
+        resp = handler.lambda_handler(_make_event(body), {})
+        cognito_sub = _decode_jwt_payload(json.loads(resp["body"])["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#loc-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item is not None
         assert item["location_lat"] == Decimal("37.7749")
@@ -556,11 +583,12 @@ class TestLocationFromRequestBody:
         """When location_lat/location_lon are absent from the POST body, they default to Decimal('0')."""
         from decimal import Decimal
         token = make_google_jwt(sub="noloc-sub", email="nolocation@example.com")
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        cognito_sub = _decode_jwt_payload(json.loads(resp["body"])["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#noloc-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item is not None
         assert item["location_lat"] == Decimal("0")
@@ -632,11 +660,12 @@ class TestDisabledStub:
     def test_new_stub_has_status_disabled(self, handler):
         """After first sign-in the DynamoDB item's status field must equal 'DISABLED'."""
         token = make_google_jwt(sub="stub-disabled-sub", email="stubdisabled@example.com")
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        cognito_sub = _decode_jwt_payload(json.loads(resp["body"])["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#stub-disabled-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item is not None
         assert item.get("status") == "DISABLED"
@@ -645,12 +674,13 @@ class TestDisabledStub:
         """After first sign-in the DynamoDB item must contain a numeric ttl ~= now+3600."""
         before = int(time.time())
         token = make_google_jwt(sub="stub-ttl-sub", email="stubttl@example.com")
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        cognito_sub = _decode_jwt_payload(json.loads(resp["body"])["IdToken"])["sub"]
         after = int(time.time())
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#stub-ttl-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item is not None
         ttl = item.get("ttl")
@@ -667,11 +697,12 @@ class TestDisabledStub:
             email="stubnopic@example.com",
             picture="https://google.example.com/photo.jpg",
         )
-        handler.lambda_handler(_auth_event(token), {})
+        resp = handler.lambda_handler(_auth_event(token), {})
+        cognito_sub = _decode_jwt_payload(json.loads(resp["body"])["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item = db.Table("Users").get_item(
-            Key={"PK": "USER#stub-nopic-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item is not None
         assert "profile_picture_url" not in item, (
@@ -682,7 +713,8 @@ class TestDisabledStub:
         """When a DISABLED stub already exists the handler must return is_new_user=True."""
         token = make_google_jwt(sub="stub-isnew-sub", email="stubisnew@example.com")
         # First call — creates the DISABLED stub
-        handler.lambda_handler(_auth_event(token), {})
+        first_resp = handler.lambda_handler(_auth_event(token), {})
+        cognito_sub = _decode_jwt_payload(json.loads(first_resp["body"])["IdToken"])["sub"]
         # Second call — DISABLED stub exists; user has not completed onboarding
         resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 200
@@ -699,11 +731,12 @@ class TestDisabledStub:
         """
         token = make_google_jwt(sub="stub-noover-sub", email="stubnoover@example.com")
         # First call — creates stub; capture the original ttl
-        handler.lambda_handler(_auth_event(token), {})
+        first_resp = handler.lambda_handler(_auth_event(token), {})
+        cognito_sub = _decode_jwt_payload(json.loads(first_resp["body"])["IdToken"])["sub"]
 
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         item_first = db.Table("Users").get_item(
-            Key={"PK": "USER#stub-noover-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item_first is not None
         original_ttl = int(item_first["ttl"])
@@ -715,7 +748,7 @@ class TestDisabledStub:
         handler.lambda_handler(_auth_event(token), {})
 
         item_second = db.Table("Users").get_item(
-            Key={"PK": "USER#stub-noover-sub", "SK": "PROFILE"}
+            Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item_second is not None
         assert int(item_second["ttl"]) == original_ttl, (

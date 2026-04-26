@@ -53,16 +53,12 @@ locals {
     newsletter = {
       path = "newsletter"
       endpoints = {
-        daily = {
-          path    = "daily"
+        latest = {
+          path    = "latest"
           methods = ["GET"]
         }
-        select_friends = {
-          path    = "select-friends"
-          methods = ["POST"]
-        }
-        settings = {
-          path    = "settings"
+        fetch = {
+          path    = "fetch"
           methods = ["GET"]
         }
       }

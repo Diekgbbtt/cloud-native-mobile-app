@@ -37,9 +37,9 @@ The following dependencies are required for this feature and must be satisfied a
 
 | Dependency | Description | Owner |
 |---|---|---|
-| `creator_user_id` in `POST /event/create` | Request model must be extended; stored in Events table; published in SQS message | event microservice |
-| `CreatorTimeIndex` GSI on Events table | Enables newsletter_scheduler to query events by creator and time range | dynamodb module |
-| `SKIndex` GSI on Users table | Enables newsletter_scheduler to query all `NEWSLETTER_SELECTION` items without scan | dynamodb module |
+| `created_by` in `POST /event/ping` | Request model must be extended; stored in Events table; published in SQS message | event microservice |
+| `CreatedByTimeIndex` GSI on Events table | Enables newsletter_scheduler to query events by `created_by` within a 24 h window | dynamodb module |
+| `SKIndex` GSI on Users table | Enables newsletter_scheduler to enumerate all users by querying `SK = "PROFILE"` without a full table scan | dynamodb module |
 | Connections DynamoDB table | New table for WebSocket session registry | dynamodb module |
 | `DEVICE_TOKEN#{platform}` item pattern in Users table | Stores Expo push token per user per platform | device_token_lambda |
 | `receipt_id` attribute in Notifications table | Enables push_receipt_checker to verify Expo delivery tickets | notification_lambdas module |
@@ -159,7 +159,7 @@ Each Lambda has one clearly bounded responsibility. No Lambda owns two flows.
 | `notification_query_lambda` | `GET /bff/load` and `GET /notification/list` (REST, Cognito) | Issues WS session token; writes PENDING Connections record; queries Notifications table on load | `Connections:PutItem`, `Notifications:Query` |
 | `device_token_lambda` | `POST /user/device-token` (REST, Cognito) | Stores or updates Expo push token per user per platform | `Users:PutItem` |
 | `ws_connect_handler` | `$connect`, `$disconnect`, `$default` (WebSocket) | Two-phase Connections record lifecycle; heartbeat TTL extension; stale record cleanup on 410 | `Connections:PutItem`, `Connections:DeleteItem`, `Connections:UpdateItem` |
-| `newsletter_scheduler` | EventBridge 8:25am | Queries NEWSLETTER_SELECTION users; fetches their friends' events in past-day window; pushes newsletter items to SQS | `Users:Query(SKIndex)`, `SocialGraph:Query`, `Events:Query(CreatorTimeIndex)`, `newsletter-queue:SendMessage` |
+| `newsletter_scheduler` | EventBridge 8:25am | Enumerates all users via SKIndex (SK=PROFILE); fetches friends' posts and events in past-24 h window; pushes `{user_id, newsletter_id}` to SQS | `Users:Query(SKIndex)`, `SocialGraph:Query`, `Events:Query(CreatedByTimeIndex)`, `newsletter-queue:SendMessage` |
 | `newsletter_dispatcher` | EventBridge 8:30am | Drains newsletter-queue; for each item resolves target user's connections or push token; dispatches via WebSocket or Expo Push; writes Notification record | `newsletter-queue:Receive/Delete`, `Connections:Query(UserConnectionsIndex)`, `Users:GetItem`, `Notifications:PutItem`, `execute-api:ManageConnections` |
 | `event_ping_dispatcher` | SQS event source (`events-notification-queue`) | Resolves creator's friends from SocialGraph; for each friend dispatches via WebSocket or Expo Push fallback; writes Notification record | `SocialGraph:Query`, `Connections:Query(UserConnectionsIndex)`, `Users:GetItem`, `Notifications:PutItem`, `execute-api:ManageConnections` |
 | `push_receipt_checker` | EventBridge every 5min | Queries pending receipt_ids from Notifications; checks Expo receipt API; re-enqueues failures to events-notification-queue | `Notifications:Query`, `events-notification-queue:SendMessage` |
@@ -222,11 +222,11 @@ GSI `UserConnectionsIndex`: hash=SK, projection=ALL. Enables dispatcher fan-out 
 
 ### Modified: Events Table
 
-New attribute `creator_id` (string) on all event items. New GSI `CreatorTimeIndex`: hash=`creator_id`, range=`start_time`, projection=ALL. Required for newsletter_scheduler to query events by creator in a time range.
+Event items use `created_by` (string) as the creator field — not `creator_id`. New GSI `CreatedByTimeIndex`: hash=`created_by`, range=`start_time`, projection=ALL. Required for newsletter_scheduler to query events by creator within a 24 h window.
 
 ### Modified: Users Table
 
-New GSI `SKIndex`: hash=SK, projection=ALL. Required for newsletter_scheduler to query all `NEWSLETTER_SELECTION` items without a full table scan.
+New GSI `SKIndex`: hash=SK, projection=ALL. Used by newsletter_scheduler to enumerate all users by querying `SK = "PROFILE"` — not `NEWSLETTER_SELECTION`. All active user profiles are included in newsletter compilation; there is no separate subscription item.
 
 New item pattern for device tokens:
 ```
@@ -278,7 +278,7 @@ terraform/
 
     dynamodb/                           ← modified
       + aws_dynamodb_table "connections"
-      + GSI CreatorTimeIndex on Events
+      + GSI CreatedByTimeIndex on Events
       + GSI SKIndex on Users
 
     microservices/event/                ← modified
@@ -304,7 +304,7 @@ terraform/
 |---|---|---|
 | API Gateway REST v1 | Zero — new WebSocket is a separate `aws_apigatewayv2_api` | All existing routes, auth, integrations unchanged |
 | DynamoDB existing tables | GSIs added; no existing items removed or modified; LocalStack recreates tables on every apply anyway | Existing access patterns unchanged |
-| event microservice | Additive: `creator_user_id` added to request model; SQS publish wrapped in try/except so event creation never fails due to SQS unavailability | `POST /event/create` contract preserved |
+| event microservice | `POST /event/ping` publishes `{event_id, creator_user_id}` to SQS; failure is wrapped in try/except so event creation never fails due to SQS unavailability | `/event/ping` response contract unchanged |
 | Cognito authoriser | Unchanged; WebSocket does not use Cognito — session token validates via Connections table | Auth on all existing routes intact |
 | Seed behaviour | Connections table recreated on every `terraform apply`; open WebSocket connections invalidated | Consistent with existing seed behaviour — documented |
 | Terraform provider | Additive endpoint entries only | No existing resource state affected |
@@ -370,9 +370,9 @@ sequenceDiagram
     participant WS as API GW v2 WebSocket
     participant APP as Target User App
 
-    FRIEND->>REST: POST /event/create {event_id, creator_user_id, scope, start_time}
+    FRIEND->>REST: POST /event/ping {user_id, title, location, start_time, event_type}
     REST->>EVT: HTTP_PROXY (Cognito authorised)
-    EVT->>DDB: PutItem Events PK=EVENT#{id} METADATA creator_id=creator_user_id
+    EVT->>DDB: PutItem Events PK=EVENT#{id} METADATA created_by=user_id
     EVT->>SQS: SendMessage {event_id, creator_user_id}
     SQS-->>EVT: OK
     EVT-->>REST: 200
@@ -454,11 +454,11 @@ sequenceDiagram
     participant APP as User App
 
     EB1->>NS: trigger
-    NS->>DDB: Query Users SKIndex SK=NEWSLETTER_SELECTION → subscribed_users[]
-    loop for each subscribed user
+    NS->>DDB: Query Users SKIndex SK=PROFILE → all_users[]
+    loop for each user
         NS->>DDB: Query SocialGraph PK=USER#{id} → friend_ids[]
         loop for each friend_id
-            NS->>DDB: Query Events CreatorTimeIndex creator_id=friend_id\nstart_time BETWEEN yesterday_8:30am AND now
+            NS->>DDB: Query Events CreatedByTimeIndex created_by=friend_id\ncreated_at BETWEEN now-24h AND now
             DDB-->>NS: events[]
         end
         NS->>NQ: SendMessage {user_id, newsletter_items: [{event_id, ...}]}

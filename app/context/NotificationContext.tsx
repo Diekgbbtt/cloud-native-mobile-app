@@ -1,8 +1,9 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Platform } from 'react-native';
-import { useAuth } from '@/context/AuthContext';
-import { useWebSocket, WsMessage } from '@/hooks/useWebSocket';
-import { usePushNotifications } from '@/hooks/usePushNotifications';
+import * as Notifications from 'expo-notifications';
+import { useAuth } from '@/app/context/AuthContext';
+import { useWebSocket, WsMessage } from '@/app/hooks/useWebSocket';
+import { usePushNotifications } from '@/app/hooks/usePushNotifications';
 
 // ==========================================
 // Types
@@ -18,7 +19,9 @@ export interface Notification {
 interface NotificationContextValue {
   notifications: Notification[];
   latestWsMessage: WsMessage | null;
+  latestNotification: Notification | null;
   clearLatestMessage: () => void;
+  clearLatestNotification: () => void;
 }
 
 // ==========================================
@@ -28,7 +31,9 @@ interface NotificationContextValue {
 const NotificationContext = createContext<NotificationContextValue>({
   notifications: [],
   latestWsMessage: null,
+  latestNotification: null,
   clearLatestMessage: () => {},
+  clearLatestNotification: () => {},
 });
 
 export function useNotifications() {
@@ -47,6 +52,22 @@ function fixLocalhostUrl(url: string): string {
   return Platform.OS === 'android' ? url.replace('localhost', '10.0.2.2') : url;
 }
 
+function extractNotificationData(
+  notification:
+    | Notifications.Notification
+    | Notifications.NotificationResponse,
+): Notification | null {
+  const data = 'notification' in notification
+    ? notification.notification.request.content.data
+    : notification.request.content.data;
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return null;
+  }
+
+  return data as Notification;
+}
+
 // ==========================================
 // Provider
 // ==========================================
@@ -58,6 +79,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const [wsUrl, setWsUrl] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [latestNotification, setLatestNotification] = useState<Notification | null>(null);
   const [hasFetched, setHasFetched] = useState(false);
 
   // Both auth flows set user.token = IdToken, which is what the Cognito authorizer
@@ -120,8 +142,56 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       setWsUrl(null);
       setSessionToken(null);
       setNotifications([]);
+      setLatestNotification(null);
     }
   }, [user]);
+
+  useEffect(() => {
+    if (!authToken) {
+      setLatestNotification(null);
+      return;
+    }
+
+    let cancelled = false;
+    const receivedSubscription = Notifications.addNotificationReceivedListener((notification) => {
+      if (cancelled) {
+        return;
+      }
+
+      const payload = extractNotificationData(notification);
+      if (payload) {
+        setLatestNotification(payload);
+      }
+    });
+
+    const responseSubscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      if (cancelled) {
+        return;
+      }
+
+      const payload = extractNotificationData(response);
+      if (payload) {
+        setLatestNotification(payload);
+      }
+    });
+
+    void Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (cancelled || !response) {
+        return;
+      }
+
+      const payload = extractNotificationData(response);
+      if (payload) {
+        setLatestNotification(payload);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      receivedSubscription.remove();
+      responseSubscription.remove();
+    };
+  }, [authToken]);
 
   // ---- 2. WebSocket (authenticates with session_token on open) ----
   const { latestMessage } = useWebSocket(wsUrl, sessionToken);
@@ -132,13 +202,24 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   }, [latestMessage]);
 
   const clearLatestMessage = useCallback(() => setDisplayedMessage(null), []);
+  const clearLatestNotification = useCallback(() => setLatestNotification(null), []);
 
   // ---- 3. Push notifications ----
   usePushNotifications(authToken);
 
   return (
-    <NotificationContext.Provider value={{ notifications, latestWsMessage: displayedMessage, clearLatestMessage }}>
+    <NotificationContext.Provider
+      value={{
+        notifications,
+        latestWsMessage: displayedMessage,
+        latestNotification,
+        clearLatestMessage,
+        clearLatestNotification,
+      }}
+    >
       {children}
     </NotificationContext.Provider>
   );
 }
+
+export default NotificationProvider;

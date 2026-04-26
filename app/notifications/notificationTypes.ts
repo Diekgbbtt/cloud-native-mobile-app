@@ -32,7 +32,7 @@ export type AppNotification =
   | FriendRequestNotification
   | DailyPostNotification;
 
-export function formatNotificationMessage(type: string): string {
+export default function formatNotificationMessage(type: string): string {
   switch (type as AppNotificationType) {
     case 'EVENT_PING':
       return 'A friend is going to a new event';

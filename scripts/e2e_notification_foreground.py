@@ -29,6 +29,7 @@ import sys
 import json
 import time
 import uuid
+from datetime import datetime, timezone
 import urllib.request
 import urllib.error
 import boto3
@@ -276,17 +277,20 @@ def main():
     id_token = _authenticate(cognito, pool_id, client_id, SEEDED_EMAIL, SEEDED_PASSWORD)
     _ok("IdToken obtained", bool(id_token), "valid for 1h")
 
-    event_id = f"e2e-{uuid.uuid4().hex[:8]}"
-    print(f"    event_id={event_id}")
+    start_time = (datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        ev = _http_post(f"{api_url}/event/create", {
-            "event_id": event_id,
-            "scope": "public",
-            "start_time": "2026-06-01T18:00:00Z",
-            "creator_user_id": creator_sub,
+        ev = _http_post(f"{api_url}/event/ping", {
+            "user_id": creator_sub,
+            "title": "E2E Notification Test Event",
+            "description": "Created by e2e_notification_foreground.py",
+            "location": "Zurich",
+            "start_time": start_time,
+            "event_type": "SPONTANEOUS",
         }, id_token)
-        event_created = ev.get("PK") == f"EVENT#{event_id}"
-        _ok("event created via POST /event/create", event_created, str(ev.get("PK")))
+        event_id = ev.get("event_id") or ""
+        print(f"    event_id={event_id}")
+        event_created = bool(event_id)
+        _ok("event created via POST /event/ping", event_created, str(ev.get("event_id", "not in response")))
     except urllib.error.HTTPError as e:
         _ok("event created via POST /event/create", False,
             f"HTTP {e.code}: {e.read().decode()[:120]}")

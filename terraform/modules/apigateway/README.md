@@ -115,9 +115,8 @@ All paths below are relative to `http://localhost:4566/rest`.
 | GET | `/feed/search` | Cognito | `Authorization: Bearer <token>` | Query: `username` | `http://host.docker.internal:3002/feed/search` |
 | POST | `/feed/like` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "content_id": string, "user_id": string }` | `http://host.docker.internal:3002/feed/like` |
 | POST | `/feed/comment` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "content_id": string, "user_id": string, "text": string }` | `http://host.docker.internal:3002/feed/comment` |
-| GET | `/newsletter/daily` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3003/newsletter/daily` |
-| POST | `/newsletter/select-friends` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "user_id": string, "friend_ids": string[] }` | `http://host.docker.internal:3003/newsletter/select-friends` |
-| GET | `/newsletter/settings` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3003/newsletter/settings` |
+| GET | `/newsletter/latest` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3003/newsletter/latest` |
+| GET | `/newsletter/fetch` | Cognito | `Authorization: Bearer <token>` | Query: `user_id`, `newsletter_id` | `http://host.docker.internal:3003/newsletter/fetch` |
 | POST | `/event/create` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "event_id": string, "scope": string, "start_time": string }` | `http://host.docker.internal:3004/event/create` |
 | GET | `/event/details` | Cognito | `Authorization: Bearer <token>` | Query: `event_id` | `http://host.docker.internal:3004/event/details` |
 | POST | `/event/media/upload-url` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "event_id": string, "file_name": string, "content_type"?: string }` | `http://host.docker.internal:3004/event/media/upload-url` |
@@ -163,8 +162,11 @@ Primary key model across tables is `PK` + `SK` (both `S`).
 | `user` | `Users` | register/get profile | `PK=USER#{user_id}`, `SK=PROFILE` |
 | `feed` | `Content` | main feed query | Query `PK=USER#{user_id}` |
 | `feed` | `Users` | search profile by username | `PK=USER#{username}`, `SK=PROFILE` |
-| `newsletter` | `Users` | read profile/settings | `PK=USER#{user_id}`, `SK=PROFILE` or `SK=NEWSLETTER_SELECTION` |
-| `newsletter` | `SocialGraph` | read friendships | Query `PK=USER#{user_id}` |
+| `newsletter` | `Users` | read profile/timezone | `PK=USER#{user_id}`, `SK=PROFILE` |
+| `newsletter` | `SocialGraph` | read friendships | Query `PK=USER#{user_id}`, filter `status=FRIENDS` |
+| `newsletter` | `DailyPosts` | read friend posts | `PK=USER#{friend_id}`, `SK=POST#{post_id}` |
+| `newsletter` | `Events` | read friend events | `PK=EVENT#{event_id}`, `SK=METADATA`, `CreatedByTimeIndex` GSI |
+| `newsletter` | `Newsletters` | read snapshots | `PK=USER#{user_id}`, `SK=DATE#{YYYY-MM-DD}` |
 | `event` | `Events` | create/get event metadata | `PK=EVENT#{event_id}`, `SK=METADATA` |
 | `chat` | `Chat` | send message | `PK=CHAT#{chat_id}`, `SK=MSG#{timestamp}#{sender}` |
 | `chat` | `Chat` | read history | Query `PK=CHAT#{chat_id}` (returns messages in chronological order) |
@@ -178,7 +180,7 @@ Primary key model across tables is `PK` + `SK` (both `S`).
 
 ### 4.1 Get Friendships for a User
 
-Uses `GET /newsletter/daily?user_id=<id>`.
+Uses `GET /newsletter/latest?user_id=<id>`.
 
 ```mermaid
 sequenceDiagram
@@ -190,18 +192,18 @@ sequenceDiagram
 		participant UDB as Users table
 		participant SDB as SocialGraph table
 
-		FE->>AGW: GET /rest/newsletter/daily?user_id=u1\nHeaders:\nAuthorization: Bearer <access_token>
+		FE->>AGW: GET /rest/newsletter/latest?user_id=u1\nHeaders:\nAuthorization: Bearer <access_token>
 		AGW->>COG: Validate JWT from Authorization header
 		COG-->>AGW: Allow
-		AGW->>NWS: Proxy GET /newsletter/daily?user_id=u1
+		AGW->>NWS: Proxy GET /newsletter/latest?user_id=u1
 
 		NWS->>UDB: GetItem PK=USER#u1, SK=PROFILE
 		UDB-->>NWS: profile item|null
 		NWS->>SDB: Query PK=USER#u1
 		SDB-->>NWS: friends[]
 
-		NWS-->>AGW: 200 { profile, friends }
-		AGW-->>FE: 200 { profile, friends }
+		NWS-->>AGW: 200 { newsletter_id, items, metadata }
+		AGW-->>FE: 200 { newsletter_id, items, metadata }
 ```
 
 ### 4.2 Get All Events for a Frontend Page (Current Contract)
@@ -379,7 +381,7 @@ sequenceDiagram
 - POST endpoints require:
 	- `Content-Type: application/json`
 - Common required query parameters:
-	- `user_id` (`/user/profile`, `/feed/main`, `/newsletter/daily`, `/newsletter/settings`, `/dailypost/posts`, `/dailypost/feed`, `/social/friends`, `/social/pending`; optional for `/user/search`)
+	- `user_id` (`/user/profile`, `/feed/main`, `/newsletter/latest`, `/newsletter/fetch`, `/dailypost/posts`, `/dailypost/feed`, `/social/friends`, `/social/pending`; optional for `/user/search`)
 	- profile filters (`/user/search`: `username`, `email`, `account_type`, `location_lat`, `location_lon`, `event_discovery_radius_km`)
 	- `username` (`/feed/search`)
 	- `event_id` (`/event/details`)

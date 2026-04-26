@@ -30,6 +30,10 @@ _dynamodb = boto3.resource(
 _users = _dynamodb.Table(os.environ.get("USERS_TABLE", "Users"))
 
 
+def _resolve_app_user_id(claims: dict) -> str:
+    return claims.get("sub", "")
+
+
 def lambda_handler(event, context):
     """Handle POST /user/device-token.
 
@@ -44,7 +48,7 @@ def lambda_handler(event, context):
         .get("authorizer", {})
         .get("claims", {})
     )
-    user_id = claims.get("sub", "")
+    user_id = _resolve_app_user_id(claims)
 
     # Parse body
     try:

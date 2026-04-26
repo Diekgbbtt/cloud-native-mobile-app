@@ -11,7 +11,7 @@ import {
     Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useAuth } from '@/context/AuthContext';
+import { useAuth } from '@/app/context/AuthContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 

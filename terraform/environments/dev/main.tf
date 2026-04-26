@@ -235,20 +235,21 @@ module "notification_lambdas" {
   source     = "../../modules/notification_lambdas"
   depends_on = [module.dynamodb, module.apigateway, module.websocket_api]
 
-  dynamodb_endpoint       = "http://host.docker.internal:4566"
-  sqs_endpoint            = "http://host.docker.internal:4566"
-  aws_region              = "eu-west-3"
-  connections_table       = "Connections"
-  notifications_table     = "Notifications"
-  users_table             = "Users"
-  events_table            = "Events"
-  social_graph_table      = "SocialGraph"
-  rest_api_id             = module.apigateway.rest_api_id
-  root_resource_id        = module.apigateway.root_resource_id
-  cognito_authorizer_id   = module.apigateway.cognito_authorizer_id
-  stage_name              = module.apigateway.dev_stage_name
+  dynamodb_endpoint     = "http://host.docker.internal:4566"
+  sqs_endpoint          = "http://host.docker.internal:4566"
+  aws_region            = "eu-west-3"
+  connections_table     = "Connections"
+  notifications_table   = "Notifications"
+  users_table           = "Users"
+  events_table          = "Events"
+  social_graph_table    = "SocialGraph"
+  daily_posts_table     = "DailyPosts"
+  newsletters_table     = "Newsletters"
+  rest_api_id           = module.apigateway.rest_api_id
+  root_resource_id      = module.apigateway.root_resource_id
+  cognito_authorizer_id = module.apigateway.cognito_authorizer_id
   # LocalStack WebSocket clients connect on port 4510 (internal WS server)
-  ws_url                  = "ws://localhost:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
+  ws_url = "ws://localhost:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
   # Full path required by LocalStack apigatewaymanagementapi for post_to_connection
   ws_execute_api_endpoint = "http://host.docker.internal:4566/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
 }
@@ -392,6 +393,7 @@ module "microservice_newsletter" {
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     USERS_TABLE           = "Users"
     SOCIAL_GRAPH_TABLE    = "SocialGraph"
+    NEWSLETTERS_TABLE     = "Newsletters"
     DAILYPOST_SERVICE_URL = "http://host.docker.internal:${local.microservices.dailypost.port}"
   }
 }

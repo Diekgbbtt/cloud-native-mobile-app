@@ -31,6 +31,16 @@ variable "events_table" {
   default = "Events"
 }
 
+variable "daily_posts_table" {
+  type    = string
+  default = "DailyPosts"
+}
+
+variable "newsletters_table" {
+  type    = string
+  default = "Newsletters"
+}
+
 variable "social_graph_table" {
   type    = string
   default = "SocialGraph"
@@ -45,10 +55,6 @@ variable "root_resource_id" {
 }
 
 variable "cognito_authorizer_id" {
-  type = string
-}
-
-variable "stage_name" {
   type = string
 }
 

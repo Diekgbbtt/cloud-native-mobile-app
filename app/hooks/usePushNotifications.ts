@@ -152,3 +152,5 @@ export function usePushNotifications(authToken: string | null) {
 
   return { expoPushToken };
 }
+
+export default usePushNotifications;

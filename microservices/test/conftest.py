@@ -32,7 +32,9 @@ os.environ.update(
         "SOCIAL_GRAPH_TABLE": "SocialGraph",
         "CHAT_TABLE": "Chat",
         "CONTENT_TABLE": "Content",
+        "DAILY_POSTS_TABLE": "DailyPosts",
         "EVENTS_TABLE": "Events",
+        "NEWSLETTERS_TABLE": "Newsletters",
         "CONNECTIONS_TABLE": "Connections",
         "NOTIFICATIONS_TABLE": "Notifications",
         "USER_MEDIA_BUCKET": "user-media",
@@ -81,7 +83,7 @@ def aws_mocks():
         sqs = boto3.client("sqs", region_name=region)
 
         # Simple PK/SK tables (no GSIs needed)
-        for table_name in ("SocialGraph", "Chat", "Content"):
+        for table_name in ("SocialGraph", "Chat", "Content", "DailyPosts"):
             _create_table(dynamodb, table_name)
 
         # Users table with SKIndex GSI
@@ -105,7 +107,7 @@ def aws_mocks():
             BillingMode="PAY_PER_REQUEST",
         )
 
-        # Events table with CreatorTimeIndex and EventScopeStartIndex GSIs
+        # Events table with CreatedByTimeIndex and EventScopeStartIndex GSIs
         dynamodb.create_table(
             TableName="Events",
             KeySchema=[
@@ -115,15 +117,15 @@ def aws_mocks():
             AttributeDefinitions=[
                 {"AttributeName": "PK", "AttributeType": "S"},
                 {"AttributeName": "SK", "AttributeType": "S"},
-                {"AttributeName": "creator_id", "AttributeType": "S"},
+                {"AttributeName": "created_by", "AttributeType": "S"},
                 {"AttributeName": "start_time", "AttributeType": "S"},
                 {"AttributeName": "event_scope", "AttributeType": "S"},
             ],
             GlobalSecondaryIndexes=[
                 {
-                    "IndexName": "CreatorTimeIndex",
+                    "IndexName": "CreatedByTimeIndex",
                     "KeySchema": [
-                        {"AttributeName": "creator_id", "KeyType": "HASH"},
+                        {"AttributeName": "created_by", "KeyType": "HASH"},
                         {"AttributeName": "start_time", "KeyType": "RANGE"},
                     ],
                     "Projection": {"ProjectionType": "ALL"},
@@ -139,6 +141,9 @@ def aws_mocks():
             ],
             BillingMode="PAY_PER_REQUEST",
         )
+
+        # Newsletters table stores persisted snapshots keyed by user + date.
+        _create_table(dynamodb, "Newsletters")
 
         # Connections table with UserConnectionsIndex GSI + TTL
         dynamodb.create_table(

@@ -33,6 +33,9 @@ let capturedWsArgs: { wsUrl: string | null; sessionToken: string | null } = {
   sessionToken: null,
 };
 let mockLatestWsMessage: any = null;
+let mockReceivedNotificationListener: ((notification: any) => void) | null = null;
+let mockResponseNotificationListener: ((response: any) => void) | null = null;
+const mockGetLastNotificationResponseAsync = jest.fn();
 
 jest.mock('../hooks/useWebSocket', () => ({
   useWebSocket: (wsUrl: string | null, sessionToken: string | null) => {
@@ -53,6 +56,15 @@ jest.mock('expo-notifications', () => ({
   getPermissionsAsync: jest.fn().mockResolvedValue({ status: 'denied' }),
   requestPermissionsAsync: jest.fn().mockResolvedValue({ status: 'denied' }),
   getExpoPushTokenAsync: jest.fn(),
+  addNotificationReceivedListener: jest.fn((listener) => {
+    mockReceivedNotificationListener = listener;
+    return { remove: jest.fn() };
+  }),
+  addNotificationResponseReceivedListener: jest.fn((listener) => {
+    mockResponseNotificationListener = listener;
+    return { remove: jest.fn() };
+  }),
+  getLastNotificationResponseAsync: (...args: unknown[]) => mockGetLastNotificationResponseAsync(...args),
 }));
 
 // ---------------------------------------------------------------------------
@@ -77,6 +89,26 @@ function buildBffResponse(overrides: Record<string, unknown> = {}) {
       { id: 'n1', type: 'EVENT_PING', reference_id: 'ref-1' },
     ],
     ...overrides,
+  };
+}
+
+function buildNotificationPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    type: 'NEWSLETTER',
+    reference_id: 'newsletter-123',
+    ...overrides,
+  };
+}
+
+function buildNotificationResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    notification: {
+      request: {
+        content: {
+          data: buildNotificationPayload(overrides),
+        },
+      },
+    },
   };
 }
 
@@ -127,6 +159,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   capturedWsArgs = { wsUrl: null, sessionToken: null };
   mockLatestWsMessage = null;
+  mockReceivedNotificationListener = null;
+  mockResponseNotificationListener = null;
+  mockGetLastNotificationResponseAsync.mockResolvedValue(null);
   global.fetch = jest.fn();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   process.env.EXPO_PUBLIC_BFF_LOAD_URL = 'http://localhost:4566/bff/load';
@@ -408,5 +443,51 @@ describe('NotificationContext / NotificationProvider', () => {
     await act(async () => {});
 
     expect(capturedWsArgs.wsUrl).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // 14. Foreground newsletter notification — latestNotification is set
+  // -------------------------------------------------------------------------
+  it('captures a newsletter notification that is received while the app is foregrounded', async () => {
+    mockFetchOk();
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    act(() => {
+      mockReceivedNotificationListener?.({ request: { content: { data: buildNotificationPayload() } } });
+    });
+
+    expect(result.current.latestNotification).toEqual(buildNotificationPayload());
+  });
+
+  // -------------------------------------------------------------------------
+  // 15. Notification tap / launch response — latestNotification is set and clearable
+  // -------------------------------------------------------------------------
+  it('captures the last newsletter notification response and clears it on demand', async () => {
+    mockFetchOk();
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    act(() => {
+      mockResponseNotificationListener?.(buildNotificationResponse({ reference_id: 'newsletter-456' }));
+    });
+
+    expect(result.current.latestNotification).toEqual(
+      buildNotificationPayload({ reference_id: 'newsletter-456' }),
+    );
+
+    act(() => {
+      result.current.clearLatestNotification();
+    });
+
+    expect(result.current.latestNotification).toBeNull();
   });
 });

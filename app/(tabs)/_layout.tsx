@@ -5,22 +5,52 @@ import { withLayoutContext, useRouter } from "expo-router";
 import { createMaterialTopTabNavigator, MaterialTopTabBarProps } from "@react-navigation/material-top-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { BubbleColors, DesignSystem } from '@/constants/theme';
-import { useNotifications } from '@/context/NotificationContext';
-import { useToast } from '@/context/ToastContext';
-import { formatNotificationMessage } from '@/notifications/notificationTypes';
+import { useNotifications } from '@/app/context/NotificationContext';
+import { useToast } from '@/app/context/ToastContext';
+import formatNotificationMessage from '@/app/notifications/notificationTypes';
+import {
+  clearNewsletterSnapshotCache,
+  setPersistentNewsletterId,
+} from '@/app/hooks/useNewsletterSnapshots';
 
 const { Navigator } = createMaterialTopTabNavigator();
 export const MaterialTopTabs = withLayoutContext(Navigator);
 
 function NotificationBridge() {
-    const { latestWsMessage, clearLatestMessage } = useNotifications();
+    const { latestWsMessage, clearLatestMessage, latestNotification, clearLatestNotification } = useNotifications();
     const { showToast } = useToast();
 
     useEffect(() => {
         if (!latestWsMessage) return;
+
         showToast(formatNotificationMessage(latestWsMessage.type), 'notification');
+        if (latestWsMessage.type === 'NEWSLETTER') {
+            const referenceId = typeof latestWsMessage.reference_id === 'string'
+                ? latestWsMessage.reference_id.trim()
+                : '';
+            clearNewsletterSnapshotCache();
+            if (referenceId) {
+                void setPersistentNewsletterId(referenceId);
+            }
+        }
         clearLatestMessage();
     }, [latestWsMessage, showToast, clearLatestMessage]);
+
+    useEffect(() => {
+        if (!latestNotification) return;
+
+        showToast(formatNotificationMessage(latestNotification.type ?? ''), 'notification');
+        if (latestNotification.type === 'NEWSLETTER') {
+            const referenceId = typeof latestNotification.reference_id === 'string'
+                ? latestNotification.reference_id.trim()
+                : '';
+            clearNewsletterSnapshotCache();
+            if (referenceId) {
+                void setPersistentNewsletterId(referenceId);
+            }
+        }
+        clearLatestNotification();
+    }, [latestNotification, showToast, clearLatestNotification]);
 
     return null;
 }

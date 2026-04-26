@@ -106,8 +106,8 @@ The following API Gateway routes are currently defined in Terraform.
 - `GET /feed/search`
 - `POST /feed/like`
 - `POST /feed/comment`
-- `GET /newsletter/daily`
-- `POST /newsletter/select-friends`
+- `GET /newsletter/latest`
+- `GET /newsletter/fetch`
 - `GET /newsletter/settings`
 - `POST /event/create`
 - `GET /event/details`

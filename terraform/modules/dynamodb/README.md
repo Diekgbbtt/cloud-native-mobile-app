@@ -42,6 +42,7 @@ The system is implemented using the following DynamoDB tables:
 - Content
 - Chat
 - DailyPosts
+- Newsletters
 - Notifications
 - Connections
 
@@ -172,7 +173,7 @@ SK = MEDIA#{timestamp}
 
 **GSIs**:
 - `EventScopeStartIndex` — hash_key=`event_scope`, range_key=`start_time`, projection=ALL. Supports geo/time discovery queries.
-- `CreatorTimeIndex` — hash_key=`creator_id`, range_key=`start_time`, projection=ALL. Supports fetching events created by a specific user in chronological order.
+- `CreatedByTimeIndex` — hash_key=`created_by`, range_key=`start_time`, projection=ALL. Supports fetching events created by a specific user in chronological order.
 
 #### Event Metadata
 
@@ -189,7 +190,7 @@ SK = METADATA
 {
   "PK": "EVENT#987",
   "SK": "METADATA",
-  "creator_id": "123",
+  "created_by": "123",
   "event_scope": "PERSONAL",
   "event_horizon": "DAILY_PLAN",
   "title": "Drinks tonight",
@@ -411,4 +412,4 @@ cd terraform/modules/dynamodb
 terraform test
 ```
 
-**Covered assertions**: all 8 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Notifications`, `Connections`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on Events (`event_scope`/`start_time`, ALL projection), `CreatorTimeIndex` GSI on Events (`creator_id`/`start_time`, ALL projection), `SKIndex` GSI on Users (`SK`, ALL projection), `UserConnectionsIndex` GSI on Connections (`SK`, ALL projection), TTL enabled on Connections.
+**Covered assertions**: all 9 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Newsletters`, `Notifications`, `Connections`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on Events (`event_scope`/`start_time`, ALL projection), `CreatedByTimeIndex` GSI on Events (`created_by`/`start_time`, ALL projection), `SKIndex` GSI on Users (`SK`, ALL projection), `UserConnectionsIndex` GSI on Connections (`SK`, ALL projection), TTL enabled on Connections.

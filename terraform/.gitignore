@@ -4,3 +4,4 @@ terraform.tfstate
 dev/terraform.tfstate.*.backup
 prod/terraform.tfstate.*.backup
 terraform.tfstate.backup
+modules/notification_lambdas/build/

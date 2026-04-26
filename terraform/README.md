@@ -267,7 +267,7 @@ Tests are executed inline by the `terraform-tester` agent using `docker exec loc
 | SQS ESM | `events-notification-queue` → `event-ping-dispatcher`, `batch_size=10`, `Enabled` |
 | REST API routes | `/bff/load` GET, `/notification/list` GET, `/user/device-token` POST exist with `COGNITO_USER_POOLS` auth |
 | Guard tests | All three new routes return HTTP 401 without Bearer token |
-| DynamoDB GSIs | `Users.SKIndex` (hash=SK, ALL), `Events.CreatorTimeIndex` (hash=creator_id, range=start_time, ALL), `Connections.UserConnectionsIndex` (hash=SK, ALL) |
+| DynamoDB GSIs | `Users.SKIndex` (hash=SK, ALL), `Events.CreatedByTimeIndex` (hash=created_by, range=start_time, ALL), `Connections.UserConnectionsIndex` (hash=SK, ALL) |
 | device_token_lambda integration | Direct invocation with `expo_token`+`platform` returns 200 and writes `DEVICE_TOKEN#ios` to Users table |
 | Regression | `/auth/google` and `google_auth` Lambda still present and functional |
 

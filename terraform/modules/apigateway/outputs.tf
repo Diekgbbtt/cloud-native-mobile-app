@@ -37,5 +37,5 @@ output "api_gateway_url" {
   description = "LocalStack API Gateway invoke URL (modern format compatible with LocalStack 3.8.0+)"
   # Format: http://localhost:4566/_aws/execute-api/<api_id>/<stage>
   # This is the correct format for LocalStack 3.8.0+ (replaces deprecated /restapis/<api_id>/<stage>/_user_request_)
-  value       = "http://localhost:4566/_aws/execute-api/${aws_api_gateway_rest_api.main_api.id}/${aws_api_gateway_stage.default.stage_name}"
+  value = "http://localhost:4566/_aws/execute-api/${aws_api_gateway_rest_api.main_api.id}/${aws_api_gateway_stage.default.stage_name}"
 }

@@ -106,6 +106,15 @@ def _decode_jwt_unverified(token):
     return header, payload
 
 
+def _extract_cognito_sub(id_token):
+    """Return the Cognito JWT sub from an IdToken."""
+    _, payload = _decode_jwt_unverified(id_token)
+    cognito_sub = payload.get("sub", "")
+    if not cognito_sub:
+        raise ValueError("No Cognito sub in IdToken")
+    return cognito_sub
+
+
 def verify_google_id_token(id_token):
     """Verify a Google idToken and return the decoded payload.
 
@@ -259,6 +268,7 @@ def _ensure_dynamodb_profile(
     email,
     name,
     picture,
+    cognito_sub,
     google_sub,
     given_name="",
     family_name="",
@@ -278,8 +288,8 @@ def _ensure_dynamodb_profile(
     Returns (user_id, profile_dict, is_new_user_bool).
     """
     print(f"[DYNAMODB] Ensuring profile exists for: {email}")
-    user_id = google_sub  # Use Google sub as the stable user ID
-    print(f"[DYNAMODB] User ID (google_sub): {user_id}")
+    user_id = cognito_sub  # Use the Cognito JWT sub as the stable user ID
+    print(f"[DYNAMODB] User ID (cognito_sub): {user_id}")
 
     existing = users_table.get_item(
         Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
@@ -304,6 +314,7 @@ def _ensure_dynamodb_profile(
     item = {
         "PK": f"USER#{user_id}",
         "SK": "PROFILE",
+        "user_id": user_id,
         "username": name or email.split("@")[0],
         "email": email,
         "first_name": given_name,
@@ -490,12 +501,25 @@ def lambda_handler(event, context):
         username, password = _get_or_create_cognito_user(email, name, picture)
         print(f"[HANDLER] ✓ Cognito user created/updated: {username}")
 
-        # Step 3: Ensure DynamoDB profile exists
-        print(f"[HANDLER] ➜ Step 3: Upserting DynamoDB profile")
+        # Step 3: Get Cognito tokens
+        print(f"[HANDLER] ➜ Step 3: Obtaining Cognito JWT tokens")
+        tokens = _get_cognito_tokens(username, password)
+        print(f"[HANDLER] ✓ Cognito tokens obtained")
+        print(f"[HANDLER] Token keys: {list(tokens.keys()) if isinstance(tokens, dict) else 'NOT_DICT'}")
+        
+        if not tokens or not isinstance(tokens, dict):
+            raise ValueError(f"Failed to get Cognito tokens - got {type(tokens).__name__}: {tokens}")
+
+        cognito_sub = _extract_cognito_sub(tokens.get("IdToken", ""))
+        print(f"[HANDLER] ✓ Cognito sub extracted from IdToken: {cognito_sub}")
+
+        # Step 4: Ensure DynamoDB profile exists using the Cognito sub
+        print(f"[HANDLER] ➜ Step 4: Upserting DynamoDB profile")
         user_id, profile, is_new_user = _ensure_dynamodb_profile(
             email,
             name,
             picture,
+            cognito_sub,
             google_sub,
             given_name=given_name,
             family_name=family_name,
@@ -505,15 +529,6 @@ def lambda_handler(event, context):
         print(f"[HANDLER] ✓ DynamoDB profile upserted for user_id: {user_id}")
         print(f"[HANDLER] Profile keys: {list(profile.keys()) if isinstance(profile, dict) else 'NOT_DICT'}")
         print(f"[HANDLER] is_new_user={is_new_user}")
-
-        # Step 4: Get Cognito tokens
-        print(f"[HANDLER] ➜ Step 4: Obtaining Cognito JWT tokens")
-        tokens = _get_cognito_tokens(username, password)
-        print(f"[HANDLER] ✓ Cognito tokens obtained")
-        print(f"[HANDLER] Token keys: {list(tokens.keys()) if isinstance(tokens, dict) else 'NOT_DICT'}")
-        
-        if not tokens or not isinstance(tokens, dict):
-            raise ValueError(f"Failed to get Cognito tokens - got {type(tokens).__name__}: {tokens}")
         
         # Build the final response payload
         print(f"[HANDLER] ➜ Step 5: Building response payload")

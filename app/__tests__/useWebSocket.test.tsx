@@ -53,9 +53,12 @@ beforeEach(() => {
   mockSockets = [];
   (global as any).WebSocket = FakeWebSocket;
   jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.useFakeTimers();
 });
 
 afterEach(() => {
+  jest.runOnlyPendingTimers();
+  jest.useRealTimers();
   jest.restoreAllMocks();
   delete (global as any).WebSocket;
 });
@@ -125,6 +128,19 @@ describe('useWebSocket', () => {
     simulateOpen(socket);
 
     expect(socket.send).not.toHaveBeenCalled();
+  });
+
+  it('sends a heartbeat frame every 15 minutes after the socket opens', () => {
+    renderHook(() => useWebSocket('ws://localhost:4510/ws', 'session-abc'));
+
+    const socket = mockSockets[0];
+    simulateOpen(socket);
+
+    act(() => {
+      jest.advanceTimersByTime(15 * 60 * 1000);
+    });
+
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ action: 'heartbeat' }));
   });
 
   // -------------------------------------------------------------------------

@@ -6,6 +6,8 @@ export interface WsMessage {
   [key: string]: unknown;
 }
 
+const HEARTBEAT_INTERVAL_MS = 15 * 60 * 1000;
+
 /**
  * Connects to wsUrl with the session_token appended as a query parameter
  * (?token=...) so that the API Gateway $connect route can validate it during
@@ -18,6 +20,14 @@ export interface WsMessage {
 export function useWebSocket(wsUrl: string | null, sessionToken: string | null) {
   const [latestMessage, setLatestMessage] = useState<WsMessage | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
+  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const clearHeartbeat = useCallback(() => {
+    if (heartbeatRef.current) {
+      clearInterval(heartbeatRef.current);
+      heartbeatRef.current = null;
+    }
+  }, []);
 
   const connect = useCallback(() => {
     if (!wsUrl || !sessionToken) return;
@@ -31,6 +41,10 @@ export function useWebSocket(wsUrl: string | null, sessionToken: string | null) 
 
     socket.onopen = () => {
       // Connection is already authenticated by $connect via the query param.
+      clearHeartbeat();
+      heartbeatRef.current = setInterval(() => {
+        socket.send(JSON.stringify({ action: 'heartbeat' }));
+      }, HEARTBEAT_INTERVAL_MS);
     };
 
     socket.onmessage = (event) => {
@@ -47,14 +61,16 @@ export function useWebSocket(wsUrl: string | null, sessionToken: string | null) 
     };
 
     socket.onclose = () => {
+      clearHeartbeat();
       // Socket closed — intentional or server-side; no auto-reconnect for simplicity
     };
-  }, [wsUrl, sessionToken]);
+  }, [clearHeartbeat, sessionToken, wsUrl]);
 
   useEffect(() => {
     connect();
 
     return () => {
+      clearHeartbeat();
       if (socketRef.current) {
         socketRef.current.onopen = null;
         socketRef.current.onmessage = null;
@@ -64,7 +80,9 @@ export function useWebSocket(wsUrl: string | null, sessionToken: string | null) 
         socketRef.current = null;
       }
     };
-  }, [connect]);
+  }, [clearHeartbeat, connect]);
 
   return { latestMessage };
 }
+
+export default useWebSocket;

@@ -1,12 +1,6 @@
 {"PK": {"S": "USER#100"}, "SK": {"S": "FRIEND#300"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-03-10T12:00:00Z"}}
-{"PK": {"S": "USER#300"}, "SK": {"S": "FRIEND#100"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-03-10T12:00:00Z"}}
 {"PK": {"S": "USER#200"}, "SK": {"S": "FRIEND#300"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-03-11T09:00:00Z"}}
-{"PK": {"S": "USER#300"}, "SK": {"S": "FRIEND#200"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-03-11T09:00:00Z"}}
 {"PK": {"S": "USER#100"}, "SK": {"S": "FRIEND#200"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-03-12T08:00:00Z"}}
-{"PK": {"S": "USER#200"}, "SK": {"S": "FRIEND#100"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-03-12T08:00:00Z"}}
-{"PK": {"S": "USER#999"}, "SK": {"S": "FRIEND#100"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-04-01T12:00:00Z"}}
 {"PK": {"S": "USER#100"}, "SK": {"S": "FRIEND#999"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-04-01T12:00:00Z"}}
 {"PK": {"S": "USER#999"}, "SK": {"S": "FRIEND#200"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-04-01T12:00:00Z"}}
-{"PK": {"S": "USER#200"}, "SK": {"S": "FRIEND#999"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-04-01T12:00:00Z"}}
 {"PK": {"S": "USER#999"}, "SK": {"S": "FRIEND#300"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-04-01T12:00:00Z"}}
-{"PK": {"S": "USER#300"}, "SK": {"S": "FRIEND#999"}, "status": {"S": "FRIENDS"}, "created_at": {"S": "2026-04-01T12:00:00Z"}}

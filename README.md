@@ -109,7 +109,7 @@ Each user may publish one post per daily window. The window opens at **8:30 AM U
 
 After composing a post, a share modal lists the user's friends. The post is only created on the server when **SEND** is tapped — tapping **CANCEL** closes the modal without posting anything.
 
-The Feed and Newsletter tabs are locked behind a "VISION / OBSCURED" overlay until the user has posted in the current window. All deadline times are shown in UTC to match the server-side window logic.
+The Feed tab is locked behind a "VISION / OBSCURED" overlay until the user has posted in the current window. The Newsletter tab now always opens the latest snapshot and can jump directly to a specific snapshot from a newsletter notification. All deadline times are shown in UTC to match the server-side window logic.
 
 ---
 
@@ -167,9 +167,11 @@ Each event detail screen includes a **CHAT** button. Once chat is implemented, a
 
 The app includes a minimal in-memory notification system with three components:
 
-- **`app/context/NotificationContext.tsx`** — on mount (when the user is authenticated), calls `GET EXPO_PUBLIC_BFF_LOAD_URL` to retrieve `ws_url`, `session_token`, and an initial `notifications` array. Exposes `notifications` and `latestWsMessage` to consumers via `useNotifications()`. Provider is mounted inside `AuthProvider` in `app/_layout.tsx`.
+- **`app/context/NotificationContext.tsx`** — on mount (when the user is authenticated), calls `GET EXPO_PUBLIC_BFF_LOAD_URL` to retrieve `ws_url`, `session_token`, and an initial `notifications` array. Exposes `notifications`, `latestWsMessage`, and the latest push notification payload so the tabs layout and newsletter screen can react to `NEWSLETTER` notifications. Provider is mounted inside `AuthProvider` in `app/_layout.tsx`.
 - **`app/hooks/useWebSocket.ts`** — connects to the WebSocket at `ws_url`, immediately sends `{action: "connect", token: session_token}` on open to promote the session from PENDING to ACTIVE. Exposes `latestMessage` (latest inbound JSON message).
 - **`app/hooks/usePushNotifications.ts`** — requests push notification permissions, obtains the Expo push token, and registers it with the backend via `POST /user/device-token`. Permission denial is handled gracefully (null token, no crash). Requires a physical device for a real Expo push token; simulator returns null.
+
+Newsletter notifications use `reference_id` as the newsletter snapshot id. Tapping or receiving one routes to the Newsletter tab and loads that snapshot from `GET /newsletter/fetch?user_id=...&newsletter_id=...`.
 
 **Env vars required (added to `.env.local` by `terraform apply`):**
 - `EXPO_PUBLIC_BFF_LOAD_URL` — full URL to the BFF load endpoint (e.g. `http://localhost:4566/_aws/execute-api/<id>/api/bff/load`)
