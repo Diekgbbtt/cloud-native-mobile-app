@@ -17,6 +17,7 @@ import { useAuth } from '@/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import FeedView from '@/components/FeedView';
+import { addDeletedEvent } from '@/utils/deletedEventsStore';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -207,15 +208,27 @@ export default function FeedPage() {
     async function confirmDelete() {
         if (!deleteConfirmId || !userId || !user?.token) return;
         const eventId = deleteConfirmId;
+        const deletedEvent = friendEvents.find((e) => e.event_id === eventId);
         setDeleteConfirmId(null);
+        const previousEvents = friendEvents;
         setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
         try {
-            await fetch(`${API_BASE_URL}/event/delete`, {
+            const res = await fetch(`${API_BASE_URL}/event/delete`, {
                 method: 'DELETE',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
                 body: JSON.stringify({ user_id: userId, event_id: eventId }),
             });
-        } catch {}
+            if (!res.ok) {
+                throw new Error(`Delete failed: HTTP ${res.status}`);
+            }
+            if (deletedEvent && deletedEvent.created_by === userId) {
+                addDeletedEvent(userId, { ...deletedEvent });
+            }
+            await loadAll();
+        } catch {
+            // Restore local state if backend delete fails
+            setFriendEvents(previousEvents);
+        }
     }
 
     return (

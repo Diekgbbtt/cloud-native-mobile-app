@@ -10,11 +10,12 @@ import {
     RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
+import { getDeletedEvents } from '@/utils/deletedEventsStore';
 import { BubbleColors } from '@/constants/theme';
 
 const COLORS = {
@@ -70,6 +71,7 @@ interface MyEventItem {
     created_at: string;
     participant_limit?: number;
     radius?: number;
+    deleted_by_creator?: boolean;
 }
 
 function formatRelativeTime(isoDate: string): string {
@@ -150,9 +152,30 @@ export default function ProfileScreen() {
     const bio = profileData?.bio || user?.bio || '';
     const radius = (profileData?.event_discovery_radius_km || user?.event_discovery_radius_km || 20);
     const isPublic = profileData?.is_public !== undefined ? profileData.is_public : (user?.is_public || false);
-    const filteredMyEvents = myEvents.filter((ev) => ev.event_type === myEventsView);
+    const deletedEventRecords = user?.user_id ? getDeletedEvents(user.user_id) : [];
+    const deletedMap = new Map(
+        deletedEventRecords.map((ev) => [
+            ev.event_id,
+            {
+                ...ev,
+                deleted_by_creator: true,
+            } as MyEventItem,
+        ])
+    );
+    const mergedCreatedEvents: MyEventItem[] = [
+        ...Array.from(deletedMap.values()),
+        ...myEvents.filter((ev) => !deletedMap.has(ev.event_id)),
+    ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    const filteredMyEvents = mergedCreatedEvents.filter((ev) => ev.event_type === myEventsView);
     const participatingEvents: MyEventItem[] = [];
     const displayedMyEvents = myEventsMode === 'created' ? filteredMyEvents : participatingEvents;
+
+    useFocusEffect(
+        React.useCallback(() => {
+            // Force refresh when coming back from INNER delete action.
+            fetchMyEvents();
+        }, [user?.user_id, user?.token])
+    );
 
     async function fetchProfile() {
         if (!user?.user_id || !user?.token) return;
@@ -726,7 +749,7 @@ export default function ProfileScreen() {
                                     fontWeight: '900',
                                     letterSpacing: 1,
                                 }}>
-                                    CREATED ({myEvents.length})
+                                    CREATED ({mergedCreatedEvents.length})
                                 </Text>
                             </TouchableOpacity>
                             <TouchableOpacity
@@ -825,9 +848,16 @@ export default function ProfileScreen() {
                                     </View>
 
                                     <View style={{ padding: 12 }}>
-                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginBottom: 8 }}>
-                                            {ev.title.toUpperCase()}
-                                        </Text>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                                            <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900' }}>
+                                                {ev.title.toUpperCase()}
+                                            </Text>
+                                            {ev.deleted_by_creator ? (
+                                                <Text style={{ color: COLORS.red, fontSize: 10, fontWeight: '900', letterSpacing: 0.8 }}>
+                                                    DELETED BY CREATOR
+                                                </Text>
+                                            ) : null}
+                                        </View>
 
                                         {ev.description ? (
                                             <Text style={{ color: COLORS.lightText, fontSize: 12, fontWeight: '600', lineHeight: 18, marginBottom: 10 }}>

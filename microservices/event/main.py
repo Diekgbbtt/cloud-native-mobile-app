@@ -47,9 +47,9 @@ class RSVPRequest(BaseModel):
 class DeleteEventRequest(BaseModel):
     user_id: str
     event_id: str
-    scope: str
-    start_time: str
-    creator_user_id: str
+    scope: str | None = None
+    start_time: str | None = None
+    creator_user_id: str | None = None
     cover_image_url: str | None = None
 
 
