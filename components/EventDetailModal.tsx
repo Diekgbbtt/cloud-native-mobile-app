@@ -10,7 +10,6 @@ import {
     StyleSheet,
     TextInput,
     Alert,
-    Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { getApiBaseUrl } from '@/constants/apiUrl';
@@ -250,7 +249,9 @@ export default function EventDetailModal({
         participants.length >= event.participant_limit;
 
     const msUntilStart = new Date(event.start_time).getTime() - Date.now();
-    const canLeave = msUntilStart > 60 * 60 * 1000;
+    // Block leaving only in the 1-hour window before the event starts.
+    // Past events (msUntilStart < 0) are always leaveable — the lock shouldn't trap stale participants.
+    const canLeave = msUntilStart < 0 || msUntilStart > 60 * 60 * 1000;
 
     return (
         <Modal visible animationType="fade" transparent onRequestClose={editMode ? () => setEditMode(false) : onClose}>
@@ -468,10 +469,16 @@ export default function EventDetailModal({
                                             {new Date(event.start_time).toLocaleTimeString('en-US', {
                                                 hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
                                             })} UTC
-                                            {event.event_type === 'LONG_PLAN' &&
-                                                ` · ${new Date(event.start_time).toLocaleDateString('en-US', {
+                                            {event.event_type === 'LONG_PLAN'
+                                                ? ` · ${new Date(event.start_time).toLocaleDateString('en-US', {
                                                     month: 'short', day: 'numeric', timeZone: 'UTC',
-                                                }).toUpperCase()}`}
+                                                }).toUpperCase()}`
+                                                : (() => {
+                                                    const d = new Date();
+                                                    d.setUTCDate(d.getUTCDate() + 1);
+                                                    return new Date(event.start_time).toISOString().slice(0, 10) === d.toISOString().slice(0, 10) ? ' · TOMORROW' : '';
+                                                })()
+                                            }
                                         </Text>
                                     </View>
 

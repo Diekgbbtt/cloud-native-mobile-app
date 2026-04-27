@@ -54,9 +54,20 @@ function wordCount(text: string): number {
     return text.trim() ? text.trim().split(/\s+/).length : 0;
 }
 
-/** Returns today's date as YYYY-MM-DD in UTC */
-function todayUTC(): string {
-    return new Date().toISOString().slice(0, 10);
+/**
+ * For SPONTANEOUS events: if the chosen UTC time has already passed today,
+ * schedule for tomorrow. Returns the resolved YYYY-MM-DD string.
+ */
+function resolveSpotaneousDate(timeStr: string): string {
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    const candidate = new Date(`${todayStr}T${timeStr}:00Z`);
+    if (candidate.getTime() <= now.getTime()) {
+        const tomorrow = new Date(now);
+        tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+        return tomorrow.toISOString().slice(0, 10);
+    }
+    return todayStr;
 }
 
 export default function CreateEventScreen() {
@@ -143,14 +154,22 @@ export default function CreateEventScreen() {
     const descOk = descWords <= MAX_DESC_WORDS;
     const dateOk = eventType === 'SPONTANEOUS' || (date.trim().length === 10);
     const timeOk = /^\d{2}:\d{2}$/.test(time.trim());
+
+    // For LONG_PLAN: reject if the date+time combo is in the past or is today with an already-passed time
+    const longPlanFutureOk = (() => {
+        if (eventType !== 'LONG_PLAN') return true;
+        if (date.trim().length !== 10 || !/^\d{2}:\d{2}$/.test(time.trim())) return true; // other validators cover this
+        return new Date(`${date.trim()}T${time.trim()}:00Z`).getTime() > Date.now();
+    })();
+
     const displayPingRemaining = pingRemaining ?? 0;
 
-    const isReady = !isLocked && !!eventType && !!eventVisibility && titleOk && descOk && location.trim() && dateOk && timeOk;
+    const isReady = !isLocked && !!eventType && !!eventVisibility && titleOk && descOk && location.trim() && dateOk && timeOk && longPlanFutureOk;
 
     async function createEvent() {
         if (!isReady || !user?.user_id || !user?.token) return;
         try {
-            const dateStr = eventType === 'SPONTANEOUS' ? todayUTC() : date.trim();
+            const dateStr = eventType === 'SPONTANEOUS' ? resolveSpotaneousDate(time.trim()) : date.trim();
             const startTime = new Date(`${dateStr}T${time.trim()}:00Z`).toISOString();
 
             const endpoint = eventVisibility === 'GLOBAL_BUBBLE' ? '/event/global' : '/event/ping';
@@ -425,8 +444,8 @@ export default function CreateEventScreen() {
                                     </>
                                 )}
 
-                                {/* Fields */}
-                                {eventType && (
+                                {/* Fields — only shown after a valid visibility is chosen */}
+                                {eventType && eventVisibility && (
                                     <View style={styles.formSection}>
 
                                         {/* Title */}
@@ -511,7 +530,7 @@ export default function CreateEventScreen() {
                                             <View style={styles.fieldGroup}>
                                                 <Text style={styles.label}>DATE (YYYY-MM-DD)</Text>
                                                 <TextInput
-                                                    style={styles.input}
+                                                    style={[styles.input, (dateOk && timeOk && !longPlanFutureOk) && styles.inputError]}
                                                     placeholder="E.G. 2026-05-20"
                                                     placeholderTextColor={COLORS.greyText}
                                                     value={date}
@@ -519,6 +538,11 @@ export default function CreateEventScreen() {
                                                     keyboardType="numbers-and-punctuation"
                                                     maxLength={10}
                                                 />
+                                                {dateOk && timeOk && !longPlanFutureOk && (
+                                                    <Text style={styles.fieldErrorHint}>
+                                                        DATE &amp; TIME MUST BE IN THE FUTURE.
+                                                    </Text>
+                                                )}
                                             </View>
                                         )}
 
@@ -534,6 +558,14 @@ export default function CreateEventScreen() {
                                                 keyboardType="numbers-and-punctuation"
                                                 maxLength={5}
                                             />
+                                            {eventType === 'SPONTANEOUS' && /^\d{2}:\d{2}$/.test(time.trim()) && (() => {
+                                                const label = resolveSpotaneousDate(time.trim()) !== new Date().toISOString().slice(0, 10) ? 'TOMORROW' : 'TODAY';
+                                                return (
+                                                    <Text style={styles.dateLabelHint}>
+                                                        BOOKED FOR: {label}
+                                                    </Text>
+                                                );
+                                            })()}
                                         </View>
 
                                         {/* Participant Limit */}
@@ -831,6 +863,20 @@ const styles = StyleSheet.create({
         fontSize: 11,
         fontWeight: '900',
         color: COLORS.purple,
+        letterSpacing: 1.5,
+    },
+    dateLabelHint: {
+        marginTop: 8,
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 1.5,
+    },
+    fieldErrorHint: {
+        marginTop: 8,
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.danger,
         letterSpacing: 1.5,
     },
 });

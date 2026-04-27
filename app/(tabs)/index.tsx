@@ -220,7 +220,11 @@ export default function FeedPage() {
     async function handleRsvp(eventId: string, response: 'ATTEND' | 'DECLINE') {
         if (!userId || !user?.token) return;
         setSelectedEvent(null);
-        setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
+        // On DECLINE: remove from feed immediately.
+        // On ATTEND: keep in feed — participatingIds update below flips the card to ATTENDING badge.
+        if (response === 'DECLINE') {
+            setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
+        }
         const targetEvent = friendEvents.find((event) => event.event_id === eventId);
         if (targetEvent) {
             if (response === 'ATTEND') {
@@ -460,7 +464,14 @@ export default function FeedPage() {
                                             {new Date(ev.start_time).toLocaleTimeString('en-US', {
                                                 hour: '2-digit', minute: '2-digit', timeZone: 'UTC'
                                             })} UTC
-                                            {ev.event_type === 'LONG_PLAN' && ` · ${new Date(ev.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
+                                            {ev.event_type === 'LONG_PLAN'
+                                                ? ` · ${new Date(ev.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`
+                                                : (() => {
+                                                    const d = new Date();
+                                                    d.setUTCDate(d.getUTCDate() + 1);
+                                                    return new Date(ev.start_time).toISOString().slice(0, 10) === d.toISOString().slice(0, 10) ? ' · TOMORROW' : '';
+                                                })()
+                                            }
                                         </Text>
                                     </View>
                                     {ev.created_by === userId ? null : participatingIds.has(ev.event_id) ? (
