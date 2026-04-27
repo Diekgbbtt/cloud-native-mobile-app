@@ -208,12 +208,15 @@ def _make_client(service_dir, app_attr="app"):
 
     # Force re-import so moto-patched boto3 is used
     for mod_name in list(sys.modules):
-        if mod_name in ("main", "dynamo"):
+        if mod_name in ("main", "dynamo", "geoapify_client"):
             del sys.modules[mod_name]
 
     import importlib
-    dynamo_mod = importlib.import_module("dynamo")
-    importlib.reload(dynamo_mod)
+    try:
+        dynamo_mod = importlib.import_module("dynamo")
+        importlib.reload(dynamo_mod)
+    except ModuleNotFoundError:
+        pass
     main_mod = importlib.import_module("main")
     importlib.reload(main_mod)
 
@@ -244,3 +247,8 @@ def event_client():
 @pytest.fixture()
 def newsletter_client():
     return _make_client("newsletter")
+
+
+@pytest.fixture()
+def location_client():
+    return _make_client("location")
