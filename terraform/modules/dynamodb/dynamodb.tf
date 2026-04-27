@@ -70,6 +70,11 @@ resource "aws_dynamodb_table" "events" {
     type = "S"
   }
 
+  attribute {
+    name = "geohash5"
+    type = "S"
+  }
+
   global_secondary_index {
     name            = "EventScopeStartIndex"
     hash_key        = "event_scope"
@@ -80,6 +85,13 @@ resource "aws_dynamodb_table" "events" {
   global_secondary_index {
     name            = "CreatedByTimeIndex"
     hash_key        = "created_by"
+    range_key       = "start_time"
+    projection_type = "ALL"
+  }
+
+  global_secondary_index {
+    name            = "EventGeohashIndex"
+    hash_key        = "geohash5"
     range_key       = "start_time"
     projection_type = "ALL"
   }
@@ -219,7 +231,7 @@ resource "aws_dynamodb_table" "chats" {
   name         = "Chats"
   billing_mode = "PAY_PER_REQUEST"
 
-  hash_key  = "chat_id"
+  hash_key = "chat_id"
 
   attribute {
     name = "chat_id"
