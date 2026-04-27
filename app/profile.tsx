@@ -493,38 +493,31 @@ export default function ProfileScreen() {
                     <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.purple} />
                 }
             >
-                {/* PROFILE/CIRCLE TOGGLE - PURPLE HIGHLIGHT STYLE */}
-                <View style={{ flexDirection: 'row', gap: 24, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 }}>
-                    <TouchableOpacity onPress={() => setActiveView('profile')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                        <Text style={{ 
-                            color: activeView === 'profile' ? COLORS.purple : COLORS.lightText, 
-                            fontSize: 16, 
-                            fontWeight: '900', 
-                            letterSpacing: 1 
-                        }}>
-                            PROFILE
-                        </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={() => setActiveView('friends')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                        <Text style={{ 
-                            color: activeView === 'friends' ? COLORS.purple : COLORS.lightText, 
-                            fontSize: 16, 
-                            fontWeight: '900', 
-                            letterSpacing: 1 
-                        }}>
-                            CIRCLE
-                        </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={() => setActiveView('events')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                        <Text style={{
-                            color: activeView === 'events' ? COLORS.purple : COLORS.lightText,
-                            fontSize: 16,
-                            fontWeight: '900',
-                            letterSpacing: 1,
-                        }}>
-                            MY EVENTS
-                        </Text>
-                    </TouchableOpacity>
+                {/* PROFILE/CIRCLE/MY EVENTS TABS */}
+                <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, justifyContent: 'center' }}>
+                    {(['profile', 'friends', 'events'] as const).map((view) => {
+                        const label = view === 'profile' ? 'PROFILE' : view === 'friends' ? 'CIRCLE' : 'MY EVENTS';
+                        const active = activeView === view;
+                        return (
+                            <TouchableOpacity
+                                key={view}
+                                onPress={() => setActiveView(view)}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                style={{
+                                    backgroundColor: active ? COLORS.purple : '#1C1C1C',
+                                    borderRadius: 20,
+                                    paddingHorizontal: 14,
+                                    paddingVertical: 7,
+                                    borderWidth: 1,
+                                    borderColor: active ? COLORS.purple : COLORS.borderColor,
+                                }}
+                            >
+                                <Text style={{ color: active ? '#FFFFFF' : COLORS.lightText, fontSize: 13, fontWeight: '900', letterSpacing: 0.8 }}>
+                                    {label}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
                 </View>
 
                 {/* PROFILE VIEW */}
@@ -688,28 +681,33 @@ export default function ProfileScreen() {
                 {/* CIRCLE/FRIENDS VIEW */}
                 {activeView === 'friends' && (
                     <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
-                        {/* FRIENDS/REQUESTS TOGGLE - PURPLE HIGHLIGHT STYLE */}
-                        <View style={{ flexDirection: 'row', gap: 24, marginBottom: 20 }}>
-                            <TouchableOpacity onPress={() => setFriendsView('friends')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                                <Text style={{ 
-                                    color: friendsView === 'friends' ? COLORS.purple : COLORS.lightText, 
-                                    fontSize: 14, 
-                                    fontWeight: '900', 
-                                    letterSpacing: 1 
-                                }}>
-                                    FRIENDS ({friends.length})
-                                </Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity onPress={() => setFriendsView('requests')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                                <Text style={{ 
-                                    color: friendsView === 'requests' ? COLORS.purple : COLORS.lightText, 
-                                    fontSize: 14, 
-                                    fontWeight: '900', 
-                                    letterSpacing: 1 
-                                }}>
-                                    REQUESTS {friendRequests.length > 0 && `(${friendRequests.length})`}
-                                </Text>
-                            </TouchableOpacity>
+                        {/* FRIENDS/REQUESTS SUB-TABS */}
+                        <View style={{ flexDirection: 'row', gap: 10, marginBottom: 20, justifyContent: 'center' }}>
+                            {([
+                                { key: 'friends', label: `FRIENDS (${friends.length})` },
+                                { key: 'requests', label: `REQUESTS${friendRequests.length > 0 ? ` (${friendRequests.length})` : ''}` },
+                            ] as const).map(({ key, label }) => {
+                                const active = friendsView === key;
+                                return (
+                                    <TouchableOpacity
+                                        key={key}
+                                        onPress={() => setFriendsView(key)}
+                                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                        style={{
+                                            backgroundColor: active ? COLORS.purple : '#1C1C1C',
+                                            borderRadius: 20,
+                                            paddingHorizontal: 14,
+                                            paddingVertical: 7,
+                                            borderWidth: 1,
+                                            borderColor: active ? COLORS.purple : COLORS.borderColor,
+                                        }}
+                                    >
+                                        <Text style={{ color: active ? '#FFFFFF' : COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 0.8 }}>
+                                            {label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
                         </View>
 
                         {/* FRIENDS LIST */}
@@ -728,20 +726,19 @@ export default function ProfileScreen() {
                                             style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.cardDark, borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: COLORS.borderColor }}
                                             onPress={() => router.push(`/user/${friend.user_id}`)}
                                         >
-                                            {friend.profile_picture_url && (
+                                            {friend.profile_picture_url ? (
                                                 <Image
                                                     source={{ uri: friend.profile_picture_url }}
                                                     style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, resizeMode: 'cover' }}
                                                 />
+                                            ) : (
+                                                <View style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, backgroundColor: COLORS.background, borderWidth: 1, borderColor: COLORS.borderColor, justifyContent: 'center', alignItems: 'center' }}>
+                                                    <Ionicons name="person" size={22} color={COLORS.lightText} />
+                                                </View>
                                             )}
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={{ color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 0.3 }}>
-                                                    {friend.first_name} {friend.last_name}
-                                                </Text>
-                                                <Text style={{ color: COLORS.lightText, fontSize: 10, fontWeight: '700', marginTop: 2 }}>
-                                                    @{friend.username}
-                                                </Text>
-                                            </View>
+                                            <Text style={{ flex: 1, color: COLORS.white, fontSize: 14, fontWeight: '900', letterSpacing: 0.3 }}>
+                                                @{friend.username}
+                                            </Text>
                                             <Ionicons name="chevron-forward" size={16} color={COLORS.purple} />
                                         </TouchableOpacity>
                                     ))
@@ -764,20 +761,19 @@ export default function ProfileScreen() {
                                             key={request.user_id}
                                             style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.cardDark, borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: COLORS.borderColor }}
                                         >
-                                            {request.profile_picture_url && (
+                                            {request.profile_picture_url ? (
                                                 <Image
                                                     source={{ uri: request.profile_picture_url }}
                                                     style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, resizeMode: 'cover' }}
                                                 />
+                                            ) : (
+                                                <View style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, backgroundColor: COLORS.background, borderWidth: 1, borderColor: COLORS.borderColor, justifyContent: 'center', alignItems: 'center' }}>
+                                                    <Ionicons name="person" size={22} color={COLORS.lightText} />
+                                                </View>
                                             )}
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={{ color: COLORS.white, fontSize: 12, fontWeight: '900', letterSpacing: 0.3 }}>
-                                                    {request.first_name} {request.last_name}
-                                                </Text>
-                                                <Text style={{ color: COLORS.lightText, fontSize: 10, fontWeight: '700', marginTop: 2 }}>
-                                                    WANTS TO CONNECT
-                                                </Text>
-                                            </View>
+                                            <Text style={{ flex: 1, color: COLORS.white, fontSize: 14, fontWeight: '900', letterSpacing: 0.3 }}>
+                                                @{request.username}
+                                            </Text>
                                             <View style={{ flexDirection: 'row', gap: 6 }}>
                                                 <TouchableOpacity
                                                     style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.purple, justifyContent: 'center', alignItems: 'center' }}
@@ -803,94 +799,92 @@ export default function ProfileScreen() {
                 {/* MY EVENTS VIEW */}
                 {activeView === 'events' && (
                     <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
-                        <View style={{ flexDirection: 'row', gap: 24, marginBottom: 16 }}>
-                            <TouchableOpacity
-                                onPress={() => setMyEventsMode('created')}
-                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                            >
-                                <Text style={{
-                                    color: myEventsMode === 'created' ? COLORS.purple : COLORS.lightText,
-                                    fontSize: 14,
-                                    fontWeight: '900',
-                                    letterSpacing: 1,
-                                }}>
-                                    CREATED ({mergedCreatedEvents.length})
-                                </Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                onPress={() => setMyEventsMode('participating')}
-                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                            >
-                                <Text style={{
-                                    color: myEventsMode === 'participating' ? COLORS.purple : COLORS.lightText,
-                                    fontSize: 14,
-                                    fontWeight: '900',
-                                    letterSpacing: 1,
-                                }}>
-                                    PARTICIPATING ({participatingEvents.length})
-                                </Text>
-                            </TouchableOpacity>
+                        {/* CREATED/PARTICIPATING SUB-TABS */}
+                        <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, justifyContent: 'center' }}>
+                            {([
+                                { key: 'created', label: `CREATED (${mergedCreatedEvents.length})` },
+                                { key: 'participating', label: `PARTICIPATING (${participatingEvents.length})` },
+                            ] as const).map(({ key, label }) => {
+                                const active = myEventsMode === key;
+                                return (
+                                    <TouchableOpacity
+                                        key={key}
+                                        onPress={() => setMyEventsMode(key)}
+                                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                        style={{
+                                            backgroundColor: active ? COLORS.purple : '#1C1C1C',
+                                            borderRadius: 20,
+                                            paddingHorizontal: 14,
+                                            paddingVertical: 7,
+                                            borderWidth: 1,
+                                            borderColor: active ? COLORS.purple : COLORS.borderColor,
+                                        }}
+                                    >
+                                        <Text style={{ color: active ? '#FFFFFF' : COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 0.8 }}>
+                                            {label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
                         </View>
 
                         {myEventsMode === 'created' && (
-                            <View style={{ flexDirection: 'row', gap: 24, marginBottom: 20 }}>
-                                <TouchableOpacity
-                                    onPress={() => setMyEventsView('SPONTANEOUS')}
-                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                                >
-                                    <Text style={{
-                                        color: myEventsView === 'SPONTANEOUS' ? COLORS.purple : COLORS.lightText,
-                                        fontSize: 14,
-                                        fontWeight: '900',
-                                        letterSpacing: 1,
-                                    }}>
-                                        SPONTANEOUS ({myEvents.filter((ev) => ev.event_type === 'SPONTANEOUS').length})
-                                    </Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    onPress={() => setMyEventsView('LONG_PLAN')}
-                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                                >
-                                    <Text style={{
-                                        color: myEventsView === 'LONG_PLAN' ? COLORS.purple : COLORS.lightText,
-                                        fontSize: 14,
-                                        fontWeight: '900',
-                                        letterSpacing: 1,
-                                    }}>
-                                        LONG PLAN ({myEvents.filter((ev) => ev.event_type === 'LONG_PLAN').length})
-                                    </Text>
-                                </TouchableOpacity>
+                            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 20, justifyContent: 'center' }}>
+                                {([
+                                    { key: 'SPONTANEOUS', label: `SPONTANEOUS (${myEvents.filter((ev) => ev.event_type === 'SPONTANEOUS').length})` },
+                                    { key: 'LONG_PLAN', label: `LONG PLAN (${myEvents.filter((ev) => ev.event_type === 'LONG_PLAN').length})` },
+                                ] as const).map(({ key, label }) => {
+                                    const active = myEventsView === key;
+                                    return (
+                                        <TouchableOpacity
+                                            key={key}
+                                            onPress={() => setMyEventsView(key)}
+                                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                            style={{
+                                                backgroundColor: active ? COLORS.purple : '#1C1C1C',
+                                                borderRadius: 20,
+                                                paddingHorizontal: 14,
+                                                paddingVertical: 7,
+                                                borderWidth: 1,
+                                                borderColor: active ? COLORS.purple : COLORS.borderColor,
+                                            }}
+                                        >
+                                            <Text style={{ color: active ? '#FFFFFF' : COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 0.8 }}>
+                                                {label}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
                             </View>
                         )}
 
                         {myEventsMode === 'participating' && (
-                            <View style={{ flexDirection: 'row', gap: 24, marginBottom: 20 }}>
-                                <TouchableOpacity
-                                    onPress={() => setParticipatingEventsView('SPONTANEOUS')}
-                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                                >
-                                    <Text style={{
-                                        color: participatingEventsView === 'SPONTANEOUS' ? COLORS.purple : COLORS.lightText,
-                                        fontSize: 14,
-                                        fontWeight: '900',
-                                        letterSpacing: 1,
-                                    }}>
-                                        SPONTANEOUS ({participatingEvents.filter((ev) => ev.event_type === 'SPONTANEOUS').length})
-                                    </Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    onPress={() => setParticipatingEventsView('LONG_PLAN')}
-                                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                                >
-                                    <Text style={{
-                                        color: participatingEventsView === 'LONG_PLAN' ? COLORS.purple : COLORS.lightText,
-                                        fontSize: 14,
-                                        fontWeight: '900',
-                                        letterSpacing: 1,
-                                    }}>
-                                        LONG PLAN ({participatingEvents.filter((ev) => ev.event_type === 'LONG_PLAN').length})
-                                    </Text>
-                                </TouchableOpacity>
+                            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 20, justifyContent: 'center' }}>
+                                {([
+                                    { key: 'SPONTANEOUS', label: `SPONTANEOUS (${participatingEvents.filter((ev) => ev.event_type === 'SPONTANEOUS').length})` },
+                                    { key: 'LONG_PLAN', label: `LONG PLAN (${participatingEvents.filter((ev) => ev.event_type === 'LONG_PLAN').length})` },
+                                ] as const).map(({ key, label }) => {
+                                    const active = participatingEventsView === key;
+                                    return (
+                                        <TouchableOpacity
+                                            key={key}
+                                            onPress={() => setParticipatingEventsView(key)}
+                                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                            style={{
+                                                backgroundColor: active ? COLORS.purple : '#1C1C1C',
+                                                borderRadius: 20,
+                                                paddingHorizontal: 14,
+                                                paddingVertical: 7,
+                                                borderWidth: 1,
+                                                borderColor: active ? COLORS.purple : COLORS.borderColor,
+                                            }}
+                                        >
+                                            <Text style={{ color: active ? '#FFFFFF' : COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 0.8 }}>
+                                                {label}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
                             </View>
                         )}
 

@@ -43,6 +43,7 @@ class PingCreateRequest(BaseModel):
     participant_limit: int | None = None
     radius: int | None = None
     invited_friend_ids: list[str] = []
+    visibility: str = 'FRIEND_CIRCLE'
 
 
 class EventUpdateRequest(BaseModel):
@@ -54,6 +55,8 @@ class EventUpdateRequest(BaseModel):
     start_time: str
     participant_limit: int | None = None
     radius: int | None = None
+    visibility: str | None = None
+    new_invited_friend_ids: list[str] = []
 
 
 class RSVPRequest(BaseModel):
@@ -125,15 +128,15 @@ def _count_user_events_in_window(user_id: str, window_start: datetime) -> int:
 def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool:
     """
     Visibility rules:
-    - SPONTANEOUS: created in the current window (created_at >= window_start).
-    - LONG_PLAN: visible from 8:30 AM on the event day until the event start_time.
+    - SPONTANEOUS: created in the current 8:30 AM window.
+    - LONG_PLAN: visible from the moment of creation until the event's start_time.
     """
     event_type = item.get("event_type", "SPONTANEOUS")
 
     if event_type == "SPONTANEOUS":
         return item.get("created_at", "") >= window_start.isoformat()
 
-    # LONG_PLAN
+    # LONG_PLAN — stays on feed from creation until the event begins
     start_time_str = item.get("start_time")
     if not start_time_str:
         return False
@@ -141,9 +144,7 @@ def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool
         start_time = datetime.fromisoformat(start_time_str)
         if start_time.tzinfo is None:
             start_time = start_time.replace(tzinfo=timezone.utc)
-        # 8:30 AM UTC on the event's day
-        event_day_830 = start_time.replace(hour=8, minute=30, second=0, microsecond=0)
-        return event_day_830 <= now < start_time
+        return now < start_time
     except Exception:
         return False
 
@@ -222,6 +223,7 @@ def create_ping(req: PingCreateRequest):
         "created_at": created_at,
         "participant_limit": req.participant_limit,
         "radius": req.radius,
+        "visibility": req.visibility,
     }
     events_table.put_item(Item=item)
 
@@ -230,27 +232,18 @@ def create_ping(req: PingCreateRequest):
     if chat_result:
         item["chat_id"] = chat_result.get("chat_id")
 
-    # Publish notifications — if specific friends were invited, target only them;
-    # otherwise broadcast to all friends of the creator.
-    try:
-        if events_notification_queue_url:
-            if req.invited_friend_ids:
-                for friend_id in req.invited_friend_ids:
-                    sqs_client.send_message(
-                        QueueUrl=events_notification_queue_url,
-                        MessageBody=json.dumps(
-                            {"event_id": event_id, "target_friend_id": friend_id}
-                        ),
-                    )
-            else:
+    # Push notifications only for SPONTANEOUS events; LONG_PLAN is sent without push notification.
+    if req.event_type == 'SPONTANEOUS':
+        try:
+            if events_notification_queue_url:
                 sqs_client.send_message(
                     QueueUrl=events_notification_queue_url,
                     MessageBody=json.dumps(
                         {"event_id": event_id, "creator_user_id": req.user_id}
                     ),
                 )
-    except Exception:
-        logger.exception("Failed to publish event notification to SQS")
+        except Exception:
+            logger.exception("Failed to publish event notification to SQS")
 
     return item
 
@@ -356,9 +349,43 @@ def rsvp_event(req: RSVPRequest):
     Record a user's RSVP for an event (ATTEND / MAYBE / DECLINE).
     - Storing the RSVP dismisses the event from both Feed and Newsletter for this user.
     - ATTEND and MAYBE also add the user as a participant (for future group chat).
+    - ATTEND is rejected with 409 if the event's participant_limit is already reached.
+      The limit counts the creator + all attending participants.
     """
     if req.response not in ("ATTEND", "MAYBE", "DECLINE"):
         raise HTTPException(status_code=400, detail="response must be ATTEND, MAYBE, or DECLINE")
+
+    # Fetch event once — needed for creator guard and limit check
+    event_resp = events_table.get_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
+    event_item = event_resp.get("Item") or {}
+    if not event_item:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if event_item.get("created_by") == req.user_id:
+        raise HTTPException(status_code=400, detail="Creator cannot RSVP their own event")
+
+    if req.response in ("ATTEND", "MAYBE"):
+        limit = event_item.get("participant_limit")
+        if limit:
+            try:
+                limit_int = int(limit)
+            except (TypeError, ValueError):
+                limit_int = 0
+            if limit_int > 0:
+                participant_resp = events_table.query(
+                    KeyConditionExpression=(
+                        Key("PK").eq(f"EVENT#{req.event_id}") &
+                        Key("SK").begins_with("PARTICIPANT#")
+                    )
+                )
+                existing_ids = {
+                    item["user_id"]
+                    for item in participant_resp.get("Items", [])
+                }
+                # Exclude self so MAYBE→ATTEND upgrades are always allowed
+                existing_ids.discard(req.user_id)
+                # limit - 1 slots are available for non-creator attendees
+                if len(existing_ids) >= limit_int - 1:
+                    raise HTTPException(status_code=409, detail="Event is full")
 
     rsvp_item = {
         "PK": f"USER#{req.user_id}#RSVP",
@@ -439,8 +466,12 @@ async def friends_events(user_id: str):
             event_id = item.get("event_id", "")
             if event_id in responded_ids:
                 continue
-            if _is_event_visible(item, now, window_start):
-                all_events.append(item)
+            if not _is_event_visible(item, now, window_start):
+                continue
+            # CLOSE_CIRCLE events are only visible to close friends (not yet implemented — hidden)
+            if item.get("visibility") == "CLOSE_CIRCLE":
+                continue
+            all_events.append(item)
 
     # Enrich each event with the creator's username and profile picture
     creator_ids = {item.get("created_by") for item in all_events if item.get("created_by")}
@@ -471,7 +502,16 @@ async def delete_event(req: DeleteEventRequest):
         raise HTTPException(status_code=404, detail="Event not found")
     if item.get("created_by") != req.user_id:
         raise HTTPException(status_code=403, detail="Only the creator can delete this event")
+
+    # Delete METADATA first, then cascade-delete all PARTICIPANT# and INVITE# records
     events_table.delete_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
+    all_records = events_table.query(
+        KeyConditionExpression=Key("PK").eq(f"EVENT#{req.event_id}")
+    )
+    with events_table.batch_writer() as batch:
+        for record in all_records.get("Items", []):
+            batch.delete_item(Key={"PK": record["PK"], "SK": record["SK"]})
+
     return {"status": "deleted", "event_id": req.event_id}
 
 
@@ -489,40 +529,47 @@ def update_event(req: EventUpdateRequest):
     if item.get("created_by") != req.user_id:
         raise HTTPException(status_code=403, detail="Only the creator can update this event")
 
+    update_expr = (
+        "SET title = :t, description = :d, #loc = :l, "
+        "start_time = :st, participant_limit = :pl, radius = :r"
+    )
+    expr_values = {
+        ":t": req.title,
+        ":d": req.description,
+        ":l": req.location,
+        ":st": req.start_time,
+        ":pl": req.participant_limit,
+        ":r": req.radius,
+    }
+    if req.visibility:
+        update_expr += ", visibility = :vis"
+        expr_values[":vis"] = req.visibility
+
     events_table.update_item(
         Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"},
-        UpdateExpression=(
-            "SET title = :t, description = :d, #loc = :l, "
-            "start_time = :st, participant_limit = :pl, radius = :r"
-        ),
+        UpdateExpression=update_expr,
         ExpressionAttributeNames={"#loc": "location"},
-        ExpressionAttributeValues={
-            ":t": req.title,
-            ":d": req.description,
-            ":l": req.location,
-            ":st": req.start_time,
-            ":pl": req.participant_limit,
-            ":r": req.radius,
-        },
+        ExpressionAttributeValues=expr_values,
     )
 
-    # Notify attending participants of the change
+    # Notify all attending participants of the edit (SPONTANEOUS only)
     try:
-        participant_resp = events_table.query(
-            KeyConditionExpression=(
-                Key("PK").eq(f"EVENT#{req.event_id}") &
-                Key("SK").begins_with("PARTICIPANT#")
-            )
-        )
-        for p_item in participant_resp.get("Items", []):
-            participant_id = p_item.get("user_id")
-            if participant_id and participant_id != req.user_id and events_notification_queue_url:
-                sqs_client.send_message(
-                    QueueUrl=events_notification_queue_url,
-                    MessageBody=json.dumps(
-                        {"event_id": req.event_id, "target_friend_id": participant_id}
-                    ),
+        if events_notification_queue_url and item.get("event_type") == "SPONTANEOUS":
+            participant_resp = events_table.query(
+                KeyConditionExpression=(
+                    Key("PK").eq(f"EVENT#{req.event_id}") &
+                    Key("SK").begins_with("PARTICIPANT#")
                 )
+            )
+            for p_item in participant_resp.get("Items", []):
+                participant_id = p_item.get("user_id")
+                if participant_id and participant_id != req.user_id:
+                    sqs_client.send_message(
+                        QueueUrl=events_notification_queue_url,
+                        MessageBody=json.dumps(
+                            {"event_id": req.event_id, "target_friend_id": participant_id}
+                        ),
+                    )
     except Exception:
         logger.exception("Failed to notify participants of event update")
 
@@ -625,13 +672,11 @@ async def participating_events(user_id: str):
 @router.get("/user-events")
 async def user_events(creator_id: str, viewer_id: str):
     """
-    Returns visible events created by creator_id, annotated with the viewer's
+    Returns all events created by creator_id, annotated with the viewer's
     RSVP response (viewer_rsvp: ATTEND | MAYBE | DECLINE | null).
-    Used on profile pages so the viewer can see events and their own RSVP status.
+    Used on profile pages so the viewer can see the creator's full event history.
+    No visibility window filter is applied — matches /my-events behaviour.
     """
-    now = datetime.now(timezone.utc)
-    window_start = _get_window_start()
-
     # Viewer's existing RSVPs
     rsvp_resp = events_table.query(
         KeyConditionExpression=(
@@ -652,12 +697,53 @@ async def user_events(creator_id: str, viewer_id: str):
     )
     result = []
     for item in scan_resp.get("Items", []):
-        if not _is_event_visible(item, now, window_start):
-            continue
         event_id = item.get("event_id", "")
+        # CLOSE_CIRCLE events are only visible to close friends (not yet implemented — hidden)
+        if item.get("visibility") == "CLOSE_CIRCLE" and viewer_id != creator_id:
+            continue
         result.append({**item, "viewer_rsvp": rsvp_map.get(event_id)})
 
     result.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"count": len(result), "items": result}
+
+
+@router.get("/invitees")
+async def event_invitees(event_id: str):
+    """
+    Returns all users who were invited to a PRIVATE event, enriched with
+    their RSVP status (ATTEND / DECLINE / null for pending).
+    """
+    invite_resp = events_table.query(
+        KeyConditionExpression=(
+            Key("PK").eq(f"EVENT#{event_id}") &
+            Key("SK").begins_with("INVITE#")
+        )
+    )
+    result = []
+    for invite in invite_resp.get("Items", []):
+        uid = invite.get("user_id")
+        if not uid:
+            continue
+        # Get RSVP status
+        rsvp_resp = events_table.get_item(
+            Key={"PK": f"USER#{uid}#RSVP", "SK": f"EVENT#{event_id}"}
+        )
+        rsvp_item = rsvp_resp.get("Item")
+        rsvp_status = rsvp_item.get("response") if rsvp_item else None
+
+        # Enrich with profile
+        profile_resp = users_table.get_item(Key={"PK": f"USER#{uid}", "SK": "PROFILE"})
+        profile = profile_resp.get("Item") or {}
+
+        result.append({
+            "user_id": uid,
+            "rsvp": rsvp_status,
+            "username": profile.get("username"),
+            "first_name": profile.get("first_name"),
+            "last_name": profile.get("last_name"),
+            "profile_picture_url": profile.get("profile_picture_url"),
+            "invited_at": invite.get("invited_at"),
+        })
     return {"count": len(result), "items": result}
 
 

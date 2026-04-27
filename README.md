@@ -117,13 +117,31 @@ The Feed and Newsletter tabs are locked behind a "VISION / OBSCURED" overlay unt
 
 Users can create up to **5 events per daily window** (resets at 8:30 AM UTC).
 
-**Spontaneous** events appear in friends' feeds immediately and stay visible for the rest of the current window.
+**Spontaneous** events appear in friends' feeds immediately (with push notifications) and stay visible for the rest of the current window.
 
-**Long Plan** events become visible to friends at **8:30 AM UTC on the event day** and disappear once the event's start time passes.
+**Long Plan** events are sent to friends' feeds immediately but **without push notifications**. They disappear once the event's start time passes.
 
 Friends can respond to events with **Attend**, **Maybe**, or **Decline**. Once a response is recorded, the event is removed from both the Feed and Newsletter tabs — no refresh needed.
 
 The Create Event screen shows a live quota bar (`X / 5 EVENTS REMAINING TODAY`) and blocks the form entirely when the daily limit is reached. The Ping button in the Feed/Newsletter floating deck shows the remaining count and is disabled at zero.
+
+### Visibility
+
+Each event has a visibility level chosen at creation:
+
+| Visibility | Who sees it |
+|---|---|
+| **FRIEND CIRCLE** | All of the creator's friends |
+| **CLOSE CIRCLE** | Only friends the creator has personally marked as close friends (feature not yet fully implemented — events are currently only visible to the creator) |
+| **GLOBAL BUBBLE** | All friends + featured on the Discovery tab for nearby users; restricted to Business and Influencer accounts |
+
+### Feed tab structure
+
+Both the **INNER** and **FEED** views include an **ALL / POSTS / EVENTS** sub-tab row. The EVENTS tab includes a cycling filter button (ALL → SPONTANEOUS → LONG-TERM → ALL) aligned to the far right.
+
+### Group chat (coming soon)
+
+Each event detail screen includes a **CHAT** button. Once chat is implemented, attending an event will automatically add the user to the event's group chat; leaving will remove them. Events viewed from the Discovery tab do not auto-add the viewer to the group chat.
 
 ---
 

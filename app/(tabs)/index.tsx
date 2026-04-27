@@ -67,6 +67,7 @@ interface FriendEvent {
     created_at: string;
     participant_limit?: number;
     radius?: number;
+    visibility?: string;
 }
 
 // ==========================================
@@ -91,6 +92,8 @@ export default function FeedPage() {
     const [hasPostedToday, setHasPostedToday] = useState(false);
     const [pingRemaining, setPingRemaining] = useState<number | null>(null);
     const [activeView, setActiveView] = useState<'inner-circle' | 'feed'>('inner-circle');
+    const [innerSubView, setInnerSubView] = useState<'all' | 'posts' | 'events'>('all');
+    const [eventTypeFilter, setEventTypeFilter] = useState<'all' | 'spontaneous' | 'long_plan'>('all');
 
     const userId = user?.user_id;
 
@@ -142,9 +145,12 @@ export default function FeedPage() {
 
             const friendItems: FriendEvent[] = eventsRes.ok ? ((await eventsRes.json()).items ?? []) : [];
             const myItems: FriendEvent[] = myEventsRes.ok ? ((await myEventsRes.json()).items ?? []) : [];
-            const merged = [...myItems, ...friendItems].sort((a, b) =>
-                b.created_at.localeCompare(a.created_at)
-            );
+            const sortEvents = (a: FriendEvent, b: FriendEvent) => {
+                if (a.event_type !== b.event_type)
+                    return a.event_type === 'SPONTANEOUS' ? -1 : 1;
+                return new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
+            };
+            const merged = [...myItems, ...friendItems].sort(sortEvents);
 
             // Merge participating events from local store (within 24h window for LONG_PLAN)
             const storedParticipating = getParticipatingEvents(userId);
@@ -157,7 +163,7 @@ export default function FeedPage() {
             const extra = participating24h
                 .filter(e => !mergedIds.has(e.event_id))
                 .map(e => e as unknown as FriendEvent);
-            setFriendEvents([...merged, ...extra].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+            setFriendEvents([...merged, ...extra].sort(sortEvents));
             setParticipatingIds(new Set(storedParticipating.map(e => e.event_id)));
 
             // 8:30 AM UTC window logic
@@ -303,11 +309,53 @@ export default function FeedPage() {
                     </TouchableOpacity>
                 </View>
 
-                {/* LIVE EVENTS / PINGS - INNER CIRCLE ONLY */}
-                {activeView === 'inner-circle' && (eventsLoading ? (
+                {/* SUB-TABS: ALL / POSTS / EVENTS */}
+                <View style={styles.subTabRow}>
+                    {(['all', 'posts', 'events'] as const).map((tab) => {
+                        const label = tab === 'all' ? 'ALL' : tab === 'posts' ? 'POSTS' : 'EVENTS';
+                        const active = innerSubView === tab;
+                        return (
+                            <TouchableOpacity
+                                key={tab}
+                                onPress={() => {
+                                    setInnerSubView(tab);
+                                    if (tab === 'events') setEventTypeFilter('all');
+                                }}
+                                style={[styles.subTab, active && styles.subTabActive]}
+                            >
+                                <Text style={[styles.subTabText, active && styles.subTabTextActive]}>
+                                    {label}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                    {innerSubView !== 'posts' && (
+                        <TouchableOpacity
+                            onPress={() => setEventTypeFilter(prev =>
+                                prev === 'all' ? 'spontaneous' : prev === 'spontaneous' ? 'long_plan' : 'all'
+                            )}
+                            style={styles.eventCycleBtn}
+                        >
+                            <Text style={styles.eventCycleText}>
+                                {eventTypeFilter === 'spontaneous' ? 'SPONTANEOUS' : eventTypeFilter === 'long_plan' ? 'LONG-TERM' : 'ALL'}
+                            </Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+
+                {/* LIVE EVENTS / PINGS */}
+                {innerSubView !== 'posts' && (eventsLoading ? (
                     <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
-                ) : friendEvents.length > 0 ? (
-                    friendEvents.map((ev) => (
+                ) : (() => {
+                    const displayedEvents = eventTypeFilter === 'all'
+                        ? friendEvents
+                        : friendEvents.filter(ev =>
+                            eventTypeFilter === 'spontaneous'
+                                ? ev.event_type === 'SPONTANEOUS'
+                                : ev.event_type === 'LONG_PLAN'
+                        );
+                    return displayedEvents.length > 0 ? (
+                    displayedEvents.map((ev) => (
                         <TouchableOpacity 
                             key={ev.event_id} 
                             style={styles.blockWrapper}
@@ -331,7 +379,28 @@ export default function FeedPage() {
                                     ]}>
                                         {ev.event_type === 'SPONTANEOUS' ? 'LIVE PING // SPONTANEOUS' : 'PING // LONG PLAN'}
                                     </Text>
-                                    {ev.created_by !== userId && ev.created_by_username ? (
+                                    {ev.created_by === userId ? (
+                                        <View style={styles.cardByRow}>
+                                            {user?.profile_picture_url ? (
+                                                <Image
+                                                    source={{ uri: user.profile_picture_url }}
+                                                    style={styles.cardByAvatar}
+                                                />
+                                            ) : (
+                                                <View style={[styles.cardByAvatar, styles.cardByAvatarPlaceholder,
+                                                    ev.event_type === 'SPONTANEOUS' && styles.cardByAvatarPlaceholderLight
+                                                ]}>
+                                                    <Ionicons name="person" size={10} color={ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.purple} />
+                                                </View>
+                                            )}
+                                            <Text style={[
+                                                styles.urgentHeaderText,
+                                                { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.lightText, opacity: 0.7 }
+                                            ]}>
+                                                BY // YOU
+                                            </Text>
+                                        </View>
+                                    ) : ev.created_by_username ? (
                                         <View style={styles.cardByRow}>
                                             {ev.created_by_profile_picture_url ? (
                                                 <Image
@@ -427,10 +496,27 @@ export default function FeedPage() {
                             </View>
                         </TouchableOpacity>
                     ))
-                ) : null)}
+                ) : (
+                    <View style={styles.blockWrapper}>
+                        <View style={[styles.darkCard, { padding: 28, alignItems: 'center' }]}>
+                            <Ionicons name="calendar-outline" size={36} color={COLORS.purple} style={{ marginBottom: 12 }} />
+                            <Text style={styles.inlineLockTitle}>NO EVENTS YET</Text>
+                            <Text style={[styles.inlineLockSubtitle, { marginBottom: 20 }]}>
+                                YOUR CIRCLE HASN'T CREATED ANY EVENTS.
+                            </Text>
+                            <TouchableOpacity
+                                style={styles.inlineUnlockButton}
+                                onPress={() => router.push('/create-event')}
+                            >
+                                <Text style={styles.inlineUnlockText}>CREATE EVENT</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                );
+                })())}
 
                 {/* DAILY POSTS */}
-                {!hasPostedToday ? (
+                {innerSubView !== 'events' && (!hasPostedToday ? (
                     <View style={styles.blockWrapper}>
                         <View
                             style={[styles.darkCard, { backgroundColor: COLORS.offWhite, opacity: 0.15 }]}
@@ -471,13 +557,38 @@ export default function FeedPage() {
                 ) : (
                     <PostLockOverlay isLocked={!hasPostedToday}>
                         {displayedPosts.length === 0 ? (
-                            <View style={styles.blockWrapper}>
-                                <View style={[styles.darkCard, { padding: 24 }]}>
-                                    <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
-                                    <Text style={[styles.headlineText, { fontSize: 20 }]}>NO DISPATCHES YET TODAY.</Text>
-                                    <Text style={styles.articleBody}>Your inner circle hasn't posted yet.</Text>
+                            innerSubView === 'posts' ? (
+                                <View style={styles.blockWrapper}>
+                                    <View
+                                        style={[styles.darkCard, { backgroundColor: COLORS.offWhite, opacity: 0.15 }]}
+                                        pointerEvents="none"
+                                    >
+                                        <View style={styles.postContent}>
+                                            <Text style={styles.newsletterCategory}>RECAP // MORNING DISPATCH</Text>
+                                            <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 28 }]}>
+                                                YOUR CIRCLE'S DAILY POSTS ARRIVE AT 8:30 AM.
+                                            </Text>
+                                        </View>
+                                    </View>
+                                    <View style={styles.inlineLockOverlay}>
+                                        <View style={styles.inlineLockBox}>
+                                            <Ionicons name="eye-off" size={36} color={COLORS.purple} style={{ marginBottom: 10 }} />
+                                            <Text style={styles.inlineLockTitle}>VISION / OBSCURED</Text>
+                                            <Text style={styles.inlineLockSubtitle}>
+                                                YOUR CIRCLE HASN'T POSTED YET TODAY.
+                                            </Text>
+                                        </View>
+                                    </View>
                                 </View>
-                            </View>
+                            ) : (
+                                <View style={styles.blockWrapper}>
+                                    <View style={[styles.darkCard, { padding: 24 }]}>
+                                        <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
+                                        <Text style={[styles.headlineText, { fontSize: 20 }]}>NO DISPATCHES YET TODAY.</Text>
+                                        <Text style={styles.articleBody}>Your inner circle hasn't posted yet.</Text>
+                                    </View>
+                                </View>
+                            )
                         ) : (
                             displayedPosts.map((item) => (
                                 <View key={item.post_id} style={styles.blockWrapper}>
@@ -506,9 +617,9 @@ export default function FeedPage() {
                             ))
                         )}
                     </PostLockOverlay>
-                )}
+                ))}
 
-                
+
             </ScrollView>
 
             {/* EVENT DETAILS MODAL */}
@@ -604,9 +715,9 @@ export default function FeedPage() {
 // ==========================================
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.background },
-    scrollContent: { paddingTop: 10, paddingBottom: 140 },
+    scrollContent: { paddingTop: 0, paddingBottom: 140 },
 
-    headerContainer: { paddingHorizontal: 20, marginBottom: 30, alignItems: 'flex-start' },
+    headerContainer: { paddingHorizontal: 20, marginBottom: 4, alignItems: 'flex-start' },
     issueRow: {
         borderWidth: 2, borderColor: COLORS.purple,
         paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginBottom: 15,
@@ -621,8 +732,8 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'baseline',
         paddingHorizontal: 16,
-        paddingTop: 8,
-        marginBottom: 16,
+        paddingTop: 2,
+        marginBottom: 10,
     },
     massiveTab: {
         fontSize: 40,
@@ -773,6 +884,53 @@ const styles = StyleSheet.create({
     },
     cardByAvatarPlaceholderLight: {
         backgroundColor: 'rgba(0,0,0,0.25)',
+    },
+
+    subTabRow: {
+        flexDirection: 'row',
+        paddingHorizontal: 16,
+        gap: 8,
+        marginBottom: 14,
+    },
+    subTab: {
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        backgroundColor: '#1C1C1C',
+    },
+    subTabActive: {
+        borderColor: COLORS.purple,
+        backgroundColor: 'rgba(139,44,255,0.15)',
+    },
+    subTabText: {
+        fontSize: 11,
+        fontWeight: '800',
+        letterSpacing: 0.8,
+        color: COLORS.lightText,
+    },
+    subTabTextActive: {
+        color: COLORS.purple,
+    },
+
+    eventCycleBtn: {
+        marginLeft: 'auto',
+        minWidth: 116,
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        backgroundColor: '#1C1C1C',
+    },
+    eventCycleText: {
+        fontSize: 11,
+        fontWeight: '800',
+        letterSpacing: 0.8,
+        color: COLORS.lightText,
+        textAlign: 'center',
     },
 
 });

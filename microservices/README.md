@@ -13,7 +13,7 @@ Each microservice is a FastAPI app running as its own ECS Fargate task inside Lo
 | `user` | 3001 | Registration, profile, search, presigned S3 upload URL |
 | `feed` | 3002 | Main feed, search, like, comment |
 | `newsletter` | 3003 | Daily newsletter, friend selection, settings |
-| `event` | 3004 | Create event, event details, media upload URL |
+| `event` | 3004 | Create event (FRIEND_CIRCLE / CLOSE_CIRCLE / GLOBAL_BUBBLE visibility), event details, RSVP, participant list, media upload URL |
 | `chat` | 3005 | Send message, chat history |
 | `dailypost` | 3006 | Create daily post, fetch feed of delivered posts, share posts, media upload URL |
 | `social` | 3007 | Send/accept/reject friend requests, delete friendships, fetch friends list, friendship status |
@@ -137,23 +137,30 @@ pytest test_google_auth_lambda.py -v
 
 #### Event service create-event tests (`test_event_service.py` — `TestCreateEvent`)
 
-`POST /event/create` now requires `creator_user_id` and publishes an SQS notification after a successful DynamoDB write.
+`POST /event/global` creates an event and publishes an SQS notification after a successful DynamoDB write. SPONTANEOUS events trigger push notifications; LONG_PLAN events do not.
 
 **Request body fields:**
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `event_id` | `str` | yes | Unique event identifier |
-| `scope` | `str` | yes | `"public"` or `"private"` |
+| `visibility` | `str` | no | `"FRIEND_CIRCLE"` (default), `"CLOSE_CIRCLE"`, or `"GLOBAL_BUBBLE"` |
 | `start_time` | `str` | yes | ISO 8601 timestamp |
 | `creator_user_id` | `str` | yes | ID of the user creating the event; stored as `creator_id` in DynamoDB |
 | `cover_image_url` | `str \| null` | no | Public URL or `s3://` URI (normalized to HTTP on write) |
 
+**Visibility behaviour:**
+- `FRIEND_CIRCLE` — visible to all friends of the creator.
+- `CLOSE_CIRCLE` — intended for close friends only; currently hidden from all non-creator feeds until the close-friends feature is implemented.
+- `GLOBAL_BUBBLE` — visible to friends and on the Discovery tab; restricted to Business and Influencer accounts.
+
 **Behaviour contracts established by the tests:**
 - `creator_user_id` is a required field; omitting it yields HTTP 422.
 - `creator_id` is persisted on the DynamoDB item (`PK=EVENT#{event_id}`, `SK=METADATA`) and returned in the response.
-- After a successful PutItem, a JSON message `{"event_id": ..., "creator_user_id": ...}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`.
+- After a successful PutItem for SPONTANEOUS events, a JSON message `{"event_id": ..., "creator_user_id": ...}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`.
+- LONG_PLAN events are stored but no SQS message is sent (no push notification).
 - SQS publish failures are caught and logged; the HTTP response is always 200 when DynamoDB write succeeds.
+- No `INVITE#` records are created — invitation management has been removed.
 
 **conftest.py additions:**
 - `SQS_ENDPOINT` is cleared from environment (same pattern as `DYNAMODB_ENDPOINT`).

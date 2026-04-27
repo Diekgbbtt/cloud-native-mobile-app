@@ -48,14 +48,6 @@ locals {
           path    = "search"
           methods = ["GET"]
         }
-        like = {
-          path    = "like"
-          methods = ["POST"]
-        }
-        comment = {
-          path    = "comment"
-          methods = ["POST"]
-        }
       }
     }
     newsletter = {
@@ -113,6 +105,26 @@ locals {
         delete_event = {
           path    = "delete"
           methods = ["DELETE"]
+        }
+        global = {
+          path    = "global"
+          methods = ["POST"]
+        }
+        update = {
+          path    = "update"
+          methods = ["PUT"]
+        }
+        participants = {
+          path    = "participants"
+          methods = ["GET"]
+        }
+        invitees = {
+          path    = "invitees"
+          methods = ["GET"]
+        }
+        participating_events = {
+          path    = "participating-events"
+          methods = ["GET"]
         }
       }
     }

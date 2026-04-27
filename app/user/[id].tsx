@@ -141,15 +141,29 @@ export default function PublicProfileScreen() {
         console.log('[FRONTEND] hasPostedToday:', hasPostedToday);
     }, [hasPostedToday]);
 
-    const fetchProfileEvents = async (status: FriendshipStatus) => {
-        if ((status !== 'FRIENDS' && !isOwnProfile) || !user?.user_id || !user?.token || !targetUserId) return;
+    const fetchProfileEvents = async (_status?: FriendshipStatus) => {
+        if (!user?.user_id || !user?.token || !targetUserId) return;
         setEventsLoading(true);
         try {
-            const res = await authenticatedFetch(
-                `/event/user-events?creator_id=${targetUserId}&viewer_id=${user.user_id}`,
-                user.token
-            );
-            setProfileEvents(res.items ?? []);
+            // Own profile: my-events (no filter, full list).
+            // Other profiles: user-events filters PRIVATE events to invited users only
+            // and annotates viewer_rsvp server-side.
+            let rawItems: ProfileEvent[];
+            if (isOwnProfile) {
+                const res = await authenticatedFetch(
+                    `/event/my-events?user_id=${targetUserId}`,
+                    user.token
+                );
+                rawItems = res.items ?? [];
+                setProfileEvents(rawItems);
+            } else {
+                const res = await authenticatedFetch(
+                    `/event/user-events?creator_id=${targetUserId}&viewer_id=${user.user_id}`,
+                    user.token
+                );
+                rawItems = res.items ?? [];
+                setProfileEvents(rawItems);
+            }
         } catch {
             setProfileEvents([]);
         } finally {
@@ -351,6 +365,21 @@ export default function PublicProfileScreen() {
                 body: JSON.stringify({ user_id: user.user_id, event_id: eventId, response }),
             });
         } catch {}
+    };
+
+    const handleDeleteEvent = async (eventId: string) => {
+        if (!user?.user_id || !user?.token) return;
+        setSelectedEvent(null);
+        setProfileEvents(prev => prev.filter(e => e.event_id !== eventId));
+        try {
+            await authenticatedFetch(`/event/delete`, user.token, {
+                method: 'DELETE',
+                body: JSON.stringify({ user_id: user.user_id, event_id: eventId }),
+            });
+        } catch {
+            // restore on failure
+            loadProfileData();
+        }
     };
 
     const handleLeaveEvent = async (eventId: string) => {
@@ -673,8 +702,7 @@ export default function PublicProfileScreen() {
                 )}
 
                 {/* Events created by this user */}
-                {(isOwnProfile || friendStatus === 'FRIENDS') && (
-                    <View style={styles.postSection}>
+                <View style={styles.postSection}>
                         <View style={styles.postSectionHeader}>
                             <Ionicons name="flash-outline" size={16} color={COLORS.lightText} />
                             <Text style={styles.postSectionTitle}>LIVE PINGS</Text>
@@ -727,7 +755,6 @@ export default function PublicProfileScreen() {
                             })
                         )}
                     </View>
-                )}
 
                 <View style={{ height: 40 }} />
             </ScrollView>
@@ -739,6 +766,7 @@ export default function PublicProfileScreen() {
                 token={user?.token}
                 isParticipating={selectedEvent ? profileEvents.find(e => e.event_id === selectedEvent.event_id)?.viewer_rsvp === 'ATTEND' : false}
                 onClose={() => setSelectedEvent(null)}
+                onDelete={handleDeleteEvent}
                 onAttend={(eventId) => handleEventRsvp(eventId, 'ATTEND')}
                 onDecline={(eventId) => handleEventRsvp(eventId, 'DECLINE')}
                 onLeave={handleLeaveEvent}

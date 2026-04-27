@@ -41,6 +41,7 @@ export interface EventData {
     participant_limit?: number;
     radius?: number;
     deleted_by_creator?: boolean;
+    visibility?: string;
 }
 
 interface EventParticipant {
@@ -65,6 +66,7 @@ interface EventDetailModalProps {
     onDecline?: (eventId: string) => void;
     onParticipantPress: (userId: string) => void;
     onEventUpdated?: (updated: EventData) => void;
+    disableChat?: boolean;
 }
 
 export default function EventDetailModal({
@@ -80,6 +82,7 @@ export default function EventDetailModal({
     onDecline,
     onParticipantPress,
     onEventUpdated,
+    disableChat = false,
 }: EventDetailModalProps) {
     const [participants, setParticipants] = useState<EventParticipant[]>([]);
     const [participantsLoading, setParticipantsLoading] = useState(false);
@@ -95,6 +98,7 @@ export default function EventDetailModal({
     const [editParticipantLimit, setEditParticipantLimit] = useState('');
     const [editRadius, setEditRadius] = useState('');
     const [saving, setSaving] = useState(false);
+    const [editVisibility, setEditVisibility] = useState<string>('FRIEND_CIRCLE');
 
     const isCreator = !!event && !!currentUserId && event.created_by === currentUserId;
 
@@ -175,6 +179,7 @@ export default function EventDetailModal({
         setEditTime(dt.toISOString().slice(11, 16));
         setEditParticipantLimit(event.participant_limit != null ? String(event.participant_limit) : '');
         setEditRadius(event.radius != null ? String(event.radius) : '');
+        setEditVisibility(event.visibility ?? 'FRIEND_CIRCLE');
         setEditMode(true);
     }
 
@@ -209,6 +214,7 @@ export default function EventDetailModal({
                     start_time: startTime,
                     participant_limit: editParticipantLimit ? parseInt(editParticipantLimit) : null,
                     radius: editRadius ? parseInt(editRadius) : null,
+                    visibility: editVisibility,
                 }),
             });
             if (!res.ok) {
@@ -223,6 +229,7 @@ export default function EventDetailModal({
                 start_time: startTime,
                 participant_limit: editParticipantLimit ? parseInt(editParticipantLimit) : undefined,
                 radius: editRadius ? parseInt(editRadius) : undefined,
+                visibility: editVisibility,
             };
             setEditMode(false);
             onEventUpdated?.(updated);
@@ -234,6 +241,16 @@ export default function EventDetailModal({
     }
 
     if (!event) return null;
+
+    const isFull =
+        !isCreator &&
+        !isParticipating &&
+        !!event.participant_limit &&
+        event.participant_limit > 0 &&
+        participants.length >= event.participant_limit;
+
+    const msUntilStart = new Date(event.start_time).getTime() - Date.now();
+    const canLeave = msUntilStart > 60 * 60 * 1000;
 
     return (
         <Modal visible animationType="fade" transparent onRequestClose={editMode ? () => setEditMode(false) : onClose}>
@@ -340,6 +357,31 @@ export default function EventDetailModal({
                                     />
                                 </View>
 
+                                {/* VISIBILITY TOGGLE */}
+                                <View style={styles.editField}>
+                                    <Text style={styles.editLabel}>VISIBILITY</Text>
+                                    <View style={styles.editVisibilityRow}>
+                                        <TouchableOpacity
+                                            style={[styles.editVisibilityBtn, editVisibility === 'FRIEND_CIRCLE' && styles.editVisibilityBtnActive]}
+                                            onPress={() => setEditVisibility('FRIEND_CIRCLE')}
+                                            activeOpacity={0.7}
+                                        >
+                                            <Text style={[styles.editVisibilityText, editVisibility === 'FRIEND_CIRCLE' && styles.editVisibilityTextActive]}>
+                                                FRIEND CIRCLE
+                                            </Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={[styles.editVisibilityBtn, editVisibility === 'CLOSE_CIRCLE' && styles.editVisibilityBtnActive]}
+                                            onPress={() => setEditVisibility('CLOSE_CIRCLE')}
+                                            activeOpacity={0.7}
+                                        >
+                                            <Text style={[styles.editVisibilityText, editVisibility === 'CLOSE_CIRCLE' && styles.editVisibilityTextActive]}>
+                                                CLOSE CIRCLE
+                                            </Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+
                                 <TouchableOpacity
                                     style={[styles.confirmEditButton, saving && { opacity: 0.6 }]}
                                     onPress={saveEdit}
@@ -363,11 +405,34 @@ export default function EventDetailModal({
                             /* ── NORMAL DETAIL VIEW ── */
                             <>
                                 <View style={styles.header}>
-                                    <Text style={styles.typeText}>
-                                        {event.event_type === 'SPONTANEOUS' ? 'LIVE PING' : 'LONG PLAN'}
-                                    </Text>
+                                    <View style={styles.headerTopRow}>
+                                        <Text style={styles.typeText}>
+                                            {event.event_type === 'SPONTANEOUS' ? 'LIVE PING' : 'LONG PLAN'}
+                                        </Text>
+                                        {!disableChat && (
+                                            <TouchableOpacity
+                                                style={[styles.chatButton, (!isParticipating && !isCreator) && styles.chatButtonDim]}
+                                                onPress={() => Alert.alert('Coming Soon', 'Group chat launches here once implemented.')}
+                                                activeOpacity={0.7}
+                                            >
+                                                <Ionicons name="chatbubble-ellipses" size={16} color={COLORS.purple} style={{ marginRight: 7 }} />
+                                                <Text style={styles.chatButtonText}>CHAT</Text>
+                                            </TouchableOpacity>
+                                        )}
+                                    </View>
                                     <Text style={styles.titleText}>{event.title.toUpperCase()}</Text>
-                                    {event.created_by_username && !isCreator ? (
+                                    {isCreator ? (
+                                        <View style={styles.byRow}>
+                                            {creatorPicUrl ? (
+                                                <Image source={{ uri: creatorPicUrl }} style={styles.byAvatar} />
+                                            ) : (
+                                                <View style={[styles.byAvatar, styles.byAvatarPlaceholder]}>
+                                                    <Ionicons name="person" size={14} color={COLORS.purple} />
+                                                </View>
+                                            )}
+                                            <Text style={styles.byText}>YOU</Text>
+                                        </View>
+                                    ) : event.created_by_username ? (
                                         <View style={styles.byRow}>
                                             {creatorPicUrl ? (
                                                 <Image source={{ uri: creatorPicUrl }} style={styles.byAvatar} />
@@ -502,13 +567,28 @@ export default function EventDetailModal({
                                     ) : null
                                 ) : isParticipating ? (
                                     onLeave ? (
-                                        <TouchableOpacity
-                                            style={styles.leaveButton}
-                                            onPress={() => onLeave(event.event_id)}
-                                        >
-                                            <Text style={styles.leaveButtonText}>LEAVE EVENT</Text>
-                                        </TouchableOpacity>
+                                        <>
+                                            <TouchableOpacity
+                                                style={[styles.leaveButton, !canLeave && styles.leaveButtonDisabled]}
+                                                onPress={canLeave ? () => onLeave(event.event_id) : undefined}
+                                                disabled={!canLeave}
+                                            >
+                                                <Text style={[styles.leaveButtonText, !canLeave && styles.leaveButtonTextDisabled]}>
+                                                    LEAVE EVENT
+                                                </Text>
+                                            </TouchableOpacity>
+                                            {!canLeave && (
+                                                <Text style={styles.leaveDisabledNote}>
+                                                    Less than 1 hour until event begins
+                                                </Text>
+                                            )}
+                                        </>
                                     ) : null
+                                ) : isFull ? (
+                                    <View style={styles.eventFullBanner}>
+                                        <Ionicons name="people" size={16} color={COLORS.lightText} />
+                                        <Text style={styles.eventFullText}>EVENT IS FULL</Text>
+                                    </View>
                                 ) : (
                                     <View style={styles.buttonGroup}>
                                         {onAttend ? (
@@ -567,12 +647,17 @@ const styles = StyleSheet.create({
     header: {
         marginBottom: 28,
     },
+    headerTopRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 8,
+    },
     typeText: {
         fontSize: 12,
         fontWeight: '900',
         color: COLORS.lightText,
         letterSpacing: 2,
-        marginBottom: 8,
     },
     titleText: {
         fontSize: 36,
@@ -850,4 +935,84 @@ const styles = StyleSheet.create({
         fontWeight: '900',
         letterSpacing: 1.5,
     },
+    leaveButtonDisabled: {
+        borderColor: COLORS.borderColor,
+        opacity: 0.4,
+    },
+    leaveButtonTextDisabled: {
+        color: COLORS.lightText,
+    },
+    leaveDisabledNote: {
+        textAlign: 'center',
+        color: COLORS.lightText,
+        fontSize: 11,
+        fontWeight: '600',
+        marginTop: 8,
+    },
+    eventFullBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        marginTop: 20,
+        paddingVertical: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        backgroundColor: COLORS.cardDark,
+    },
+    eventFullText: {
+        color: COLORS.lightText,
+        fontSize: 13,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+    chatButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 18,
+        paddingVertical: 9,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        backgroundColor: COLORS.cardDark,
+    },
+    chatButtonDim: {
+        opacity: 0.4,
+    },
+    chatButtonText: {
+        fontSize: 13,
+        fontWeight: '800',
+        color: COLORS.white,
+        letterSpacing: 1,
+    },
+    editVisibilityRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    editVisibilityBtn: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderRadius: 14,
+        paddingVertical: 12,
+        backgroundColor: COLORS.cardDark,
+    },
+    editVisibilityBtnActive: {
+        backgroundColor: COLORS.purple,
+        borderColor: COLORS.purple,
+    },
+    editVisibilityText: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 1,
+    },
+    editVisibilityTextActive: {
+        color: COLORS.white,
+    },
 });
+

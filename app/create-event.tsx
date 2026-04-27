@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity, TextInput,
     KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
-    Modal, FlatList, Image, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -51,58 +50,6 @@ const PLACE_SUGGESTIONS = [
 
 type EventType = 'SPONTANEOUS' | 'LONG_PLAN';
 
-interface FriendItem {
-    friend_id: string;
-    username: string;
-    display_name: string;
-    profile_picture_url?: string;
-}
-
-function FriendRow({
-    item,
-    selected,
-    disabled,
-    onToggle,
-}: {
-    item: FriendItem;
-    selected: boolean;
-    disabled: boolean;
-    onToggle: () => void;
-}) {
-    const initials = item.display_name
-        .split(' ')
-        .map((w) => w[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2);
-
-    return (
-        <TouchableOpacity
-            style={[styles.friendRow, selected && styles.friendRowSelected]}
-            onPress={onToggle}
-            disabled={disabled && !selected}
-            activeOpacity={0.7}
-        >
-            {item.profile_picture_url ? (
-                <Image source={{ uri: item.profile_picture_url }} style={styles.friendAvatar} />
-            ) : (
-                <View style={[styles.friendAvatar, styles.friendAvatarPlaceholder]}>
-                    <Text style={styles.friendAvatarInitials}>{initials}</Text>
-                </View>
-            )}
-
-            <View style={styles.friendInfo}>
-                <Text style={styles.friendName}>{item.display_name}</Text>
-                <Text style={styles.friendUsername}>@{item.username}</Text>
-            </View>
-
-            <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
-                {selected && <Ionicons name="checkmark" size={14} color={COLORS.white} />}
-            </View>
-        </TouchableOpacity>
-    );
-}
-
 function wordCount(text: string): number {
     return text.trim() ? text.trim().split(/\s+/).length : 0;
 }
@@ -115,32 +62,25 @@ function todayUTC(): string {
 export default function CreateEventScreen() {
     const router = useRouter();
     const { user } = useAuth();
-    const { height: screenHeight } = useWindowDimensions();
 
     const [eventType, setEventType] = useState<EventType | null>(null);
+    const [eventVisibility, setEventVisibility] = useState<'FRIEND_CIRCLE' | 'CLOSE_CIRCLE' | 'GLOBAL_BUBBLE' | null>(null);
+    const [globalTapped, setGlobalTapped] = useState(false);
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
     const [location, setLocation] = useState('');
-    const [date, setDate] = useState('');   // YYYY-MM-DD, long-plan only
-    const [time, setTime] = useState('');   // HH:MM
+    const [date, setDate] = useState('');
+    const [time, setTime] = useState('');
     const [participantLimit, setParticipantLimit] = useState(DEFAULT_PARTICIPANT_LIMIT);
     const [radius, setRadius] = useState(DEFAULT_RADIUS);
     const [showLocationSuggestions, setShowLocationSuggestions] = useState(false);
     const [submitting, setSubmitting] = useState(false);
-    const [postToGlobal, setPostToGlobal] = useState(false);
-    const [showShareModal, setShowShareModal] = useState(false);
-    const [friends, setFriends] = useState<FriendItem[]>([]);
-    const [selectedFriends, setSelectedFriends] = useState<Set<string>>(new Set());
-    const [loadingFriends, setLoadingFriends] = useState(false);
-    const [sharing, setSharing] = useState(false);
 
     const [dailyUsed, setDailyUsed] = useState<number | null>(null);
     const [dailyLoading, setDailyLoading] = useState(true);
 
-    // Global Bubble subscription status
     const [accountType, setAccountType] = useState<string | null>(null);
     const [accountTypeLoading, setAccountTypeLoading] = useState(true);
-    const [lockedCardExpanded, setLockedCardExpanded] = useState(false);
 
     const pingRemaining = dailyUsed === null ? null : Math.max(0, MAX_EVENTS_PER_DAY - dailyUsed);
     const isLocked = pingRemaining === 0;
@@ -204,81 +144,16 @@ export default function CreateEventScreen() {
     const dateOk = eventType === 'SPONTANEOUS' || (date.trim().length === 10);
     const timeOk = /^\d{2}:\d{2}$/.test(time.trim());
     const displayPingRemaining = pingRemaining ?? 0;
-    const selectedCount = selectedFriends.size;
-    const allSelected = friends.length > 0 && friends.every(f => selectedFriends.has(f.friend_id));
 
-    function toggleSelectAll() {
-        if (allSelected) {
-            setSelectedFriends(new Set());
-        } else {
-            setSelectedFriends(new Set(friends.map(f => f.friend_id)));
-        }
-    }
+    const isReady = !isLocked && !!eventType && !!eventVisibility && titleOk && descOk && location.trim() && dateOk && timeOk;
 
-    const isReady = !isLocked && !!eventType && titleOk && descOk && location.trim() && dateOk && timeOk;
-
-    function toggleFriend(id: string) {
-        setSelectedFriends((prev: Set<string>) => {
-            const next = new Set<string>(prev);
-            if (next.has(id)) {
-                next.delete(id);
-            } else {
-                next.add(id);
-            }
-            return next;
-        });
-    }
-
-    async function loadFriends() {
-        if (!user?.user_id || !user?.token) return;
-        setLoadingFriends(true);
-        try {
-            const res = await fetch(`${API_BASE_URL}/social/friends?user_id=${user.user_id}`, {
-                headers: { Authorization: `Bearer ${user.token}` },
-            });
-            if (!res.ok) {
-                setFriends([]);
-                return;
-            }
-            const data = await res.json();
-            const friendList: { friend_id: string }[] = data.friends ?? [];
-
-            const profileResults = await Promise.allSettled(
-                friendList.map((f: { friend_id: string }) =>
-                    fetch(`${API_BASE_URL}/user/profile?user_id=${f.friend_id}`, {
-                        headers: { Authorization: `Bearer ${user.token}` },
-                    }).then((r) => (r.ok ? r.json() : null))
-                )
-            );
-
-            const enriched: FriendItem[] = friendList.map((f: { friend_id: string }, i: number) => {
-                const result = profileResults[i];
-                const p = result.status === 'fulfilled' ? result.value : null;
-                const first = p?.first_name ?? '';
-                const last = p?.last_name ?? '';
-                return {
-                    friend_id: f.friend_id,
-                    username: p?.username ?? f.friend_id,
-                    display_name: (first + ' ' + last).trim() || (p?.username ?? f.friend_id),
-                    profile_picture_url: p?.profile_picture_url,
-                };
-            });
-            setFriends(enriched);
-        } catch {
-            setFriends([]);
-        } finally {
-            setLoadingFriends(false);
-        }
-    }
-
-    async function createEvent(invitedFriendIds: string[] = []) {
+    async function createEvent() {
         if (!isReady || !user?.user_id || !user?.token) return;
         try {
             const dateStr = eventType === 'SPONTANEOUS' ? todayUTC() : date.trim();
             const startTime = new Date(`${dateStr}T${time.trim()}:00Z`).toISOString();
 
-            // Choose endpoint based on whether posting to Global Bubble
-            const endpoint = postToGlobal ? '/event/global' : '/event/ping';
+            const endpoint = eventVisibility === 'GLOBAL_BUBBLE' ? '/event/global' : '/event/ping';
             const payload = {
                 user_id: user.user_id,
                 title: title.trim(),
@@ -288,7 +163,7 @@ export default function CreateEventScreen() {
                 event_type: eventType,
                 participant_limit: participantLimit,
                 radius: radius,
-                invited_friend_ids: invitedFriendIds,
+                visibility: eventVisibility,
             };
 
             const res = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -317,7 +192,6 @@ export default function CreateEventScreen() {
                 throw new Error(`Create event failed (${endpoint}): ${detail}`);
             }
 
-            setShowShareModal(false);
             router.back();
         } catch (err: any) {
             Alert.alert('Error', err.message ?? 'Could not create event.');
@@ -328,29 +202,10 @@ export default function CreateEventScreen() {
         if (!isReady || !user?.user_id || !user?.token) return;
         setSubmitting(true);
         try {
-            if (eventType === 'SPONTANEOUS') {
-                setSelectedFriends(new Set());
-                await loadFriends();
-                setShowShareModal(true);
-                return;
-            }
-            await createEvent([]);
+            await createEvent();
         } finally {
             setSubmitting(false);
         }
-    }
-
-    async function sendShareInvites() {
-        setSharing(true);
-        try {
-            await createEvent(Array.from(selectedFriends));
-        } finally {
-            setSharing(false);
-        }
-    }
-
-    function cancelShare() {
-        setShowShareModal(false);
     }
 
     const dotColor = (remaining: number | null) => {
@@ -457,68 +312,117 @@ export default function CreateEventScreen() {
                                     <View style={styles.infoBox}>
                                         <Ionicons name="calendar-outline" size={14} color={COLORS.purple} />
                                         <Text style={styles.infoText}>
-                                            Long plans become visible to your friends at 8:30 AM on the event day and stay up until the event starts.
+                                            Long plans are sent out to your circle immediately without push notifications.
                                         </Text>
                                     </View>
                                 )}
 
-                                {/* GLOBAL BUBBLE SECTION — Only for BUSINESS/INFLUENCER */}
-                                {accountTypeLoading ? (
-                                    <ActivityIndicator color={COLORS.purple} style={{ marginVertical: 20 }} />
-                                ) : canPostGlobal ? (
-                                    <View style={styles.globalBubbleCard}>
-                                        <View style={styles.globalBubbleHeader}>
-                                            <Ionicons name="globe" size={18} color={COLORS.white} style={{ marginRight: 8 }} />
-                                            <Text style={styles.globalBubbleTitle}>POST TO GLOBAL BUBBLE</Text>
+                                {/* VISIBILITY SELECTOR */}
+                                {eventType && (
+                                    <>
+                                        <Text style={styles.label}>VISIBILITY</Text>
+
+                                        {/* Row 1: CLOSE CIRCLE + FRIEND CIRCLE */}
+                                        <View style={styles.typeRow}>
+                                            <TouchableOpacity
+                                                style={[styles.typeBubble, eventVisibility === 'CLOSE_CIRCLE' && styles.typeBubbleActive]}
+                                                onPress={() => { setEventVisibility('CLOSE_CIRCLE'); setGlobalTapped(false); }}
+                                                activeOpacity={0.7}
+                                            >
+                                                <Ionicons
+                                                    name="heart"
+                                                    size={15}
+                                                    color={eventVisibility === 'CLOSE_CIRCLE' ? COLORS.white : COLORS.lightText}
+                                                    style={{ marginRight: 6 }}
+                                                />
+                                                <Text style={[styles.typeBubbleText, eventVisibility === 'CLOSE_CIRCLE' && styles.typeBubbleTextActive]}>
+                                                    CLOSE CIRCLE
+                                                </Text>
+                                            </TouchableOpacity>
+                                            <TouchableOpacity
+                                                style={[styles.typeBubble, eventVisibility === 'FRIEND_CIRCLE' && styles.typeBubbleActive]}
+                                                onPress={() => { setEventVisibility('FRIEND_CIRCLE'); setGlobalTapped(false); }}
+                                                activeOpacity={0.7}
+                                            >
+                                                <Ionicons
+                                                    name="people"
+                                                    size={15}
+                                                    color={eventVisibility === 'FRIEND_CIRCLE' ? COLORS.white : COLORS.lightText}
+                                                    style={{ marginRight: 6 }}
+                                                />
+                                                <Text style={[styles.typeBubbleText, eventVisibility === 'FRIEND_CIRCLE' && styles.typeBubbleTextActive]}>
+                                                    FRIEND CIRCLE
+                                                </Text>
+                                            </TouchableOpacity>
                                         </View>
-                                        <Text style={styles.globalBubbleSubtitle}>
-                                            Broadcast to all users in your area. Requires Business or Influencer account.
-                                        </Text>
+
+                                        {/* Row 2: GLOBAL BUBBLE — full width, always tappable */}
                                         <TouchableOpacity
-                                            style={[styles.globalBubbleToggle, postToGlobal && styles.globalBubbleToggleActive]}
-                                            onPress={() => setPostToGlobal(!postToGlobal)}
+                                            style={[
+                                                styles.globalBubbleBtn,
+                                                eventVisibility === 'GLOBAL_BUBBLE' && styles.typeBubbleActive,
+                                            ]}
+                                            onPress={() => {
+                                                if (accountTypeLoading) return;
+                                                if (canPostGlobal) {
+                                                    setEventVisibility('GLOBAL_BUBBLE');
+                                                    setGlobalTapped(false);
+                                                } else {
+                                                    setGlobalTapped(true);
+                                                    setEventVisibility(null);
+                                                }
+                                            }}
+                                            activeOpacity={0.7}
                                         >
-                                            <View style={[styles.toggleCircle, postToGlobal && styles.toggleCircleActive]} />
-                                            <Text style={styles.toggleText}>{postToGlobal ? 'ENABLED' : 'DISABLED'}</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                ) : (
-                                    <TouchableOpacity
-                                        style={styles.globalBubbleLockedCard}
-                                        onPress={() => setLockedCardExpanded(prev => !prev)}
-                                        activeOpacity={0.8}
-                                    >
-                                        <View style={styles.lockedHeader}>
-                                            <Ionicons name="lock-closed" size={18} color={COLORS.lightText} style={{ marginRight: 8 }} />
-                                            <Text style={styles.lockedHeaderText}>GLOBAL BUBBLE — LOCKED</Text>
                                             <Ionicons
-                                                name={lockedCardExpanded ? 'chevron-up' : 'chevron-down'}
-                                                size={16}
-                                                color={COLORS.lightText}
-                                                style={{ marginLeft: 'auto' }}
+                                                name={canPostGlobal ? 'globe' : 'lock-closed'}
+                                                size={15}
+                                                color={eventVisibility === 'GLOBAL_BUBBLE' ? COLORS.white : COLORS.lightText}
+                                                style={{ marginRight: 8 }}
                                             />
-                                        </View>
-                                        {lockedCardExpanded && (
-                                            <>
-                                                <Text style={styles.lockedMessage}>
-                                                    Upgrade to a Business or Influencer account to post events to the Global Bubble and reach all users in your area.
+                                            <Text style={[styles.typeBubbleText, eventVisibility === 'GLOBAL_BUBBLE' && styles.typeBubbleTextActive]}>
+                                                GLOBAL BUBBLE
+                                            </Text>
+                                        </TouchableOpacity>
+
+                                        {/* Description — shown after selecting a circle option */}
+                                        {(eventVisibility === 'CLOSE_CIRCLE' || eventVisibility === 'FRIEND_CIRCLE' || eventVisibility === 'GLOBAL_BUBBLE') && (
+                                            <View style={styles.infoBox}>
+                                                <Ionicons
+                                                    name={
+                                                        eventVisibility === 'CLOSE_CIRCLE' ? 'heart' :
+                                                        eventVisibility === 'FRIEND_CIRCLE' ? 'people' : 'globe'
+                                                    }
+                                                    size={14}
+                                                    color={COLORS.purple}
+                                                />
+                                                <Text style={styles.infoText}>
+                                                    {eventVisibility === 'CLOSE_CIRCLE'
+                                                        ? "Sent only to friends you've personally marked as close friends."
+                                                        : eventVisibility === 'FRIEND_CIRCLE'
+                                                        ? 'Sent to all of your friends.'
+                                                        : 'Sent to all your friends and featured on the Discovery tab for nearby users.'}
+                                                </Text>
+                                            </View>
+                                        )}
+
+                                        {/* Locked card — shown when non-eligible user taps Global Bubble */}
+                                        {globalTapped && !canPostGlobal && (
+                                            <View style={styles.globalLockedBox}>
+                                                <Ionicons name="lock-closed" size={24} color={COLORS.lightText} style={{ marginBottom: 10 }} />
+                                                <Text style={styles.globalLockedTitle}>GLOBAL BUBBLE LOCKED</Text>
+                                                <Text style={styles.globalLockedSubtitle}>
+                                                    This feature is only available for Business and Influencer accounts.
                                                 </Text>
                                                 <TouchableOpacity
                                                     style={styles.upgradeButton}
-                                                    onPress={(e) => {
-                                                        e.stopPropagation();
-                                                        Alert.alert(
-                                                            'Upgrade Account',
-                                                            'Visit your profile settings to upgrade your account type.',
-                                                            [{ text: 'OK' }]
-                                                        );
-                                                    }}
+                                                    onPress={() => Alert.alert('Upgrade Required', 'Upgrade to a Business or Influencer account to unlock Global Bubble.')}
                                                 >
                                                     <Text style={styles.upgradeButtonText}>UPGRADE ACCOUNT</Text>
                                                 </TouchableOpacity>
-                                            </>
+                                            </View>
                                         )}
-                                    </TouchableOpacity>
+                                    </>
                                 )}
 
                                 {/* Fields */}
@@ -714,117 +618,6 @@ export default function CreateEventScreen() {
                     )}
 
                 </KeyboardAvoidingView>
-
-                <Modal
-                    visible={showShareModal}
-                    transparent
-                    animationType="fade"
-                    onRequestClose={cancelShare}
-                    statusBarTranslucent
-                >
-                    <View style={styles.modalBackdrop}>
-                        <View style={[styles.modalCard, { maxHeight: screenHeight * 0.72 }]}>
-                            <View style={styles.modalHeader}>
-                                <View style={styles.modalTitleRow}>
-                                    <Ionicons name="flash" size={18} color={COLORS.purple} />
-                                    <Text style={styles.modalTitle}>WHO TO ASK TO JOIN?</Text>
-                                </View>
-                                <Text style={styles.modalSubtitle}>
-                                    Choose which friends to invite to this spontaneous event.
-                                </Text>
-
-                                <View style={styles.counterRow}>
-                                    <View style={styles.counterPill}>
-                                        <Text style={styles.counterText}>
-                                            {selectedCount} SELECTED
-                                        </Text>
-                                    </View>
-                                </View>
-                            </View>
-
-                            <View style={styles.modalDivider} />
-
-                            {loadingFriends ? (
-                                <View style={styles.modalLoading}>
-                                    <ActivityIndicator size="large" color={COLORS.purple} />
-                                    <Text style={styles.modalLoadingText}>LOADING FRIENDS...</Text>
-                                </View>
-                            ) : friends.length === 0 ? (
-                                <View style={styles.modalEmpty}>
-                                    <Ionicons name="people-outline" size={40} color={COLORS.greyText} />
-                                    <Text style={styles.modalEmptyText}>
-                                        Seems like you have not added any friends yet :(
-                                    </Text>
-                                    <Text style={styles.modalEmptySubtext}>
-                                        Search for other users{' '}
-                                        <Text
-                                            style={styles.modalEmptyLink}
-                                            onPress={() => { cancelShare(); router.push('/(tabs)/search'); }}
-                                        >here</Text>
-                                    </Text>
-                                </View>
-                            ) : (
-                                <FlatList<FriendItem>
-                                    data={friends}
-                                    keyExtractor={(item: FriendItem) => item.friend_id}
-                                    ListHeaderComponent={
-                                        <TouchableOpacity
-                                            style={styles.selectAllRow}
-                                            onPress={toggleSelectAll}
-                                            activeOpacity={0.7}
-                                        >
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.selectAllText}>SELECT ALL</Text>
-                                                <Text style={styles.selectAllSubtext}>{friends.length} FRIENDS</Text>
-                                            </View>
-                                            <View style={[styles.checkbox, allSelected && styles.checkboxSelected]}>
-                                                {allSelected && <Ionicons name="checkmark" size={14} color={COLORS.white} />}
-                                            </View>
-                                        </TouchableOpacity>
-                                    }
-                                    renderItem={({ item }: { item: FriendItem }) => (
-                                        <FriendRow
-                                            item={item}
-                                            selected={selectedFriends.has(item.friend_id)}
-                                            disabled={false}
-                                            onToggle={() => toggleFriend(item.friend_id)}
-                                        />
-                                    )}
-                                    style={styles.friendList}
-                                    showsVerticalScrollIndicator={false}
-                                    contentContainerStyle={{ paddingVertical: 8 }}
-                                />
-                            )}
-
-                            <View style={styles.modalDivider} />
-
-                            <View style={styles.modalFooter}>
-                                <TouchableOpacity
-                                    style={[styles.modalSendButton, sharing && styles.submitButtonDisabled]}
-                                    onPress={sendShareInvites}
-                                    disabled={sharing}
-                                >
-                                    {sharing ? (
-                                        <ActivityIndicator color={COLORS.white} />
-                                    ) : (
-                                        <>
-                                            <Ionicons name="send" size={16} color={COLORS.white} style={{ marginRight: 8 }} />
-                                            <Text style={styles.modalSendText}>SEND</Text>
-                                        </>
-                                    )}
-                                </TouchableOpacity>
-
-                                <TouchableOpacity
-                                    style={styles.modalSkipButton}
-                                    onPress={cancelShare}
-                                    disabled={sharing}
-                                >
-                                    <Text style={styles.modalSkipText}>CANCEL</Text>
-                                </TouchableOpacity>
-                            </View>
-                        </View>
-                    </View>
-                </Modal>
             </View>
         </LocationGate>
     );
@@ -901,64 +694,6 @@ const styles = StyleSheet.create({
         padding: 12, marginBottom: 24, backgroundColor: COLORS.cardDark,
     },
     infoText: { flex: 1, fontSize: 12, fontWeight: '600', color: COLORS.lightText, lineHeight: 18 },
-
-    // GLOBAL BUBBLE STYLES
-    globalBubbleCard: {
-        borderWidth: 2, borderColor: COLORS.purple, borderRadius: 16,
-        padding: 16, marginBottom: 24, backgroundColor: 'rgba(139, 44, 255, 0.1)',
-    },
-    globalBubbleHeader: {
-        flexDirection: 'row', alignItems: 'center', marginBottom: 8,
-    },
-    globalBubbleTitle: {
-        fontSize: 12, fontWeight: '900', color: COLORS.white, letterSpacing: 1.5,
-    },
-    globalBubbleSubtitle: {
-        fontSize: 12, fontWeight: '500', color: COLORS.lightText, marginBottom: 12, lineHeight: 18,
-    },
-    globalBubbleToggle: {
-        flexDirection: 'row', alignItems: 'center', gap: 10,
-        paddingHorizontal: 14, paddingVertical: 10,
-        borderRadius: 12, borderWidth: 1, borderColor: COLORS.borderColor,
-        backgroundColor: COLORS.cardDark,
-    },
-    globalBubbleToggleActive: {
-        borderColor: COLORS.purple, backgroundColor: 'rgba(139, 44, 255, 0.15)',
-    },
-    toggleCircle: {
-        width: 20, height: 20, borderRadius: 10,
-        borderWidth: 2, borderColor: COLORS.lightText, backgroundColor: 'transparent',
-    },
-    toggleCircleActive: {
-        borderColor: COLORS.purple, backgroundColor: COLORS.purple,
-    },
-    toggleText: {
-        fontSize: 12, fontWeight: '900', color: COLORS.white, letterSpacing: 1,
-    },
-
-    // GLOBAL BUBBLE LOCKED STYLES
-    globalBubbleLockedCard: {
-        borderWidth: 1, borderColor: COLORS.borderColor, borderRadius: 16,
-        padding: 16, marginBottom: 24, backgroundColor: COLORS.cardDark,
-    },
-    lockedHeader: {
-        flexDirection: 'row', alignItems: 'center',
-    },
-    lockedHeaderText: {
-        fontSize: 12, fontWeight: '900', color: COLORS.lightText, letterSpacing: 1.5,
-    },
-    lockedMessage: {
-        fontSize: 12, fontWeight: '500', color: COLORS.lightText, lineHeight: 18,
-        marginTop: 12, marginBottom: 14,
-    },
-    upgradeButton: {
-        borderWidth: 1, borderColor: COLORS.purple, borderRadius: 12,
-        paddingHorizontal: 14, paddingVertical: 10,
-        alignItems: 'center', backgroundColor: 'rgba(139, 44, 255, 0.15)',
-    },
-    upgradeButtonText: {
-        fontSize: 11, fontWeight: '900', color: COLORS.purple, letterSpacing: 1.5,
-    },
 
     formSection: { gap: 0 },
     fieldGroup: { marginBottom: 22 },
@@ -1041,221 +776,61 @@ const styles = StyleSheet.create({
     submitButtonDisabled: { backgroundColor: COLORS.cardDark, opacity: 0.6 },
     submitButtonText: { fontSize: 15, fontWeight: '900', color: COLORS.background, letterSpacing: 2 },
 
-    modalBackdrop: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.88)',
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: 20,
+    typeBubbleCompact: {
+        paddingHorizontal: 8,
     },
-    modalCard: {
-        width: '100%',
-        maxWidth: 480,
-        backgroundColor: COLORS.cardDark,
-        borderRadius: 28,
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-        overflow: 'hidden',
+    typeBubbleDisabled: {
+        opacity: 0.4,
     },
-    modalHeader: {
-        paddingHorizontal: 20,
-        paddingTop: 24,
-        paddingBottom: 16,
-    },
-    modalTitleRow: {
+    globalBubbleBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderRadius: 30,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        backgroundColor: COLORS.cardDark,
+        marginBottom: 16,
+    },
+    globalLockedBox: {
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        borderRadius: 16,
+        padding: 20,
+        marginBottom: 24,
+        backgroundColor: COLORS.cardDark,
+        alignItems: 'center',
+    },
+    globalLockedTitle: {
+        fontSize: 13,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 1.5,
         marginBottom: 8,
     },
-    modalTitle: {
-        fontSize: 16,
-        fontWeight: '900',
-        color: COLORS.white,
-        letterSpacing: 1.5,
-    },
-    modalSubtitle: {
+    globalLockedSubtitle: {
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '500',
         color: COLORS.lightText,
         lineHeight: 18,
+        textAlign: 'center',
         marginBottom: 14,
     },
-    counterRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-    },
-    counterPill: {
-        backgroundColor: '#1A1A1A',
+    upgradeButton: {
         borderWidth: 1,
-        borderColor: COLORS.borderColor,
-        borderRadius: 20,
-        paddingVertical: 5,
-        paddingHorizontal: 12,
-    },
-    counterPillFull: {
-        backgroundColor: COLORS.purpleDim,
         borderColor: COLORS.purple,
-    },
-    counterText: {
-        fontSize: 11,
-        fontWeight: '900',
-        color: COLORS.lightText,
-        letterSpacing: 1.5,
-    },
-    counterTextFull: {
-        color: COLORS.purple,
-    },
-    limitNote: {
-        fontSize: 10,
-        fontWeight: '900',
-        color: COLORS.purple,
-        letterSpacing: 2,
-    },
-    modalDivider: {
-        height: 1,
-        backgroundColor: COLORS.borderColor,
-    },
-    friendList: {
-        flexGrow: 0,
-    },
-    friendRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingVertical: 12,
-        gap: 14,
-    },
-    friendRowSelected: {
-        backgroundColor: '#18102A',
-    },
-    friendAvatar: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-    },
-    friendAvatarPlaceholder: {
-        backgroundColor: '#2A1045',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    friendAvatarInitials: {
-        fontSize: 14,
-        fontWeight: '900',
-        color: COLORS.purple,
-    },
-    friendInfo: {
-        flex: 1,
-    },
-    friendName: {
-        fontSize: 14,
-        fontWeight: '800',
-        color: COLORS.white,
-        marginBottom: 2,
-    },
-    friendUsername: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: COLORS.lightText,
-    },
-    checkbox: {
-        width: 24,
-        height: 24,
         borderRadius: 12,
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-        justifyContent: 'center',
+        paddingHorizontal: 14,
+        paddingVertical: 10,
         alignItems: 'center',
+        backgroundColor: 'rgba(139, 44, 255, 0.15)',
     },
-    checkboxSelected: {
-        backgroundColor: COLORS.purple,
-        borderColor: COLORS.purple,
-    },
-    modalLoading: {
-        paddingVertical: 40,
-        alignItems: 'center',
-        gap: 12,
-    },
-    modalLoadingText: {
+    upgradeButtonText: {
         fontSize: 11,
         fontWeight: '900',
-        color: COLORS.lightText,
-        letterSpacing: 2,
-    },
-    modalEmpty: {
-        paddingVertical: 36,
-        alignItems: 'center',
-        gap: 10,
-    },
-    modalEmptyText: {
-        fontSize: 13,
-        fontWeight: '900',
-        color: COLORS.lightText,
-        letterSpacing: 2,
-    },
-    modalEmptySubtext: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: COLORS.greyText,
-        textAlign: 'center',
-        paddingHorizontal: 24,
-    },
-    modalFooter: {
-        padding: 16,
-        gap: 10,
-    },
-    modalSendButton: {
-        backgroundColor: COLORS.purple,
-        borderRadius: 24,
-        paddingVertical: 16,
-        flexDirection: 'row',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    modalSendText: {
-        fontSize: 13,
-        fontWeight: '900',
-        color: COLORS.white,
-        letterSpacing: 1.5,
-    },
-    modalSkipButton: {
-        borderRadius: 24,
-        paddingVertical: 12,
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: COLORS.borderColor,
-    },
-    modalSkipText: {
-        fontSize: 12,
-        fontWeight: '900',
-        color: COLORS.lightText,
-        letterSpacing: 2,
-    },
-    modalEmptyLink: {
         color: COLORS.purple,
-        fontWeight: '700',
-        textDecorationLine: 'underline',
-    },
-    selectAllRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingVertical: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: COLORS.borderColor,
-        gap: 14,
-    },
-    selectAllText: {
-        fontSize: 13,
-        fontWeight: '900',
-        color: COLORS.white,
-        letterSpacing: 1,
-        marginBottom: 2,
-    },
-    selectAllSubtext: {
-        fontSize: 11,
-        fontWeight: '600',
-        color: COLORS.lightText,
+        letterSpacing: 1.5,
     },
 });
