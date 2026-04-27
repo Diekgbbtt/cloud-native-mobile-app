@@ -119,6 +119,18 @@ locals {
     chat = {
       path = "chat"
       endpoints = {
+        list = {
+          path    = "list"
+          methods = ["GET"]
+        }
+        details = {
+          path    = "details"
+          methods = ["GET"]
+        }
+        direct = {
+          path    = "direct"
+          methods = ["POST"]
+        }
         send = {
           path    = "send"
           methods = ["POST"]
@@ -126,6 +138,14 @@ locals {
         history = {
           path    = "history"
           methods = ["GET"]
+        }
+        create_direct = {
+          path    = "create-direct"
+          methods = ["POST"]
+        }
+        create_group = {
+          path    = "create-group"
+          methods = ["POST"]
         }
       }
     }

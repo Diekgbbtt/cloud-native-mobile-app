@@ -1,4 +1,5 @@
 import uuid
+import os
 from datetime import datetime, timedelta, timezone
 import json
 import logging
@@ -8,6 +9,8 @@ from boto3.dynamodb.conditions import Attr, Key
 from fastapi import FastAPI, APIRouter, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+import httpx
+
 from dynamo import (
     events_table,
     users_table,
@@ -21,6 +24,9 @@ from dynamo import (
 
 MAX_EVENTS_PER_DAY = 5
 logger = logging.getLogger(__name__)
+
+# Chat service endpoint for group chat provisioning
+CHAT_SERVICE_URL = os.getenv("CHAT_SERVICE_URL", "http://chat:3005")
 
 
 # ---------------------------------------------------------
@@ -142,6 +148,38 @@ def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool
         return False
 
 
+def _provision_event_group_chat(event_id: str, creator_id: str, title: str) -> dict | None:
+    """
+    Provision a GROUP chat for a new event.
+    Called after event is created in DynamoDB.
+    
+    Returns:
+        dict with chat_id if successful, None if provisioning fails (non-blocking)
+    """
+    try:
+        payload = {
+            "event_id": event_id,
+            "creator_id": creator_id,
+            "participants": [creator_id],  # Start with creator; others join via RSVP
+            "chat_name": title,
+        }
+
+        with httpx.Client() as client:
+            response = client.post(
+                f"{CHAT_SERVICE_URL}/chat/create-group",
+                json=payload,
+                timeout=5.0,
+            )
+            response.raise_for_status()
+            result = response.json()
+            logger.info(f"Successfully provisioned group chat {result.get('chat_id')} for event {event_id}")
+            return result
+    except Exception as e:
+        logger.exception(f"Failed to provision group chat for event {event_id}: {e}")
+        # Non-blocking: don't fail event creation if chat provisioning fails
+        return None
+
+
 # ---------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------
@@ -151,6 +189,8 @@ def create_ping(req: PingCreateRequest):
     """
     Create a spontaneous or long-plan event.
     Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
+    
+    After successful creation, automatically provisions a GROUP chat for the event.
     """
     if len(req.title) > 50:
         raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
@@ -185,6 +225,11 @@ def create_ping(req: PingCreateRequest):
     }
     events_table.put_item(Item=item)
 
+    # Provision a GROUP chat for this event (non-blocking)
+    chat_result = _provision_event_group_chat(event_id, req.user_id, req.title)
+    if chat_result:
+        item["chat_id"] = chat_result.get("chat_id")
+
     # Publish notifications — if specific friends were invited, target only them;
     # otherwise broadcast to all friends of the creator.
     try:
@@ -218,6 +263,8 @@ def create_global_event(req: PingCreateRequest):
     Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
     
     Authorization: Only BUSINESS and INFLUENCER account types can post to Global Bubble.
+    
+    After successful creation, automatically provisions a GROUP chat for the event.
     """
     # Step 1: Validate input
     if len(req.title) > 50:
@@ -279,7 +326,12 @@ def create_global_event(req: PingCreateRequest):
     }
     events_table.put_item(Item=item)
 
-    # Publish notification to SQS
+    # Step 5: Provision a GROUP chat for this event (non-blocking)
+    chat_result = _provision_event_group_chat(event_id, req.user_id, req.title)
+    if chat_result:
+        item["chat_id"] = chat_result.get("chat_id")
+
+    # Step 6: Publish notification to SQS
     try:
         if events_notification_queue_url:
             sqs_client.send_message(

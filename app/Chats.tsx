@@ -1,557 +1,719 @@
-import React, { useState } from 'react';
-import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+    View,
+    Text,
+    ScrollView,
+    Image,
+    StyleSheet,
+    TouchableOpacity,
+    ActivityIndicator,
+    FlatList,
+    Modal,
+    TextInput,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router'; // <-- IMPORT ROUTER
-
-// IMPORT JSON PAYLOAD
-import chatsPayload from '@/data/chats.json';
+import { useRouter, useFocusEffect } from 'expo-router';
+import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
+import { authenticatedFetch } from '@/utils/apiClient';
+import storageClient from '@/utils/storageClient';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
 // ==========================================
 const COLORS = {
     background: '#000000',
-    cardDark: '#111111',       
-    purple: '#8B2CFF',         
+    cardDark: '#111111',
+    purple: '#8B2CFF',
     white: '#FFFFFF',
-    greyText: '#444444', 
+    greyText: '#444444',
     lightText: '#A0A0A0',
-    borderColor: '#333333', 
-    red: '#E53935'
+    borderColor: '#333333',
+    red: '#E53935',
+    surface: '#111111',
 };
 
+interface ChatItem {
+    chat_id: string;
+    type: 'DIRECT' | 'GROUP';
+    participants: string[];
+    chat_name?: string;
+    event_id?: string;
+    created_at: string;
+    last_message?: string;
+    last_message_time?: string;
+}
+
+interface Friend {
+    user_id: string;
+    username: string;
+    first_name: string;
+    last_name: string;
+    profile_picture_url?: string;
+}
+
 export default function Chats() {
-    const router = useRouter(); // <-- INITIALIZE ROUTER
-    
-    // State to handle navigation between List and Detail view
-    const [activeChatId, setActiveChatId] = useState<string | null>(null);
+    const router = useRouter();
+    const { user } = useAuth();
+    const { showToast } = useToast();
 
-    // ==========================================
-    // VIEW 1: CHAT LIST
-    // ==========================================
-    if (!activeChatId) {
-        return (
-            <View style={styles.container}>
-                <ScrollView contentContainerStyle={styles.listScrollContent}>
-                    
-                    {/* NEW: MAIN BACK BUTTON */}
-                    <TouchableOpacity onPress={() => router.back()} style={styles.listBackButton}>
-                        <Ionicons name="arrow-back" size={32} color={COLORS.white} />
-                    </TouchableOpacity>
+    const [chats, setChats] = useState<ChatItem[]>([]);
+    const [friends, setFriends] = useState<Friend[]>([]);
+    const [isLoading, setIsLoading] = useState(true);
+    const [showNewChatModal, setShowNewChatModal] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [creatingChatWithUserId, setCreatingChatWithUserId] = useState<string | null>(null);
+    const [unreadChats, setUnreadChats] = useState<Set<string>>(new Set());
 
-                    {/* Massive Header */}
-                    <View style={styles.header}>
-                        <Text style={styles.mainTitle}>{chatsPayload.header.title}</Text>
-                        <Text style={styles.subtitleText}>{chatsPayload.header.subtitle}</Text>
-                    </View>
+    // Auto-reload chats and friends when screen is focused
+    useFocusEffect(
+        useCallback(() => {
+            loadChats();
+            loadFriends();
+        }, [user?.user_id, user?.token])
+    );
 
-                    {/* Chat Rows */}
-                    {chatsPayload.chatList.map((chat) => (
-                        <TouchableOpacity
-                            key={chat.id}
-                            style={styles.chatRow}
-                            onPress={() => setActiveChatId(chat.id)}
-                        >
-                            <View style={styles.chatImageContainer}>
-                                <Image source={{ uri: chat.image }} style={styles.chatImage} />
-                                {chat.unread > 0 && (
-                                    <View style={styles.unreadBadge}>
-                                        <Text style={styles.unreadText}>{chat.unread}</Text>
-                                    </View>
-                                )}
-                            </View>
+    const loadChats = async () => {
+        if (!user?.user_id || !user?.token) {
+            setIsLoading(false);
+            return;
+        }
 
-                            <View style={styles.chatRowContent}>
-                                <View style={styles.chatRowHeader}>
-                                    <Text style={styles.chatTitle} numberOfLines={1}>{chat.title}</Text>
-                                    <Text style={styles.chatTime}>{chat.time}</Text>
-                                </View>
+        setIsLoading(true);
+        try {
+            const data = await authenticatedFetch(
+                `/chat/list?user_id=${user.user_id}`,
+                user.token
+            );
+            const chatList = data.chats || [];
+            setChats(chatList);
+            await loadUnreadStatus(chatList);
+        } catch (error: any) {
+            console.error('[CHATS] Error loading chats:', error);
+            // Don't show toast for network errors on load
+            if (!error.message.includes('Failed to fetch')) {
+                showToast(error.message || 'Failed to load chats', 'error');
+            }
+        } finally {
+            setIsLoading(false);
+        }
+    };
 
-                                <View style={styles.membersRow}>
-                                    <View style={styles.pillMini}>
-                                        <Text style={styles.membersText}>{chat.members} MEMBERS</Text>
-                                    </View>
-                                </View>
+    const loadFriends = async () => {
+        if (!user?.user_id || !user?.token) return;
 
-                                <Text style={styles.latestMessage} numberOfLines={1}>
-                                    <Text style={styles.latestSender}>{chat.latestSender}: </Text>
-                                    {chat.latestMessage}
-                                </Text>
-                            </View>
-                        </TouchableOpacity>
-                    ))}
-                </ScrollView>
-            </View>
+        try {
+            const data = await authenticatedFetch(
+                `/social/friends?user_id=${user.user_id}`,
+                user.token
+            );
+            setFriends(data.friends || []);
+        } catch (error: any) {
+            showToast(error.message || 'Failed to load friends', 'error');
+        }
+    };
+
+    const loadUnreadStatus = async (chatList: ChatItem[]) => {
+        const unread = new Set<string>();
+        await Promise.all(
+            chatList.map(async (chat) => {
+                if (!chat.last_message_time) return;
+                try {
+                    const lastRead = await storageClient.getItem(`chat_read_${chat.chat_id}`);
+                    if (!lastRead || new Date(chat.last_message_time) > new Date(lastRead)) {
+                        unread.add(chat.chat_id);
+                    }
+                } catch {
+                    // non-critical — skip on storage error
+                }
+            })
         );
-    }
+        setUnreadChats(new Set(unread));
+    };
 
-    // ==========================================
-    // VIEW 2: CHAT THREAD (DETAIL)
-    // ==========================================
-    const chatDetails = (chatsPayload.chatDetails as any)[activeChatId];
+    const handleOpenNewChatModal = async () => {
+        setShowNewChatModal(true);
+        await loadFriends();
+    };
 
-    return (
-        <View style={styles.container}>
-            <KeyboardAvoidingView
-                style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0} 
+    const handleStartDirectChat = async (friendId: string) => {
+        if (!user?.user_id || !user?.token) {
+            console.warn('[CHATS] Missing user or token');
+            return;
+        }
+
+        console.log(`[CHATS] Starting direct chat with friend: ${friendId}`);
+        setCreatingChatWithUserId(friendId);
+        try {
+            console.log(`[CHATS] Calling /chat/direct?user_id=${user.user_id}`);
+            const result = await authenticatedFetch(
+                `/chat/direct?user_id=${user.user_id}`,
+                user.token,
+                {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        target_user_id: friendId,
+                    }),
+                }
+            );
+
+            console.log('[CHATS] API Response:', result);
+            const chatId = result?.chat_id;
+            console.log(`[CHATS] Chat ID from response: ${chatId}`);
+
+            if (chatId) {
+                console.log(`[CHATS] Navigating to chat/${chatId}`);
+                setShowNewChatModal(false);
+                setSearchQuery('');
+                // Use replace() instead of push() to avoid keeping modal in the stack
+                router.replace(`/chat/${chatId}`);
+                console.log('[CHATS] Navigation called');
+            } else {
+                console.error('[CHATS] No chat_id in response');
+                showToast('Failed to create chat - no ID returned', 'error');
+            }
+        } catch (error: any) {
+            console.error('[CHATS] Error starting direct chat:', error);
+            console.error('[CHATS] Error message:', error.message);
+            console.error('[CHATS] Error stack:', error.stack);
+            showToast(error.message || 'Failed to start chat', 'error');
+        } finally {
+            setCreatingChatWithUserId(null);
+        }
+    };
+
+    const filteredFriends = friends.filter(f =>
+        (f.username?.toLowerCase() ?? '').includes(searchQuery.toLowerCase()) ||
+        (f.first_name?.toLowerCase() ?? '').includes(searchQuery.toLowerCase()) ||
+        (f.last_name?.toLowerCase() ?? '').includes(searchQuery.toLowerCase())
+    );
+
+    const handleChatPress = (chat: ChatItem) => {
+        router.push(`/chat/${chat.chat_id}`);
+    };
+
+    const renderChatItem = useCallback(({ item }: { item: ChatItem }) => {
+        const isUnread = unreadChats.has(item.chat_id);
+        let displayName = item.chat_name || 'Chat';
+        let displayImage = '';
+
+        if (item.type === 'DIRECT' && item.participants.length === 2) {
+            const otherUserId = item.participants.find(id => id !== user?.user_id);
+            const friend = friends.find(f => f.user_id === otherUserId);
+            displayName = friend ? `${friend.first_name} ${friend.last_name}` : 'Direct Chat';
+            displayImage = friend?.profile_picture_url || '';
+        }
+
+        return (
+            <TouchableOpacity
+                key={item.chat_id}
+                style={[styles.chatRow, isUnread && styles.chatRowUnread]}
+                onPress={() => handleChatPress(item)}
+                activeOpacity={0.7}
             >
-                {/* Thread Header */}
-                <View style={styles.threadHeader}>
-                    {/* Back Button to return to Chat List */}
-                    <TouchableOpacity style={styles.backButton} onPress={() => setActiveChatId(null)}>
-                        <Ionicons name="arrow-back" size={28} color={COLORS.white} />
-                    </TouchableOpacity>
-                    <View style={styles.threadHeaderInfo}>
-                        <Text style={styles.threadTitle}>{chatDetails?.title || "CHAT"}</Text>
-                        <Text style={styles.threadSubtitle}>{chatDetails?.status || "ACTIVE"}</Text>
-                    </View>
-                    <TouchableOpacity style={styles.menuButton}>
-                        <Ionicons name="ellipsis-vertical" size={24} color={COLORS.white} />
-                    </TouchableOpacity>
+                {/* Avatar with unread dot */}
+                <View style={styles.chatImageContainer}>
+                    {displayImage ? (
+                        <Image source={{ uri: displayImage }} style={styles.chatImage} />
+                    ) : (
+                        <View style={[styles.chatImage, styles.chatImagePlaceholder]}>
+                            {item.type === 'GROUP' ? (
+                                <Ionicons name="people" size={32} color={COLORS.purple} />
+                            ) : (
+                                <Ionicons name="person" size={32} color={COLORS.purple} />
+                            )}
+                        </View>
+                    )}
+                    {isUnread && <View style={styles.unreadDot} />}
                 </View>
 
-                {/* Brutalist Encryption Badge */}
-                <View style={styles.encryptionContainer}>
-                    <View style={styles.encryptionBadge}>
-                        <Ionicons name="lock-closed" size={12} color={COLORS.purple} />
-                        <Text style={styles.encryptionText}>E2E ENCRYPTED</Text>
+                <View style={styles.chatRowContent}>
+                    <View style={styles.chatRowHeader}>
+                        <Text
+                            style={[styles.chatTitle, isUnread && styles.chatTitleUnread]}
+                            numberOfLines={1}
+                        >
+                            {displayName.toUpperCase()}
+                        </Text>
+                        <View style={styles.chatTimeRow}>
+                            <Text style={[styles.chatTime, isUnread && styles.chatTimeUnread]}>
+                                {item.last_message_time ? new Date(item.last_message_time).toLocaleDateString() : ''}
+                            </Text>
+                            {isUnread && <View style={styles.unreadBadge} />}
+                        </View>
                     </View>
-                </View>
 
-                <ScrollView contentContainerStyle={styles.threadScrollContent} showsVerticalScrollIndicator={false}>
-
-                    {/* Event Info Card (Brutalist) */}
-                    {chatDetails?.eventInfo && (
-                        <View style={styles.eventInfoCard}>
-                            <View style={styles.eventInfoTop}>
-                                <Image source={{ uri: chatDetails.eventInfo.image }} style={styles.eventInfoImage} />
-                                <View style={styles.eventInfoDetails}>
-                                    <View style={styles.infoRow}>
-                                        <Ionicons name="location" size={16} color={COLORS.lightText} />
-                                        <Text style={styles.infoText}>{chatDetails.eventInfo.location}</Text>
-                                    </View>
-                                    <View style={styles.infoRow}>
-                                        <Ionicons name="time" size={16} color={COLORS.lightText} />
-                                        <Text style={styles.infoText}>{chatDetails.eventInfo.time}</Text>
-                                    </View>
-                                    <View style={styles.infoRow}>
-                                        <Ionicons name="people" size={16} color={COLORS.lightText} />
-                                        <Text style={styles.infoText}>{chatDetails.eventInfo.going} GOING</Text>
-                                    </View>
-                                </View>
+                    {item.type === 'GROUP' && (
+                        <View style={styles.membersRow}>
+                            <View style={styles.pillMini}>
+                                <Text style={styles.membersText}>{item.participants.length} MEMBERS</Text>
                             </View>
-                            <TouchableOpacity style={styles.rsvpButton}>
-                                <Text style={styles.rsvpButtonText}>{chatDetails.eventInfo.rsvpStatus}</Text>
-                            </TouchableOpacity>
                         </View>
                     )}
 
-                    {/* Messages */}
-                    {chatDetails?.messages?.map((msg: any) => {
-                        if (msg.type === 'system') {
-                            return (
-                                <View key={msg.id} style={styles.systemMessageContainer}>
-                                    <Text style={styles.systemMessageSender}>SYSTEM // <Text style={styles.msgTime}>{msg.time}</Text></Text>
-                                    <View style={styles.systemBubble}>
-                                        <Text style={styles.systemMessageText}>{msg.text}</Text>
-                                    </View>
-                                </View>
-                            );
-                        }
-
-                        return (
-                            <View key={msg.id} style={styles.messageRow}>
-                                <Image source={{ uri: msg.avatar }} style={styles.msgAvatar} />
-                                <View style={styles.msgContent}>
-                                    <View style={styles.msgHeader}>
-                                        <Text style={styles.msgSenderName}>{msg.sender}</Text>
-                                        <Text style={styles.msgTime}>{msg.time}</Text>
-                                    </View>
-                                    <View style={styles.userBubble}>
-                                        <Text style={styles.msgText}>{msg.text}</Text>
-                                    </View>
-                                </View>
-                            </View>
-                        );
-                    })}
-                </ScrollView>
-
-                {/* Solid Input Bar */}
-                <View style={styles.inputContainer}>
-                    <View style={styles.inputWrapper}>
-                        <TextInput
-                            style={styles.textInput}
-                            placeholder="TRANSMIT MESSAGE..."
-                            placeholderTextColor={COLORS.greyText}
-                        />
-                        <TouchableOpacity style={styles.sendButton}>
-                            <Ionicons name="arrow-up" size={20} color={COLORS.white} style={{marginLeft: 1}} />
-                        </TouchableOpacity>
-                    </View>
+                    {item.last_message && (
+                        <Text
+                            style={[styles.latestMessage, isUnread && styles.latestMessageUnread]}
+                            numberOfLines={1}
+                        >
+                            {item.last_message.length > 40
+                                ? `${item.last_message.slice(0, 37)}...`
+                                : item.last_message}
+                        </Text>
+                    )}
                 </View>
-            </KeyboardAvoidingView>
-        </View>
+            </TouchableOpacity>
+        );
+    }, [friends, user?.user_id, unreadChats]);
+
+    const renderFriendItem = useCallback(({ item }: { item: Friend }) => {
+        const isLoadingThisFriend = creatingChatWithUserId === item.user_id;
+        return (
+            <TouchableOpacity
+                key={item.user_id}
+                style={[styles.friendRow, isLoadingThisFriend && styles.friendRowLoading]}
+                onPress={() => handleStartDirectChat(item.user_id)}
+                disabled={isLoadingThisFriend}
+                activeOpacity={isLoadingThisFriend ? 1 : 0.7}
+            >
+                {item.profile_picture_url ? (
+                    <Image source={{ uri: item.profile_picture_url }} style={styles.friendAvatar} />
+                ) : (
+                    <View style={[styles.friendAvatar, styles.friendAvatarPlaceholder]}>
+                        <Ionicons name="person" size={24} color={COLORS.purple} />
+                    </View>
+                )}
+                <View style={{ flex: 1 }}>
+                    <Text style={styles.friendName}>{item.first_name} {item.last_name}</Text>
+                    <Text style={styles.friendUsername}>@{item.username}</Text>
+                </View>
+                {isLoadingThisFriend ? (
+                    <ActivityIndicator size="small" color={COLORS.purple} />
+                ) : (
+                    <Ionicons name="chevron-forward" size={20} color={COLORS.lightText} />
+                )}
+            </TouchableOpacity>
+        );
+    }, [creatingChatWithUserId]);
+
+    return (
+        <SafeAreaView style={styles.container}>
+            {/* Persistent header — always visible regardless of load state */}
+            <View style={styles.screenHeader}>
+                <TouchableOpacity
+                    onPress={() => router.back()}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                    <Ionicons name="chevron-back" size={28} color={COLORS.purple} />
+                </TouchableOpacity>
+                <Text style={styles.screenHeaderTitle}>CHATS</Text>
+                {/* Right spacer keeps the title visually centered */}
+                <View style={{ width: 28 }} />
+            </View>
+
+            {isLoading ? (
+                <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="large" color={COLORS.purple} />
+                    <Text style={styles.loadingText}>Loading chats...</Text>
+                </View>
+            ) : (
+                <>
+                    {chats.length === 0 ? (
+                        <ScrollView contentContainerStyle={styles.emptyContainer}>
+                            <Ionicons name="chatbubbles-outline" size={80} color={COLORS.borderColor} />
+                            <Text style={styles.emptyTitle}>NO CHATS YET</Text>
+                            <Text style={styles.emptyMessage}>
+                                Start a conversation with a friend by tapping the button below
+                            </Text>
+                            <TouchableOpacity
+                                style={styles.emptyButton}
+                                onPress={handleOpenNewChatModal}
+                            >
+                                <Ionicons name="chatbubble-outline" size={20} color={COLORS.white} />
+                                <Text style={styles.emptyButtonText}>START A CHAT</Text>
+                            </TouchableOpacity>
+                        </ScrollView>
+                    ) : (
+                        <FlatList
+                            data={chats}
+                            renderItem={renderChatItem}
+                            keyExtractor={(item) => item.chat_id}
+                            contentContainerStyle={styles.listContent}
+                            scrollIndicatorInsets={{ right: 1 }}
+                        />
+                    )}
+
+                    {/* Floating Action Button */}
+                    <TouchableOpacity
+                        style={styles.fab}
+                        onPress={handleOpenNewChatModal}
+                    >
+                        <Ionicons name="add" size={32} color={COLORS.white} />
+                    </TouchableOpacity>
+
+                    {/* New Chat Modal */}
+                    <Modal
+                        visible={showNewChatModal}
+                        animationType="slide"
+                        transparent={false}
+                        onRequestClose={() => setShowNewChatModal(false)}
+                    >
+                        <SafeAreaView style={styles.modalContainer}>
+                            {/* Modal Header */}
+                            <View style={styles.modalHeader}>
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        setShowNewChatModal(false);
+                                        setSearchQuery('');
+                                    }}
+                                    style={styles.closeButton}
+                                >
+                                    <Ionicons name="close" size={28} color={COLORS.white} />
+                                </TouchableOpacity>
+                                <Text style={styles.modalTitle}>SELECT A FRIEND</Text>
+                                <View style={{ width: 32 }} />
+                            </View>
+
+                            {/* Search Bar */}
+                            <View style={styles.searchContainer}>
+                                <Ionicons name="search" size={20} color={COLORS.lightText} />
+                                <TextInput
+                                    style={styles.searchInput}
+                                    placeholder="Search friends..."
+                                    placeholderTextColor={COLORS.greyText}
+                                    value={searchQuery}
+                                    onChangeText={setSearchQuery}
+                                />
+                            </View>
+
+                            {/* Friends List */}
+                            {filteredFriends.length === 0 ? (
+                                <View style={styles.emptyFriendsContainer}>
+                                    <Text style={styles.emptyFriendsText}>
+                                        {searchQuery ? 'No friends found' : 'No friends yet'}
+                                    </Text>
+                                </View>
+                            ) : (
+                                <FlatList
+                                    data={filteredFriends}
+                                    renderItem={renderFriendItem}
+                                    keyExtractor={(item) => item.user_id}
+                                    contentContainerStyle={styles.friendsListContent}
+                                />
+                            )}
+                        </SafeAreaView>
+                    </Modal>
+                </>
+            )}
+        </SafeAreaView>
     );
 }
 
 // ==========================================
-// BOLD & ROUNDED STYLES
+// STYLES
 // ==========================================
 const styles = StyleSheet.create({
-    container: { 
-        flex: 1, 
-        backgroundColor: COLORS.background 
+    container: {
+        flex: 1,
+        backgroundColor: COLORS.background,
     },
-
-    // --- LIST VIEW STYLES ---
-    listScrollContent: { 
-        paddingTop: Platform.OS === 'ios' ? 60 : 40, // Increased top padding
-        paddingHorizontal: 16, 
-        paddingBottom: 120 
+    loadingContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
     },
-    listBackButton: {
-        marginBottom: 20,
-        alignSelf: 'flex-start'
+    loadingText: {
+        fontSize: 14,
+        color: COLORS.lightText,
+        marginTop: 12,
     },
-    header: { 
-        marginBottom: 35 
+    emptyContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingHorizontal: 20,
     },
-    mainTitle: { 
-        fontSize: 42, 
-        fontWeight: '900', 
-        color: COLORS.white,
-        letterSpacing: -1.5,
-        textTransform: 'uppercase'
-    },
-    subtitleText: { 
-        color: COLORS.purple, 
-        fontSize: 13, 
+    emptyTitle: {
+        fontSize: 24,
         fontWeight: '900',
-        marginTop: 4,
-        letterSpacing: 2,
-        textTransform: 'uppercase'
+        color: COLORS.white,
+        marginTop: 20,
+        letterSpacing: -0.5,
+    },
+    emptyMessage: {
+        fontSize: 14,
+        color: COLORS.lightText,
+        textAlign: 'center',
+        marginTop: 12,
+        marginBottom: 32,
+    },
+    emptyButton: {
+        backgroundColor: COLORS.purple,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingHorizontal: 24,
+        paddingVertical: 14,
+        borderRadius: 20,
+    },
+    emptyButtonText: {
+        fontSize: 15,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 0.5,
     },
 
-    chatRow: { 
-        flexDirection: 'row', 
-        alignItems: 'center', 
-        marginBottom: 30 
+    listContent: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 100,
     },
-    chatImageContainer: { 
-        position: 'relative', 
-        marginRight: 15 
+
+    screenHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: COLORS.borderColor,
     },
-    chatImage: { 
-        width: 64, 
-        height: 64, 
-        borderRadius: 20, // Squircle!
-        borderWidth: 2,
-        borderColor: COLORS.borderColor
+    screenHeaderTitle: {
+        fontSize: 18,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -0.5,
     },
-    unreadBadge: { 
-        position: 'absolute', 
-        top: -6, 
-        right: -6, 
-        backgroundColor: COLORS.purple, 
+
+    chatRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 20,
+        paddingHorizontal: 0,
+    },
+    chatRowUnread: {
+        backgroundColor: 'rgba(139, 44, 255, 0.07)',
+        borderRadius: 16,
         paddingHorizontal: 8,
+        marginHorizontal: -8,
         paddingVertical: 4,
-        borderRadius: 12, 
-        justifyContent: 'center', 
-        alignItems: 'center', 
-        borderWidth: 2, 
-        borderColor: COLORS.background 
+        marginVertical: -4,
     },
-    unreadText: { 
-        color: COLORS.white, 
-        fontSize: 11, 
-        fontWeight: '900' 
+    chatImageContainer: {
+        marginRight: 12,
+        position: 'relative',
+    },
+    chatImage: {
+        width: 64,
+        height: 64,
+        borderRadius: 20,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    chatImagePlaceholder: {
+        backgroundColor: COLORS.surface,
+        justifyContent: 'center',
+        alignItems: 'center',
     },
 
-    chatRowContent: { 
-        flex: 1 
+    chatRowContent: {
+        flex: 1,
     },
-    chatRowHeader: { 
-        flexDirection: 'row', 
-        justifyContent: 'space-between', 
-        alignItems: 'center', 
-        marginBottom: 4 
+    chatRowHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 4,
     },
-    chatTitle: { 
-        color: COLORS.white, 
-        fontSize: 18, 
-        fontWeight: '900', 
-        flex: 1, 
+    chatTitle: {
+        color: COLORS.white,
+        fontSize: 16,
+        fontWeight: '900',
+        flex: 1,
         paddingRight: 10,
-        textTransform: 'uppercase',
-        letterSpacing: -0.5
+        letterSpacing: -0.5,
     },
-    chatTime: { 
-        color: COLORS.lightText, 
+    chatTitleUnread: {
+        color: COLORS.white,
+        fontWeight: '900',
+    },
+    chatTimeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    chatTime: {
+        color: COLORS.lightText,
         fontSize: 11,
-        fontWeight: '800',
-        letterSpacing: 1
+        fontWeight: '700',
+        letterSpacing: 0.5,
     },
-    membersRow: { 
-        flexDirection: 'row', 
-        alignItems: 'center', 
-        marginBottom: 8 
+    chatTimeUnread: {
+        color: COLORS.purple,
+    },
+    unreadDot: {
+        position: 'absolute',
+        top: -2,
+        right: -2,
+        width: 14,
+        height: 14,
+        borderRadius: 7,
+        backgroundColor: COLORS.purple,
+        borderWidth: 2,
+        borderColor: COLORS.background,
+    },
+    unreadBadge: {
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        backgroundColor: COLORS.purple,
+    },
+    latestMessageUnread: {
+        color: COLORS.white,
+        fontWeight: '600',
+    },
+
+    membersRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 8,
     },
     pillMini: {
+        backgroundColor: COLORS.surface,
+        borderRadius: 12,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
         borderWidth: 1,
         borderColor: COLORS.borderColor,
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: 10
     },
-    membersText: { 
-        color: COLORS.lightText, 
-        fontSize: 10, 
-        fontWeight: '800',
-        letterSpacing: 1
-    },
-    latestMessage: { 
-        color: COLORS.lightText, 
-        fontSize: 14,
-        fontWeight: '600'
-    },
-    latestSender: { 
-        color: COLORS.white, 
-        fontWeight: '900',
-        textTransform: 'uppercase'
-    },
-
-    // --- THREAD DETAIL STYLES ---
-    threadScrollContent: { 
-        paddingHorizontal: 16, 
-        paddingBottom: 40 
-    },
-    threadHeader: { 
-        flexDirection: 'row', 
-        alignItems: 'center', 
-        paddingTop: 50, 
-        paddingHorizontal: 16, 
-        paddingBottom: 20,
-        borderBottomWidth: 2,
-        borderBottomColor: COLORS.borderColor
-    },
-    backButton: { 
-        marginRight: 15, 
-        padding: 5 
-    },
-    threadHeaderInfo: { 
-        flex: 1 
-    },
-    threadTitle: { 
-        color: COLORS.white, 
-        fontSize: 22, 
-        fontWeight: '900',
-        textTransform: 'uppercase',
-        letterSpacing: -0.5
-    },
-    threadSubtitle: { 
-        color: COLORS.purple, 
-        fontSize: 11, 
-        fontWeight: '900',
-        marginTop: 2,
-        letterSpacing: 2
-    },
-    menuButton: {
-        padding: 5
-    },
-
-    encryptionContainer: {
-        alignItems: 'center',
-        marginVertical: 20
-    },
-    encryptionBadge: { 
-        flexDirection: 'row', 
-        justifyContent: 'center', 
-        alignItems: 'center', 
-        borderWidth: 1,
-        borderColor: COLORS.purple,
-        backgroundColor: 'rgba(139, 44, 255, 0.1)',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 16
-    },
-    encryptionText: { 
-        color: COLORS.purple, 
-        fontSize: 10, 
-        fontWeight: '900',
-        marginLeft: 6,
-        letterSpacing: 1 
-    },
-
-    // Event Info Card (Brutalist)
-    eventInfoCard: { 
-        borderRadius: 30, 
-        overflow: 'hidden', 
-        padding: 20, 
-        marginBottom: 30, 
-        borderWidth: 2, 
-        borderColor: COLORS.borderColor,
-        backgroundColor: COLORS.cardDark
-    },
-    eventInfoTop: { 
-        flexDirection: 'row', 
-        marginBottom: 20 
-    },
-    eventInfoImage: { 
-        width: 80, 
-        height: 80, 
-        borderRadius: 20, 
-        marginRight: 15,
-        borderWidth: 2,
-        borderColor: COLORS.borderColor 
-    },
-    eventInfoDetails: { 
-        flex: 1, 
-        justifyContent: 'space-between' 
-    },
-    infoRow: { 
-        flexDirection: 'row', 
-        alignItems: 'center', 
-        marginBottom: 6 
-    },
-    infoText: { 
-        color: COLORS.white, 
-        fontSize: 12, 
-        fontWeight: '800',
-        marginLeft: 8, 
-        flex: 1,
-        textTransform: 'uppercase',
-        letterSpacing: 0.5
-    },
-    rsvpButton: { 
-        backgroundColor: COLORS.purple, 
-        flexDirection: 'row', 
-        paddingVertical: 14, 
-        borderRadius: 20, 
-        justifyContent: 'center', 
-        alignItems: 'center' 
-    },
-    rsvpButtonText: { 
-        color: COLORS.white, 
-        fontWeight: '900', 
-        fontSize: 13,
-        letterSpacing: 2,
-        textTransform: 'uppercase'
-    },
-
-    // Messages
-    messageRow: { 
-        flexDirection: 'row', 
-        marginBottom: 25 
-    },
-    msgAvatar: { 
-        width: 40, 
-        height: 40, 
-        borderRadius: 12, // Squircle!
-        marginRight: 12,
-        borderWidth: 2,
-        borderColor: COLORS.borderColor 
-    },
-    msgContent: { 
-        flex: 1 
-    },
-    msgHeader: { 
-        flexDirection: 'row', 
-        alignItems: 'center', 
-        marginBottom: 6 
-    },
-    msgSenderName: { 
-        color: COLORS.white, 
-        fontSize: 14, 
-        fontWeight: '900', 
-        marginRight: 8,
-        textTransform: 'uppercase'
-    },
-    msgTime: { 
-        color: COLORS.lightText, 
+    membersText: {
         fontSize: 10,
-        fontWeight: '800',
-        letterSpacing: 1
-    },
-    userBubble: { 
-        alignSelf: 'flex-start', 
-        paddingHorizontal: 16, 
-        paddingVertical: 12, 
-        borderRadius: 24, 
-        borderTopLeftRadius: 4, // Sharp corner pointing to the user
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-        backgroundColor: COLORS.cardDark 
-    },
-    msgText: { 
-        color: COLORS.white, 
-        fontSize: 15, 
-        lineHeight: 22,
-        fontWeight: '500'
+        fontWeight: '700',
+        color: COLORS.lightText,
+        letterSpacing: 1,
     },
 
-    // System Message
-    systemMessageContainer: { 
-        alignItems: 'flex-start', 
-        marginLeft: 52, 
-        marginBottom: 25 
+    latestMessage: {
+        color: COLORS.lightText,
+        fontSize: 12,
+        fontWeight: '500',
     },
-    systemMessageSender: { 
-        color: COLORS.purple, 
-        fontSize: 11, 
-        fontWeight: '900', 
-        marginBottom: 6,
-        letterSpacing: 1
+
+    // FAB
+    fab: {
+        position: 'absolute',
+        bottom: 32,
+        right: 32,
+        width: 60,
+        height: 60,
+        borderRadius: 30,
+        backgroundColor: COLORS.purple,
+        justifyContent: 'center',
+        alignItems: 'center',
+        shadowColor: COLORS.purple,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.4,
+        shadowRadius: 8,
+        elevation: 8,
     },
-    systemBubble: { 
-        paddingHorizontal: 16, 
-        paddingVertical: 12, 
-        borderRadius: 20, 
-        borderTopLeftRadius: 4, 
+
+    // Modal
+    modalContainer: {
+        flex: 1,
+        backgroundColor: COLORS.background,
+        display: 'flex',
+        flexDirection: 'column',
+    },
+    modalHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: COLORS.borderColor,
+    },
+    closeButton: {
+        padding: 4,
+    },
+    modalTitle: {
+        fontSize: 18,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -0.5,
+    },
+
+    searchContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginHorizontal: 16,
+        marginVertical: 12,
+        paddingHorizontal: 16,
+        backgroundColor: COLORS.surface,
+        borderRadius: 24,
         borderWidth: 1,
-        borderColor: COLORS.purple,
-        backgroundColor: 'rgba(139, 44, 255, 0.1)' 
+        borderColor: COLORS.borderColor,
+        gap: 8,
     },
-    systemMessageText: { 
-        color: COLORS.white, 
+    searchInput: {
+        flex: 1,
+        color: COLORS.white,
         fontSize: 14,
-        fontWeight: '600'
+        paddingVertical: 12,
     },
 
-    // Input Bar
-    inputContainer: { 
-        paddingHorizontal: 16, 
-        paddingTop: 15, 
-        paddingBottom: Platform.OS === 'ios' ? 40 : 20, 
-        borderTopWidth: 2, 
-        borderTopColor: COLORS.borderColor,
-        backgroundColor: COLORS.background 
+    emptyFriendsContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingHorizontal: 16,
     },
-    inputWrapper: { 
-        flexDirection: 'row', 
-        alignItems: 'center', 
-        backgroundColor: COLORS.cardDark, 
-        borderRadius: 30, 
-        paddingLeft: 20, 
-        paddingRight: 8, 
-        paddingVertical: 8,
-        borderWidth: 2,
-        borderColor: COLORS.borderColor
+    emptyFriendsText: {
+        fontSize: 16,
+        color: COLORS.lightText,
     },
-    textInput: { 
-        flex: 1, 
-        color: COLORS.white, 
-        fontSize: 14, 
-        paddingVertical: 10,
-        fontWeight: '600'
+
+    friendsListContent: {
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        paddingBottom: 20,
     },
-    sendButton: { 
-        width: 40, 
-        height: 40, 
-        borderRadius: 20, 
-        backgroundColor: COLORS.purple, 
-        justifyContent: 'center', 
-        alignItems: 'center' 
-    }
+    friendRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 12,
+        marginBottom: 8,
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+    },
+    friendRowLoading: {
+        opacity: 0.6,
+    },
+    friendAvatar: {
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        marginRight: 12,
+    },
+    friendAvatarPlaceholder: {
+        backgroundColor: COLORS.cardDark,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    friendName: {
+        fontSize: 16,
+        fontWeight: '800',
+        color: COLORS.white,
+    },
+    friendUsername: {
+        fontSize: 12,
+        color: COLORS.lightText,
+        marginTop: 2,
+    },
 });
+

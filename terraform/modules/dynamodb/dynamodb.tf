@@ -187,3 +187,107 @@ resource "aws_dynamodb_table" "connections" {
     projection_type = "ALL"
   }
 }
+
+# =====================================================
+# E2EE Chat Tables
+# =====================================================
+
+resource "aws_dynamodb_table" "chats" {
+  name         = "Chats"
+  billing_mode = "PAY_PER_REQUEST"
+
+  hash_key  = "chat_id"
+
+  attribute {
+    name = "chat_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "created_at"
+    type = "S"
+  }
+
+  attribute {
+    name = "event_id"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "EventIdIndex"
+    hash_key        = "event_id"
+    projection_type = "ALL"
+  }
+
+  global_secondary_index {
+    name            = "CreatedAtIndex"
+    hash_key        = "chat_id"
+    range_key       = "created_at"
+    projection_type = "ALL"
+  }
+}
+
+resource "aws_dynamodb_table" "messages" {
+  name         = "Messages"
+  billing_mode = "PAY_PER_REQUEST"
+
+  hash_key  = "chat_id"
+  range_key = "message_id"
+
+  attribute {
+    name = "chat_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "message_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "sender_id"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "SenderIdIndex"
+    hash_key        = "sender_id"
+    range_key       = "message_id"
+    projection_type = "ALL"
+  }
+
+  ttl {
+    attribute_name = "expires_at"
+    enabled        = true
+  }
+}
+
+resource "aws_dynamodb_table" "affinity_tracker" {
+  name         = "AffinityTracker"
+  billing_mode = "PAY_PER_REQUEST"
+
+  hash_key  = "user_a"
+  range_key = "user_b"
+
+  attribute {
+    name = "user_a"
+    type = "S"
+  }
+
+  attribute {
+    name = "user_b"
+    type = "S"
+  }
+
+  attribute {
+    name = "last_interaction"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "LastInteractionIndex"
+    hash_key        = "user_a"
+    range_key       = "last_interaction"
+    projection_type = "ALL"
+  }
+}

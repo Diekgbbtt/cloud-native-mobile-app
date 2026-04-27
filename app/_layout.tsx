@@ -70,7 +70,7 @@ function RootLayoutNav() {
             const inOnboarding = inAuthGroup || inCompleteProfile;
             const inValidAppScreen = segments[0] === '(tabs)' || [
                 'profile', 'edit-profile', 'create-post', 'create-event',
-                'user', 'Chats', 'manage-global-events',
+                'user', 'Chats', 'manage-global-events', 'chat',
             ].includes(segments[0]);
 
             setTimeout(() => {
@@ -155,6 +155,7 @@ function RootLayoutNav() {
                 <Stack.Screen name="subscription" />
                 <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                 <Stack.Screen name="Chats" options={{ headerShown: false }} />
+                <Stack.Screen name="chat/[chat_id]" options={{ headerShown: false }} />
                 <Stack.Screen name="user/[id]" options={{ presentation: 'modal' }} />
             </Stack>
 

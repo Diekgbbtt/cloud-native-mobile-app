@@ -172,7 +172,7 @@ def delete_friendship(req: FriendActionBody):
 
 @router.get("/friends")
 def get_friends(user_id: str):
-    """Return all accepted friends for a user."""
+    """Return all accepted friends for a user with enriched profile data."""
     try:
         resp = social_graph_table.query(
             KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
@@ -182,14 +182,35 @@ def get_friends(user_id: str):
         for item in resp.get("Items", []):
             try:
                 friend_id = item.get("SK", "").removeprefix("FRIEND#")
-                friends.append({
-                    "friend_id": friend_id,
-                    "created_at": item.get("created_at"),
-                })
+                friends.append(friend_id)
             except Exception as item_err:
                 print(f"[SOCIAL_SVC] Error parsing friend item: {item_err}")
         
-        result = {"user_id": user_id, "friends": friends}
+        # Enrich friend data by fetching user profiles
+        enriched_friends = []
+        for friend_id in friends:
+            try:
+                async_client = httpx.Client()
+                profile_resp = async_client.get(
+                    f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}",
+                    headers={"Authorization": "Bearer system-service"},
+                    timeout=5.0,
+                )
+                if profile_resp.status_code == 200:
+                    profile = profile_resp.json()
+                    enriched_friends.append({
+                        "user_id": profile.get("user_id"),
+                        "username": profile.get("username"),
+                        "first_name": profile.get("first_name"),
+                        "last_name": profile.get("last_name"),
+                        "profile_picture_url": profile.get("profile_picture_url"),
+                    })
+                else:
+                    print(f"[SOCIAL_SVC] Failed to fetch profile for {friend_id}: {profile_resp.status_code}")
+            except Exception as e:
+                print(f"[SOCIAL_SVC] Error enriching friend {friend_id}: {e}")
+        
+        result = {"user_id": user_id, "friends": enriched_friends}
         result = convert_decimals(result)
         return result
     except Exception as e:

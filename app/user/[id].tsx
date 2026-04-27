@@ -382,6 +382,36 @@ export default function PublicProfileScreen() {
         });
     };
 
+    const handleStartChat = async () => {
+        if (!user?.user_id || !targetUserId || !user?.token) return;
+
+        setIsActionLoading(true);
+        try {
+            const result = await authenticatedFetch(
+                `/chat/direct?user_id=${user.user_id}`,
+                user.token,
+                {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        target_user_id: targetUserId,
+                    }),
+                }
+            );
+
+            const chatId = result.chat_id;
+            if (chatId) {
+                // replace dismisses the modal and navigates to the chat screen in one step
+                router.replace(`/chat/${chatId}`);
+            } else {
+                showToast('Failed to create chat', 'error');
+            }
+        } catch (error: any) {
+            showToast(error.message || 'Failed to start chat', 'error');
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
     const handleRemoveFriend = async () => {
         if (!user?.user_id || !targetUserId || !user?.token) return;
 
@@ -541,20 +571,36 @@ export default function PublicProfileScreen() {
                                 </TouchableOpacity>
                             </View>
                         ) : friendStatus === 'FRIENDS' ? (
-                            <TouchableOpacity
-                                style={[styles.actionButton, styles.friendsButton]}
-                                onPress={handleRemoveFriend}
-                                disabled={isActionLoading}
-                            >
-                                {isActionLoading ? (
-                                    <ActivityIndicator color={COLORS.purple} />
-                                ) : (
-                                    <>
-                                        <Ionicons name="checkmark-circle" size={20} color={COLORS.purple} />
-                                        <Text style={styles.friendsButtonText}>Friends</Text>
-                                    </>
-                                )}
-                            </TouchableOpacity>
+                            <View style={styles.friendsActionRow}>
+                                <TouchableOpacity
+                                    style={[styles.actionButton, styles.messageButton]}
+                                    onPress={handleStartChat}
+                                    disabled={isActionLoading}
+                                >
+                                    {isActionLoading ? (
+                                        <ActivityIndicator color={COLORS.white} />
+                                    ) : (
+                                        <>
+                                            <Ionicons name="chatbubble" size={20} color={COLORS.white} />
+                                            <Text style={styles.actionButtonText}>Message</Text>
+                                        </>
+                                    )}
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={[styles.actionButton, styles.friendsButton]}
+                                    onPress={handleRemoveFriend}
+                                    disabled={isActionLoading}
+                                >
+                                    {isActionLoading ? (
+                                        <ActivityIndicator color={COLORS.purple} />
+                                    ) : (
+                                        <>
+                                            <Ionicons name="checkmark-circle" size={20} color={COLORS.purple} />
+                                            <Text style={styles.friendsButtonText}>Friends</Text>
+                                        </>
+                                    )}
+                                </TouchableOpacity>
+                            </View>
                         ) : null}
                     </View>
                 )}
@@ -850,6 +896,14 @@ const styles = StyleSheet.create({
     requestActions: {
         flexDirection: 'row',
         gap: 12,
+    },
+    friendsActionRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    messageButton: {
+        flex: 1,
+        backgroundColor: COLORS.purple,
     },
     detailsSection: {
         backgroundColor: COLORS.surface,

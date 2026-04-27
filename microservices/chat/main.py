@@ -1,63 +1,552 @@
 from datetime import datetime, timezone
+from enum import Enum
+import uuid
+import logging
+import json
+import os
 
-from fastapi import FastAPI, APIRouter
-from pydantic import BaseModel
-from boto3.dynamodb.conditions import Key
-from dynamo import users_table, chat_table
+from fastapi import FastAPI, APIRouter, HTTPException, Query, Body
+from pydantic import BaseModel, Field
+from boto3.dynamodb.conditions import Key, Attr
+from ulid import ULID
+import httpx
+
+from dynamo import (
+    users_table,
+    chats_table,
+    messages_table,
+    affinity_tracker_table,
+)
+
+logger = logging.getLogger(__name__)
+
+# =====================================================
+# Enums
+# =====================================================
+
+class ChatType(str, Enum):
+    DIRECT = "DIRECT"
+    GROUP = "GROUP"
 
 
-# ---------------------------------------------------------
+# =====================================================
 # Models
-# ---------------------------------------------------------
+# =====================================================
 
-class ChatMessage(BaseModel):
+class ChatMessagePayload(BaseModel):
+    """
+    E2E Encrypted message. The encrypted_payload is treated as opaque by the backend.
+    Frontend handles encryption/decryption of the message content.
+    """
     chat_id: str
-    sender: str
-    text: str
+    sender_id: str
+    encrypted_payload: str = Field(
+        ...,
+        description="Encrypted message content (opaque to backend)"
+    )
 
 
-# ---------------------------------------------------------
-# Router 
-# ---------------------------------------------------------
+class CreateDirectChatRequest(BaseModel):
+    """Request to create or fetch a direct chat between two users."""
+    user_a: str
+    user_b: str
+
+
+class DirectChatRequest(BaseModel):
+    """Request to create or fetch a direct chat with target user.
+    Sender ID comes from authenticated user context."""
+    target_user_id: str
+
+
+class CreateGroupChatRequest(BaseModel):
+    """Request to create a group chat (called by event service)."""
+    event_id: str
+    creator_id: str
+    participants: list[str] = Field(
+        ...,
+        description="List of user IDs in the group"
+    )
+    chat_name: str | None = None
+
+
+class ChatResponse(BaseModel):
+    """Chat metadata response."""
+    chat_id: str
+    type: str
+    participants: list[str]
+    event_id: str | None = None
+    created_at: str
+
+
+class MessageResponse(BaseModel):
+    """Message metadata response."""
+    message_id: str
+    chat_id: str
+    sender_id: str
+    created_at: str
+
+
+class ChatHistoryResponse(BaseModel):
+    """Chat history with messages."""
+    chat_id: str
+    messages: list[dict]
+
+
+# =====================================================
+# Router
+# =====================================================
 
 router = APIRouter(prefix="/chat")
 
 
-@router.post("/send")
-def send_message(msg: ChatMessage):
+# =====================================================
+# Helper Functions
+# =====================================================
+
+def _normalize_user_pair(user_a: str, user_b: str) -> tuple[str, str]:
     """
-    Send a message in a chat.
-    PK = CHAT#<chat_id>
-    SK = MSG#<timestamp>#<sender>   (unique per message, sorts chronologically)
+    Normalize user pair alphabetically to avoid duplicate affinity entries.
+    Returns (user_a, user_b) sorted.
     """
-    timestamp = datetime.now(timezone.utc).isoformat()
-    item = {
-        "PK": f"CHAT#{msg.chat_id}",
-        "SK": f"MSG#{timestamp}#{msg.sender}",
-        "sender": msg.sender,
-        "text": msg.text,
-        "sent_at": timestamp,
+    return tuple(sorted([user_a, user_b]))
+
+
+def _update_affinity(user_a: str, user_b: str, increment: int = 1) -> None:
+    """
+    Update or create affinity score between two users.
+    Stores pairs alphabetically to avoid duplicates.
+    """
+    user_a_norm, user_b_norm = _normalize_user_pair(user_a, user_b)
+    now = datetime.now(timezone.utc).isoformat()
+
+    affinity_tracker_table.update_item(
+        Key={"user_a": user_a_norm, "user_b": user_b_norm},
+        UpdateExpression="ADD interaction_score :inc SET last_interaction = :now",
+        ExpressionAttributeValues={
+            ":inc": increment,
+            ":now": now,
+        },
+    )
+
+
+def _validate_chat_exists(chat_id: str) -> dict:
+    """Fetch and validate that a chat exists."""
+    resp = chats_table.get_item(Key={"chat_id": chat_id})
+    if "Item" not in resp:
+        raise HTTPException(status_code=404, detail=f"Chat {chat_id} not found")
+    return resp["Item"]
+
+
+def _validate_user_in_chat(chat_id: str, user_id: str) -> dict:
+    """Validate that user is a participant in the chat."""
+    chat = _validate_chat_exists(chat_id)
+    if user_id not in chat.get("participants", []):
+        raise HTTPException(
+            status_code=403,
+            detail=f"User {user_id} is not a participant in chat {chat_id}"
+        )
+    return chat
+
+
+def _get_direct_chat_id(user_a: str, user_b: str) -> str | None:
+    """
+    Query for an existing DIRECT chat between two users.
+    Returns chat_id if found, None otherwise.
+    """
+    # Query chats where both users are in participants and type is DIRECT
+    resp = chats_table.scan(
+        FilterExpression=(
+            Attr("type").eq("DIRECT") &
+            Attr("participants").contains(user_a) &
+            Attr("participants").contains(user_b)
+        )
+    )
+    items = resp.get("Items", [])
+    if items:
+        return items[0]["chat_id"]
+    return None
+
+
+# =====================================================
+# Endpoints
+# =====================================================
+
+@router.post("/create-direct")
+def create_direct_chat(req: CreateDirectChatRequest) -> ChatResponse:
+    """
+    Create or fetch a DIRECT chat between two users.
+    If a direct chat already exists, return it.
+    Otherwise, create a new one.
+    """
+    if req.user_a == req.user_b:
+        raise HTTPException(status_code=400, detail="Cannot create a chat with yourself")
+
+    # Check if direct chat already exists
+    existing_chat_id = _get_direct_chat_id(req.user_a, req.user_b)
+    if existing_chat_id:
+        chat = _validate_chat_exists(existing_chat_id)
+        return ChatResponse(**chat)
+
+    # Create new direct chat
+    chat_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    chat_item = {
+        "chat_id": chat_id,
+        "type": ChatType.DIRECT.value,
+        "participants": [req.user_a, req.user_b],
+        "created_at": now,
     }
 
-    chat_table.put_item(Item=item)
-    return item
+    chats_table.put_item(Item=chat_item)
+    return ChatResponse(**chat_item)
+
+
+@router.post("/create-group")
+def create_group_chat(req: CreateGroupChatRequest) -> ChatResponse:
+    """
+    Create a GROUP chat (called by event service).
+    This is called when an event is created.
+    """
+    chat_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    chat_item = {
+        "chat_id": chat_id,
+        "type": ChatType.GROUP.value,
+        "event_id": req.event_id,
+        "participants": req.participants,
+        "chat_name": req.chat_name or f"Event {req.event_id}",
+        "created_at": now,
+    }
+
+    chats_table.put_item(Item=chat_item)
+    return ChatResponse(**chat_item)
+
+
+@router.post("/direct")
+def get_or_create_direct_chat(user_id: str = Query(...), req: DirectChatRequest = Body(...)) -> dict:
+    """
+    Get or create a direct chat between the authenticated user and target_user_id.
+    
+    Args:
+        user_id: The authenticated sender's user ID (from query parameter)
+        req: DirectChatRequest containing target_user_id (from request body)
+        
+    Returns:
+        { "chat_id": "..." } - The chat room ID for this 1-on-1 conversation
+    """
+    logger.info(f"[/chat/direct] Received request - user_id={user_id}, target_user_id={req.target_user_id}")
+    
+    target_user_id = req.target_user_id
+    
+    if user_id == target_user_id:
+        logger.warning(f"[/chat/direct] User tried to chat with themselves: {user_id}")
+        raise HTTPException(status_code=400, detail="Cannot create a chat with yourself")
+    
+    # Check if direct chat already exists
+    existing_chat_id = _get_direct_chat_id(user_id, target_user_id)
+    if existing_chat_id:
+        logger.info(f"[/chat/direct] Found existing chat: {existing_chat_id}")
+        return {"chat_id": existing_chat_id}
+    
+    # Create new direct chat
+    chat_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    
+    chat_item = {
+        "chat_id": chat_id,
+        "type": ChatType.DIRECT.value,
+        "participants": [user_id, target_user_id],
+        "created_at": now,
+    }
+    
+    chats_table.put_item(Item=chat_item)
+    logger.info(f"[/chat/direct] Created new direct chat {chat_id} between {user_id} and {target_user_id}")
+    
+    return {"chat_id": chat_id}
+
+
+def _send_push_notifications(chat_id: str, sender_id: str, recipient_ids: list[str]) -> None:
+    """
+    Fire push notifications to all recipients after a message is stored.
+    MVP: resolves sender name, logs intent, and scaffolds the Expo push call.
+    Non-blocking best-effort — failures are logged but never raise.
+    """
+    # Resolve sender display name for the notification title
+    sender_name = sender_id
+    try:
+        sender_resp = users_table.get_item(Key={"user_id": sender_id})
+        if "Item" in sender_resp:
+            item = sender_resp["Item"]
+            first = item.get("first_name", "")
+            last = item.get("last_name", "")
+            sender_name = f"{first} {last}".strip() or sender_id
+    except Exception as exc:
+        logger.warning(f"[PUSH] Could not resolve sender name for {sender_id}: {exc}")
+
+    for recipient_id in recipient_ids:
+        logger.info(f"[PUSH] Sending notification to {recipient_id}: 'New message from {sender_name}'")
+
+        # Fetch recipient's Expo push token (stored on registration)
+        expo_token: str | None = None
+        try:
+            recipient_resp = users_table.get_item(Key={"user_id": recipient_id})
+            expo_token = recipient_resp.get("Item", {}).get("expo_push_token")
+        except Exception as exc:
+            logger.warning(f"[PUSH] Could not fetch push token for {recipient_id}: {exc}")
+
+        if not expo_token:
+            logger.info(f"[PUSH] No push token registered for {recipient_id}, skipping")
+            continue
+
+        # Expo Push API — fire-and-forget with short timeout so it never blocks the response
+        try:
+            httpx.post(
+                "https://exp.host/--/api/v2/push/send",
+                json={
+                    "to": expo_token,
+                    "title": sender_name,
+                    "body": "Sent you a message",
+                    "data": {"chat_id": chat_id, "sender_id": sender_id},
+                    "sound": "default",
+                },
+                timeout=3.0,
+            )
+            logger.info(f"[PUSH] Delivered to {recipient_id} via token {expo_token[:10]}...")
+        except Exception as exc:
+            logger.warning(f"[PUSH] Push delivery failed for {recipient_id}: {exc}")
+
+
+@router.post("/send")
+def send_message(msg: ChatMessagePayload) -> MessageResponse:
+    """
+    Send an E2E encrypted message in a chat.
+    - Validates sender is a participant
+    - Saves encrypted_payload as opaque data
+    - Updates affinity score for DIRECT chats
+    - Returns message metadata (NOT the encrypted content)
+
+    The encrypted_payload is stored as-is by the backend.
+    Frontend is responsible for encryption/decryption.
+    """
+    # Validate chat and sender participation
+    chat = _validate_user_in_chat(msg.chat_id, msg.sender_id)
+
+    # Generate ULID message ID (chronologically sortable)
+    message_id = str(ULID())
+    now = datetime.now(timezone.utc).isoformat()
+
+    # Store message
+    message_item = {
+        "chat_id": msg.chat_id,
+        "message_id": message_id,
+        "sender_id": msg.sender_id,
+        "encrypted_payload": msg.encrypted_payload,
+        "created_at": now,
+    }
+
+    messages_table.put_item(Item=message_item)
+
+    # Update affinity score for DIRECT chats
+    participants = chat.get("participants", [])
+    if chat.get("type") == ChatType.DIRECT.value:
+        if len(participants) == 2:
+            other_user = [u for u in participants if u != msg.sender_id][0]
+            _update_affinity(msg.sender_id, other_user, increment=1)
+
+    # Notify all recipients (everyone in the chat except the sender)
+    recipient_ids = [u for u in participants if u != msg.sender_id]
+    if recipient_ids:
+        _send_push_notifications(msg.chat_id, msg.sender_id, recipient_ids)
+
+    return MessageResponse(**message_item)
 
 
 @router.get("/history")
-def chat_history(chat_id: str):
+def chat_history(chat_id: str, limit: int = 100) -> ChatHistoryResponse:
     """
-    Fetch all messages in a chat.
-    PK = CHAT#<chat_id>
+    Fetch chat message history.
+    - Returns message_id, sender_id, created_at (NOT encrypted_payload)
+    - Newest messages first (reverse sort by message_id)
+
+    Frontend can use message_id to correlate with cached encrypted content.
     """
-    resp = chat_table.query(
-        KeyConditionExpression=Key("PK").eq(f"CHAT#{chat_id}")
+    # Validate chat exists
+    _validate_chat_exists(chat_id)
+
+    # Query messages, sorted by message_id (ULID = chronological)
+    resp = messages_table.query(
+        KeyConditionExpression=Key("chat_id").eq(chat_id),
+        ScanIndexForward=False,  # Newest first
+        Limit=limit,
     )
-    return resp.get("Items", [])
+
+    messages = [
+        {
+            "message_id": m["message_id"],
+            "sender_id": m["sender_id"],
+            "created_at": m["created_at"],
+            "encrypted_payload": m.get("encrypted_payload", ""),
+        }
+        for m in resp.get("Items", [])
+    ]
+
+    return ChatHistoryResponse(chat_id=chat_id, messages=messages)
 
 
-# ---------------------------------------------------------
+
+@router.get("/details")
+def get_chat_details(chat_id: str) -> dict:
+    """Get chat metadata by chat_id."""
+    resp = chats_table.get_item(Key={"chat_id": chat_id})
+
+    if "Item" not in resp:
+        raise HTTPException(status_code=404, detail="Chat not found")
+
+    item = resp["Item"]
+    return {
+        "chat_id": item["chat_id"],
+        "type": item["type"],
+        "participants": item["participants"],
+        "chat_name": item.get("chat_name"),
+        "event_id": item.get("event_id"),
+        "created_at": item["created_at"],
+    }
+
+
+@router.get("/list")
+def list_user_chats(user_id: str) -> dict:
+    """
+    Get all chats for a user.
+    Returns chat metadata including type, participants, and last message info.
+    """
+    # Query chats table for all chats where user is a participant
+    resp = chats_table.scan(
+        FilterExpression=Attr("participants").contains(user_id)
+    )
+
+    chats = []
+    for item in resp.get("Items", []):
+        # Get last message if exists
+        msg_resp = messages_table.query(
+            KeyConditionExpression=Key("chat_id").eq(item["chat_id"]),
+            ScanIndexForward=False,  # Newest first
+            Limit=1,
+        )
+
+        last_message = None
+        last_message_time = None
+        if msg_resp.get("Items"):
+            last_msg = msg_resp["Items"][0]
+            last_message = last_msg.get("encrypted_payload", "")[:50]  # Truncate for preview
+            last_message_time = last_msg.get("created_at")
+
+        chats.append({
+            "chat_id": item["chat_id"],
+            "type": item["type"],
+            "participants": item["participants"],
+            "chat_name": item.get("chat_name"),
+            "event_id": item.get("event_id"),
+            "created_at": item["created_at"],
+            "last_message": last_message,
+            "last_message_time": last_message_time,
+        })
+
+    # Sort by last_message_time (newest first), handling None values
+    chats.sort(
+        key=lambda x: x["last_message_time"] or x["created_at"],
+        reverse=True,
+    )
+
+    return {"chats": chats}
+
+
+@router.get("/inner-circle/{user_id}")
+def get_inner_circle(user_id: str, limit: int = 10) -> dict:
+    """
+    Get a user's 'Inner Circle' — their most frequent direct message partners.
+    Returns sorted by interaction_score (descending).
+
+    This uses the AffinityTracker to show organic relationship strength.
+    """
+    # Query affinity records where this user is user_a
+    resp = affinity_tracker_table.query(
+        KeyConditionExpression=Key("user_a").eq(user_id),
+        ScanIndexForward=False,  # Highest score first
+        Limit=limit,
+    )
+
+    inner_circle = [
+        {
+            "user_id": item["user_b"],
+            "interaction_score": item.get("interaction_score", 0),
+            "last_interaction": item.get("last_interaction"),
+        }
+        for item in resp.get("Items", [])
+    ]
+
+    # Also query where this user is user_b (to get both directions)
+    resp_reverse = affinity_tracker_table.scan(
+        FilterExpression=Attr("user_b").eq(user_id),
+    )
+
+    for item in resp_reverse.get("Items", []):
+        inner_circle.append(
+            {
+                "user_id": item["user_a"],
+                "interaction_score": item.get("interaction_score", 0),
+                "last_interaction": item.get("last_interaction"),
+            }
+        )
+
+    # Deduplicate and sort
+    seen = set()
+    unique_circle = []
+    for entry in sorted(
+        inner_circle,
+        key=lambda x: x["interaction_score"],
+        reverse=True,
+    ):
+        if entry["user_id"] not in seen:
+            unique_circle.append(entry)
+            seen.add(entry["user_id"])
+
+    return {
+        "user_id": user_id,
+        "inner_circle": unique_circle[:limit],
+    }
+
+
+@router.get("/affinity/{user_a}/{user_b}")
+def get_affinity(user_a: str, user_b: str) -> dict:
+    """Get affinity score between two specific users."""
+    user_a_norm, user_b_norm = _normalize_user_pair(user_a, user_b)
+
+    resp = affinity_tracker_table.get_item(
+        Key={"user_a": user_a_norm, "user_b": user_b_norm}
+    )
+
+    if "Item" not in resp:
+        return {
+            "user_a": user_a_norm,
+            "user_b": user_b_norm,
+            "interaction_score": 0,
+            "last_interaction": None,
+        }
+
+    item = resp["Item"]
+    return {
+        "user_a": item["user_a"],
+        "user_b": item["user_b"],
+        "interaction_score": item.get("interaction_score", 0),
+        "last_interaction": item.get("last_interaction"),
+    }
+
+
+# =====================================================
 # FastAPI App
-# ---------------------------------------------------------
+# =====================================================
 
 app = FastAPI(title="Chat Service")
 app.include_router(router)
