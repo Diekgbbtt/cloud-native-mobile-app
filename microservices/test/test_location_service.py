@@ -1,0 +1,52 @@
+import sys
+import pathlib
+from unittest.mock import patch
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "location"))
+
+import geoapify_client  # noqa: E402
+
+
+def test_autocomplete_normalises_and_caches(monkeypatch):
+    monkeypatch.setenv("GEOAPIFY_API_KEY", "test-key")
+    geoapify_client._cached_get.cache_clear()
+    fake_payload = {
+        "features": [
+            {
+                "properties": {
+                    "place_id": "abc",
+                    "name": "ETH Zurich",
+                    "formatted": "Rämistrasse 101, 8092 Zürich",
+                    "city": "Zürich",
+                    "country": "Switzerland",
+                    "lat": 47.3769,
+                    "lon": 8.5417,
+                }
+            }
+        ]
+    }
+    with patch.object(geoapify_client, "_http_get", return_value=fake_payload) as m:
+        r1 = geoapify_client.autocomplete("eth zurich", lat=None, lon=None)
+        r2 = geoapify_client.autocomplete("eth zurich", lat=None, lon=None)
+    assert r1[0]["place_id"] == "abc"
+    assert r1[0]["name"] == "ETH Zurich"
+    assert r1[0]["city"] == "Zürich"
+    assert r1[0]["lat"] == 47.3769
+    assert r2 == r1
+    assert m.call_count == 1
+
+
+def test_autocomplete_missing_key_raises(monkeypatch):
+    monkeypatch.delenv("GEOAPIFY_API_KEY", raising=False)
+    geoapify_client._cached_get.cache_clear()
+    with pytest.raises(RuntimeError):
+        geoapify_client.autocomplete("eth", lat=None, lon=None)
+
+
+def test_resolve_returns_none_on_empty(monkeypatch):
+    monkeypatch.setenv("GEOAPIFY_API_KEY", "test-key")
+    geoapify_client._cached_get.cache_clear()
+    with patch.object(geoapify_client, "_http_get", return_value={"features": []}):
+        assert geoapify_client.resolve("missing") is None
