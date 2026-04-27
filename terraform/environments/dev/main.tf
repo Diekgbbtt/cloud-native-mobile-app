@@ -90,6 +90,11 @@ locals {
       image        = "social:dev"
       port         = 3007
     }
+    location = {
+      service_name = "location"
+      image        = "location:dev"
+      port         = 3008
+    }
   }
 }
 
@@ -99,7 +104,7 @@ locals {
 data "external" "microservice_image_presence" {
   program = ["bash", "-c", <<-EOT
     set -e
-    images="user:dev feed:dev newsletter:dev event:dev chat:dev dailypost:dev social:dev"
+    images="user:dev feed:dev newsletter:dev event:dev chat:dev dailypost:dev social:dev location:dev"
     fingerprint=""
     for img in $images; do
       id=$(docker images -q "$img" 2>/dev/null)
@@ -158,6 +163,12 @@ resource "null_resource" "build_microservice_images" {
       filemd5("${path.root}/../../../microservices/social/Dockerfile"),
       filemd5("${path.root}/../../../microservices/social/requirements.txt")
     ]))
+    location_hash = sha1(join("", [
+      filemd5("${path.root}/../../../microservices/location/main.py"),
+      filemd5("${path.root}/../../../microservices/location/geoapify_client.py"),
+      filemd5("${path.root}/../../../microservices/location/Dockerfile"),
+      filemd5("${path.root}/../../../microservices/location/requirements.txt")
+    ]))
     # Re-run when any image is absent from the host Docker daemon (e.g. after docker system prune).
     image_presence = data.external.microservice_image_presence.result.fingerprint
   }
@@ -181,6 +192,7 @@ resource "null_resource" "build_microservice_images" {
       docker build -t chat:dev ${path.root}/../../../microservices/chat
       docker build -t dailypost:dev ${path.root}/../../../microservices/dailypost
       docker build -t social:dev ${path.root}/../../../microservices/social
+      docker build -t location:dev ${path.root}/../../../microservices/location
     EOT
   }
 }
@@ -216,6 +228,7 @@ module "apigateway" {
     chat       = "http://host.docker.internal:${local.microservices.chat.port}"
     dailypost  = "http://host.docker.internal:${local.microservices.dailypost.port}"
     social     = "http://host.docker.internal:${local.microservices.social.port}"
+    location   = "http://host.docker.internal:${local.microservices.location.port}"
   }
 
   # Placeholder for external integration dependencies - set below after google_auth_lambda is declared
@@ -495,6 +508,24 @@ module "microservice_social" {
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     SOCIAL_GRAPH_TABLE    = "SocialGraph"
     USER_SERVICE_URL      = "http://host.docker.internal:${local.microservices.user.port}"
+  }
+}
+
+module "microservice_location" {
+  source     = "../../modules/microservices/location"
+  depends_on = [null_resource.build_microservice_images]
+
+  service_name    = local.microservices.location.service_name
+  image           = local.microservices.location.image
+  port            = local.microservices.location.port
+  cluster_id      = aws_ecs_cluster.dev.name
+  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
+  security_groups = [aws_security_group.microservices.id]
+  environment = {
+    SERVICE_NAME     = local.microservices.location.service_name
+    SERVICE_PORT     = tostring(local.microservices.location.port)
+    AWS_REGION       = "eu-west-3"
+    GEOAPIFY_API_KEY = var.geoapify_api_key
   }
 }
 

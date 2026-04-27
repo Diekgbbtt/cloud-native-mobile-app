@@ -227,6 +227,19 @@ locals {
         }
       }
     }
+    location = {
+      path = "location"
+      endpoints = {
+        autocomplete = {
+          path    = "autocomplete"
+          methods = ["GET"]
+        }
+        resolve = {
+          path    = "resolve"
+          methods = ["GET"]
+        }
+      }
+    }
   }
 
   method_definitions = {

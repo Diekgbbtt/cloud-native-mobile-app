@@ -51,9 +51,9 @@ resource "aws_cognito_user_pool" "users_pool" {
 # =====================================================
 
 resource "aws_cognito_user_pool_client" "users_client" {
-  name                                 = "mvp-users-client"
-  user_pool_id                         = aws_cognito_user_pool.users_pool.id
-  generate_secret                      = false
+  name            = "mvp-users-client"
+  user_pool_id    = aws_cognito_user_pool.users_pool.id
+  generate_secret = false
 
   # Authentication flows
   explicit_auth_flows = [
@@ -64,17 +64,17 @@ resource "aws_cognito_user_pool_client" "users_client" {
   ]
 
   # OAuth configuration
-  allowed_oauth_flows          = ["code", "implicit"]
-  allowed_oauth_scopes         = ["openid", "email", "profile"]
+  allowed_oauth_flows                  = ["code", "implicit"]
+  allowed_oauth_scopes                 = ["openid", "email", "profile"]
   allowed_oauth_flows_user_pool_client = true
-  supported_identity_providers = ["COGNITO"]
-  
+  supported_identity_providers         = ["COGNITO"]
+
   # Callback URLs for OAuth flow
   callback_urls = [
     "http://localhost:3000/callback",
     "http://localhost:8000/callback",
     "http://localhost:3000/auth/callback",
-    "exp://localhost:19000/--/callback"  # For Expo
+    "exp://localhost:19000/--/callback" # For Expo
   ]
 
   # Logout URLs
@@ -108,8 +108,8 @@ resource "aws_cognito_identity_provider" "google" {
   provider_type = "Google"
 
   provider_details = {
-    client_id     = "***REDACTED***"        # Replace with actual Google client ID
-    client_secret = "***REDACTED***"    # Replace with actual Google client secret
+    client_id        = "***REDACTED***" # Replace with actual Google client ID
+    client_secret    = "***REDACTED***"                                       # Replace with actual Google client secret
     authorize_scopes = "openid email profile"
   }
 

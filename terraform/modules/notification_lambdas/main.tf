@@ -381,8 +381,6 @@ resource "aws_iam_role_policy" "push_receipt_checker_inline" {
 #  retention_in_days = 7
 #}"
 
-docker exec localstack-main awslocal dynamodb query --table-name Users --index-name SKIndex --key-condition-expression "SK = :p" --expression-attribute-values '{":p":{"S":"PROFILE"}}' --region eu-west-3 2>&1 | python3 -c "import sys,json; d=json.load(sys.stdin); print('Users found:', d['Count'])"
-
 # ──────────────────────────────────────────────
 # Lambda functions
 # ──────────────────────────────────────────────
