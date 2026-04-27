@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { withLayoutContext, useRouter } from "expo-router";
@@ -12,45 +12,97 @@ import {
   clearNewsletterSnapshotCache,
   setPersistentNewsletterId,
 } from '@/app/hooks/useNewsletterSnapshots';
+import EventDetailModal, { EventData } from '@/components/EventDetailModal';
+import { useAuth } from '@/app/context/AuthContext';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 
 const { Navigator } = createMaterialTopTabNavigator();
 export const MaterialTopTabs = withLayoutContext(Navigator);
 
-function NotificationBridge() {
+class EventModalErrorBoundary extends React.Component<
+    { children: React.ReactNode; onReset: () => void },
+    { hasError: boolean }
+> {
+    state = { hasError: false };
+
+    static getDerivedStateFromError() {
+        return { hasError: true };
+    }
+
+    componentDidCatch() {
+        this.props.onReset();
+        this.setState({ hasError: false });
+    }
+
+    render() {
+        if (this.state.hasError) return null;
+        return this.props.children;
+    }
+}
+
+function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventData) => void }) {
     const { latestWsMessage, clearLatestMessage, latestNotification, clearLatestNotification } = useNotifications();
     const { showToast } = useToast();
+    const router = useRouter();
+    const { user } = useAuth();
+
+    const authToken: string | null = (user as any)?.token ?? (user as any)?.accessToken ?? null;
+
+    const buildOnPress = useCallback(
+        (type: string, referenceId: string): (() => void) | undefined => {
+            if (type === 'NEWSLETTER') {
+                return () => router.navigate({
+                    pathname: '/(tabs)/Newsletter',
+                    params: { newsletterId: referenceId, refreshNonce: Date.now() },
+                } as any);
+            }
+            if (type === 'EVENT_PING' && referenceId && authToken) {
+                return () => {
+                    void (async () => {
+                        try {
+                            const res = await fetch(
+                                `${getApiBaseUrl()}/event/details?event_id=${encodeURIComponent(referenceId)}`,
+                                { headers: { Authorization: `Bearer ${authToken}` } },
+                            );
+                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                            const event: EventData = await res.json();
+                            onEventSelect(event);
+                        } catch {
+                            showToast('Could not load event details', 'error');
+                        }
+                    })();
+                };
+            }
+            return undefined;
+        },
+        [authToken, onEventSelect, router, showToast],
+    );
 
     useEffect(() => {
         if (!latestWsMessage) return;
-
-        showToast(formatNotificationMessage(latestWsMessage.type), 'notification');
+        const referenceId = typeof latestWsMessage.reference_id === 'string'
+            ? latestWsMessage.reference_id.trim() : '';
+        const onPress = buildOnPress(latestWsMessage.type, referenceId);
+        showToast(formatNotificationMessage(latestWsMessage.type), 'notification', undefined, onPress);
         if (latestWsMessage.type === 'NEWSLETTER') {
-            const referenceId = typeof latestWsMessage.reference_id === 'string'
-                ? latestWsMessage.reference_id.trim()
-                : '';
             clearNewsletterSnapshotCache();
-            if (referenceId) {
-                void setPersistentNewsletterId(referenceId);
-            }
+            if (referenceId) void setPersistentNewsletterId(referenceId);
         }
         clearLatestMessage();
-    }, [latestWsMessage, showToast, clearLatestMessage]);
+    }, [latestWsMessage, showToast, clearLatestMessage, buildOnPress]);
 
     useEffect(() => {
         if (!latestNotification) return;
-
-        showToast(formatNotificationMessage(latestNotification.type ?? ''), 'notification');
+        const referenceId = typeof latestNotification.reference_id === 'string'
+            ? latestNotification.reference_id.trim() : '';
+        const onPress = buildOnPress(latestNotification.type ?? '', referenceId);
+        showToast(formatNotificationMessage(latestNotification.type ?? ''), 'notification', undefined, onPress);
         if (latestNotification.type === 'NEWSLETTER') {
-            const referenceId = typeof latestNotification.reference_id === 'string'
-                ? latestNotification.reference_id.trim()
-                : '';
             clearNewsletterSnapshotCache();
-            if (referenceId) {
-                void setPersistentNewsletterId(referenceId);
-            }
+            if (referenceId) void setPersistentNewsletterId(referenceId);
         }
         clearLatestNotification();
-    }, [latestNotification, showToast, clearLatestNotification]);
+    }, [latestNotification, showToast, clearLatestNotification, buildOnPress]);
 
     return null;
 }
@@ -128,19 +180,62 @@ function CustomPillTabBar({ state, descriptors, navigation }: MaterialTopTabBarP
 }
 
 export default function TabLayout() {
+    const [selectedEvent, setSelectedEvent] = useState<EventData | null>(null);
+    const { user } = useAuth();
+    const router = useRouter();
+
+    const currentUserId: string = (user as any)?.user_id ?? (user as any)?.userId ?? (user as any)?.sub ?? '';
+    const currentUsername: string = (user as any)?.username ?? (user as any)?.preferred_username ?? '';
+    const authToken: string | null = (user as any)?.token ?? (user as any)?.accessToken ?? null;
+
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: COLORS.background }}>
-            <NotificationBridge />
+            <NotificationBridge onEventSelect={setSelectedEvent} />
             <MaterialTopTabs
                 tabBar={(props) => <CustomPillTabBar {...props} />}
                 screenOptions={{ swipeEnabled: true }}
             >
-                {/* These map to the files inside your app/(tabs) folder */}
                 <MaterialTopTabs.Screen name="index" options={{ title: "Feed" }} />
                 <MaterialTopTabs.Screen name="Discover" options={{ title: "Discover" }} />
                 <MaterialTopTabs.Screen name="Newsletter" options={{ title: "Newsletter" }} />
                 <MaterialTopTabs.Screen name="search" options={{ title: "Search" }} />
             </MaterialTopTabs>
+            <EventModalErrorBoundary onReset={() => setSelectedEvent(null)}>
+                <EventDetailModal
+                    event={selectedEvent}
+                    currentUserId={currentUserId}
+                    currentUsername={currentUsername}
+                    token={authToken ?? undefined}
+                    isParticipating={false}
+                    onClose={() => setSelectedEvent(null)}
+                    onParticipantPress={(userId) => {
+                        setSelectedEvent(null);
+                        router.push(`/user/${userId}` as any);
+                    }}
+                    onAttend={async (eventId) => {
+                        setSelectedEvent(null);
+                        if (!authToken || !currentUserId) return;
+                        try {
+                            await fetch(`${getApiBaseUrl()}/event/rsvp`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+                                body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'ATTEND' }),
+                            });
+                        } catch {}
+                    }}
+                    onDecline={async (eventId) => {
+                        setSelectedEvent(null);
+                        if (!authToken || !currentUserId) return;
+                        try {
+                            await fetch(`${getApiBaseUrl()}/event/rsvp`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+                                body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'DECLINE' }),
+                            });
+                        } catch {}
+                    }}
+                />
+            </EventModalErrorBoundary>
         </SafeAreaView>
     );
 }

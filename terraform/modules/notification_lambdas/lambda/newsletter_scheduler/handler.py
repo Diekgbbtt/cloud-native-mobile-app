@@ -1,5 +1,4 @@
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        """newsletter_scheduler Lambda handler.
-
+"""
 The handler builds daily newsletter snapshots from profile records, accepted
 friend links, recent daily posts, and recent events. It persists each snapshot
 in the Newsletters table and enqueues only {user_id, newsletter_id} for the

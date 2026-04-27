@@ -109,7 +109,7 @@ Each user may publish one post per daily window. The window opens at **8:30 AM U
 
 After composing a post, a share modal lists the user's friends. The post is only created on the server when **SEND** is tapped — tapping **CANCEL** closes the modal without posting anything.
 
-The Feed tab is locked behind a "VISION / OBSCURED" overlay until the user has posted in the current window. The Newsletter tab now always opens the latest snapshot and can jump directly to a specific snapshot from a newsletter notification. All deadline times are shown in UTC to match the server-side window logic.
+The Feed tab is locked behind a "VISION / OBSCURED" overlay until the user has posted in the current window. The Newsletter tab now always opens the latest snapshot and can jump directly to a specific snapshot from a newsletter notification. All deadline times are shown in UTC to match the server-side window logic. Newsletter items are interactive: tapping a friend avatar navigates to that user's profile; tapping an event card fetches `GET /event/details?event_id=...` and opens `EventDetailModal` as a read-only overlay (no attend/decline — historical events); daily posts render as a compressed image preview with caption, no likes or timestamp.
 
 ---
 
@@ -171,7 +171,13 @@ The app includes a minimal in-memory notification system with three components:
 - **`app/hooks/useWebSocket.ts`** — connects to the WebSocket at `ws_url`, immediately sends `{action: "connect", token: session_token}` on open to promote the session from PENDING to ACTIVE. Exposes `latestMessage` (latest inbound JSON message).
 - **`app/hooks/usePushNotifications.ts`** — requests push notification permissions, obtains the Expo push token, and registers it with the backend via `POST /user/device-token`. Permission denial is handled gracefully (null token, no crash). Requires a physical device for a real Expo push token; simulator returns null.
 
-Newsletter notifications use `reference_id` as the newsletter snapshot id. Tapping or receiving one routes to the Newsletter tab and loads that snapshot from `GET /newsletter/fetch?user_id=...&newsletter_id=...`.
+Notification toasts are rendered by `app/context/ToastContext.tsx` and support an optional `onPress` callback — the toast layer is notification-agnostic. `NotificationBridge` (inside `app/(tabs)/_layout.tsx`) is the only place that maps notification types to navigation actions:
+
+- **`NEWSLETTER`** — tapping the toast navigates to the Newsletter tab, passing `newsletterId` + a `refreshNonce` so the screen loads that specific snapshot via `GET /newsletter/fetch`.
+- **`EVENT_PING`** — tapping the toast fetches the event from `GET /event/details?event_id=<referenceId>` and opens `EventDetailModal` as a native modal overlay over whichever tab is active (`isParticipating` defaults to `false`). The modal is wrapped in `EventModalErrorBoundary` which resets state on render errors. `selectedEvent` state lives in `TabLayout` so the modal renders at the navigator level, above all tabs.
+- All other notification types show a non-tappable toast.
+
+Newsletter notifications use `reference_id` as the newsletter snapshot id. Receiving one clears the in-memory cache, persists the id to AsyncStorage, and (if the user taps) routes to the Newsletter tab with params `{ newsletterId, refreshNonce }` which triggers the snapshot fetch.
 
 **Env vars required (added to `.env.local` by `terraform apply`):**
 - `EXPO_PUBLIC_BFF_LOAD_URL` — full URL to the BFF load endpoint (e.g. `http://localhost:4566/_aws/execute-api/<id>/api/bff/load`)

@@ -1,10 +1,9 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import {
-    View,
     Text,
     StyleSheet,
     Animated,
-    Platform,
+    Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,10 +15,11 @@ interface ToastMessage {
     message: string;
     type: ToastType;
     duration?: number;
+    onPress?: () => void;
 }
 
 interface ToastContextType {
-    showToast: (message: string, type?: ToastType, duration?: number) => void;
+    showToast: (message: string, type?: ToastType, duration?: number, onPress?: () => void) => void;
 }
 
 export const ToastContext = createContext<ToastContextType | undefined>(undefined);
@@ -137,7 +137,7 @@ function ToastItem({ toast, onFinish }: ToastItemProps) {
                 },
             ]}
         >
-            <View style={[styles.toastContent, { borderLeftColor: accentColor }]}>
+            <Pressable onPress={toast.onPress} style={[styles.toastContent, { borderLeftColor: accentColor }]}>
                 <Ionicons
                     name={iconName as any}
                     size={20}
@@ -145,7 +145,7 @@ function ToastItem({ toast, onFinish }: ToastItemProps) {
                     style={styles.toastIcon}
                 />
                 <Text style={styles.toastText}>{toast.message}</Text>
-            </View>
+            </Pressable>
         </Animated.View>
     );
 }
@@ -154,11 +154,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
     const showToast = useCallback(
-        (message: string, type: ToastType = 'info', duration?: number) => {
+        (message: string, type: ToastType = 'info', duration?: number, onPress?: () => void) => {
             const id = `${Date.now()}-${Math.random()}`;
             console.log(`[FRONTEND: Toast] ${type.toUpperCase()}: ${message}`);
 
-            setToasts((prev) => [...prev, { id, message, type, duration }]);
+            setToasts((prev) => [...prev, { id, message, type, duration, onPress }]);
         },
         []
     );

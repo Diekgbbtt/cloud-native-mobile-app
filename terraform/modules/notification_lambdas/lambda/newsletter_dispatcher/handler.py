@@ -1,5 +1,5 @@
-"""newsletter_dispatcher Lambda.
-
+"""
+newsletter_dispatcher Lambda.
 Drains the newsletter queue and dispatches reference-only newsletter notifications.
 """
 

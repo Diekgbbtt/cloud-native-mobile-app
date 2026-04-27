@@ -210,28 +210,25 @@ export async function loadNewsletterSnapshot({
 }: {
   userId: string;
   authToken: string;
-}): Promise<MorningNewsletterPayload> {
+}): Promise<MorningNewsletterPayload | null> {
   const persistentId = await getPersistentNewsletterId();
 
-  if (persistentId) {
-    const memoryHit = getCachedNewsletterSnapshot(persistentId);
-    if (memoryHit) {
-      return memoryHit;
-    }
-
-    try {
-      return await fetchNewsletterSnapshot({ userId, authToken, newsletterId: persistentId });
-    } catch {
-      // stale, mismatched-owner, or missing snapshot — clear and fall through to /latest
-      await clearPersistentNewsletterId();
-    }
+  if (!persistentId) {
+    return null;
   }
 
-  const result = await fetchLatestNewsletterSnapshot({ userId, authToken });
-  if (result.newsletter_id) {
-    await setPersistentNewsletterId(result.newsletter_id);
+  const memoryHit = getCachedNewsletterSnapshot(persistentId);
+  if (memoryHit) {
+    return memoryHit;
   }
-  return result;
+
+  try {
+    return await fetchNewsletterSnapshot({ userId, authToken, newsletterId: persistentId });
+  } catch {
+    // stale, mismatched-owner, or missing snapshot — clear and wait for next WS push
+    await clearPersistentNewsletterId();
+    return null;
+  }
 }
 
 export default fetchLatestNewsletterSnapshot;

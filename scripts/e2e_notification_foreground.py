@@ -41,6 +41,7 @@ from boto3.dynamodb.conditions import Key, Attr
 
 SEEDED_EMAIL    = "test.user@example.com"
 SEEDED_PASSWORD = "TestPass123A"
+SEEDED_ID = "999" # fixed for seeded user rather than JWT sub attribute @seed.tf 
 LOCALSTACK_URL  = "http://localhost:4566"
 REGION          = "eu-west-3"
 
@@ -241,9 +242,7 @@ def main():
     # ── Step 1: Resolve Cognito subs ─────────────────────────────────────
     print("[1] Resolving Cognito subs...")
     receiver_sub = _cognito_sub(cognito, pool_id, receiver_email)
-    creator_sub  = _cognito_sub(cognito, pool_id, SEEDED_EMAIL)
     _ok("receiver sub resolved", bool(receiver_sub), receiver_sub[:8] + "...")
-    _ok("creator sub resolved",  bool(creator_sub),  creator_sub[:8] + "...")
 
     # ── Step 2: Check for active WebSocket connection ────────────────────
     print("\n[2] Checking active WebSocket connection for simulator user...")
@@ -265,10 +264,10 @@ def main():
     # ── Step 3: Seed friendship ───────────────────────────────────────────
     print("\n[3] Seeding bidirectional friendship...")
     sg = ddb.Table("SocialGraph")
-    sg.put_item(Item={"PK": f"USER#{creator_sub}", "SK": f"FRIEND#{receiver_sub}", "status": "FRIENDS"})
-    sg.put_item(Item={"PK": f"USER#{receiver_sub}", "SK": f"FRIEND#{creator_sub}", "status": "FRIENDS"})
-    row1 = sg.get_item(Key={"PK": f"USER#{creator_sub}", "SK": f"FRIEND#{receiver_sub}"}).get("Item")
-    row2 = sg.get_item(Key={"PK": f"USER#{receiver_sub}", "SK": f"FRIEND#{creator_sub}"}).get("Item")
+    sg.put_item(Item={"PK": f"USER#{SEEDED_ID}", "SK": f"FRIEND#{receiver_sub}", "status": "FRIENDS"})
+    sg.put_item(Item={"PK": f"USER#{receiver_sub}", "SK": f"FRIEND#{SEEDED_ID}", "status": "FRIENDS"})
+    row1 = sg.get_item(Key={"PK": f"USER#{SEEDED_ID}", "SK": f"FRIEND#{receiver_sub}"}).get("Item")
+    row2 = sg.get_item(Key={"PK": f"USER#{receiver_sub}", "SK": f"FRIEND#{SEEDED_ID}"}).get("Item")
     _ok("creator → receiver FRIENDS", row1 and row1.get("status") == "FRIENDS")
     _ok("receiver → creator FRIENDS", row2 and row2.get("status") == "FRIENDS")
 
@@ -280,7 +279,7 @@ def main():
     start_time = (datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         ev = _http_post(f"{api_url}/event/ping", {
-            "user_id": creator_sub,
+            "user_id": SEEDED_ID,
             "title": "E2E Notification Test Event",
             "description": "Created by e2e_notification_foreground.py",
             "location": "Zurich",

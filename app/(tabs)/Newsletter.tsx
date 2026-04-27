@@ -10,10 +10,12 @@ import {
   Platform,
   ListRenderItemInfo,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/app/context/AuthContext';
+import EventDetailModal, { EventData as ModalEventData } from '@/components/EventDetailModal';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 import { BubbleColors, DesignSystem } from '@/constants/theme';
 import {
   loadNewsletterSnapshot as loadPersistedNewsletter,
@@ -79,69 +81,22 @@ interface PostDisplayProps {
   friendName: string;
 }
 
-const DailyPostDisplay = ({ post, friendName }: PostDisplayProps) => {
-  const [showImage, setShowImage] = useState(!!post.image_url);
-
-  return (
-    <View style={styles.postSection}>
-      <Text style={styles.postSectionLabel}>Daily Post</Text>
-
+const DailyPostDisplay = ({ post, friendName }: PostDisplayProps) => (
+  <View style={styles.postSection}>
+    <Text style={styles.postSectionLabel}>Daily Post</Text>
+    <View style={styles.postTextBox}>
       {post.image_url && (
-        <Pressable
-          onPress={() => setShowImage((current) => !current)}
-          style={styles.postImageWrapper}
-          accessibilityRole="button"
-          accessibilityHint={`Toggle between image and caption for ${friendName}'s post`}
-        >
-          {showImage ? (
-            <Image
-              source={{ uri: post.image_url }}
-              style={styles.postImage}
-              accessible={true}
-              accessibilityLabel={`${friendName}'s daily post image`}
-            />
-          ) : (
-            <View style={styles.postTextBox}>
-              <Text style={styles.postText}>{post.post_text}</Text>
-              <View style={styles.postMetadata}>
-                <Ionicons name="heart" size={16} color={COLORS.purple} />
-                <Text style={styles.likesCount}>{post.likes_count} likes</Text>
-              </View>
-            </View>
-          )}
-
-          {/* Toggle indicator overlay */}
-          <View style={styles.toggleIndicator}>
-            <Ionicons
-              name={showImage ? 'text' : 'image'}
-              size={16}
-              color={COLORS.text}
-            />
-          </View>
-        </Pressable>
+        <Image
+          source={{ uri: post.image_url }}
+          style={styles.postImageCompact}
+          accessible={true}
+          accessibilityLabel={`${friendName}'s daily post image`}
+        />
       )}
-
-      {!post.image_url && (
-        <View style={styles.postTextBox}>
-          <Text style={styles.postText}>{post.post_text}</Text>
-          <View style={styles.postMetadata}>
-            <Ionicons name="heart" size={16} color={COLORS.purple} />
-            <Text style={styles.likesCount}>{post.likes_count} likes</Text>
-          </View>
-        </View>
-      )}
-
-      <Text style={styles.postTimestamp}>
-        {new Date(post.created_at).toLocaleDateString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        })}
-      </Text>
+      <Text style={styles.postText}>{post.post_text}</Text>
     </View>
-  );
-};
+  </View>
+);
 
 // ==========================================
 // EVENT CARD COMPONENT
@@ -149,16 +104,17 @@ const DailyPostDisplay = ({ post, friendName }: PostDisplayProps) => {
 
 interface EventCardProps {
   event: EventData;
+  onPress?: () => void;
 }
 
-const EventCard = ({ event }: EventCardProps) => {
+const EventCard = ({ event, onPress }: EventCardProps) => {
   const startTime = new Date(event.start_time).toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit',
   });
 
   return (
-    <View style={styles.eventCard}>
+    <Pressable onPress={onPress} style={styles.eventCard}>
       {event.cover_image_url && (
         <Image
           source={{ uri: event.cover_image_url }}
@@ -212,7 +168,7 @@ const EventCard = ({ event }: EventCardProps) => {
           )}
         </View>
       </View>
-    </View>
+    </Pressable>
   );
 };
 
@@ -222,9 +178,11 @@ const EventCard = ({ event }: EventCardProps) => {
 
 interface FriendSectionProps {
   friend: FriendNewsletterData;
+  onEventPress: (eventId: string) => void;
+  onAvatarPress: (friendId: string) => void;
 }
 
-const FriendSection = memo(({ friend }: FriendSectionProps) => {
+const FriendSection = memo(({ friend, onEventPress, onAvatarPress }: FriendSectionProps) => {
   const hasContent = friend.daily_post || friend.events.length > 0;
 
   if (!hasContent) {
@@ -235,14 +193,16 @@ const FriendSection = memo(({ friend }: FriendSectionProps) => {
     <View style={styles.friendSection}>
       {/* Friend Header */}
       <View style={styles.friendHeader}>
-        <Image
-          source={{
-            uri: friend.friend_avatar_url || `https://i.pravatar.cc/150?u=${friend.friend_id}`,
-          }}
-          style={styles.friendAvatar}
-          accessible={true}
-          accessibilityLabel={`${friend.friend_name}'s avatar`}
-        />
+        <Pressable onPress={() => onAvatarPress(friend.friend_id)}>
+          <Image
+            source={{
+              uri: friend.friend_avatar_url || `https://i.pravatar.cc/150?u=${friend.friend_id}`,
+            }}
+            style={styles.friendAvatar}
+            accessible={true}
+            accessibilityLabel={`${friend.friend_name}'s avatar`}
+          />
+        </Pressable>
         <View style={styles.friendInfo}>
           <Text style={styles.friendName}>{friend.friend_name}</Text>
           <Text style={styles.friendHandle}>@{friend.friend_id}</Text>
@@ -260,7 +220,11 @@ const FriendSection = memo(({ friend }: FriendSectionProps) => {
           </Text>
           <View style={styles.eventsList}>
             {friend.events.map((event, index) => (
-              <EventCard key={event.event_id || index} event={event} />
+              <EventCard
+                key={event.event_id || index}
+                event={event}
+                onPress={() => onEventPress(event.event_id)}
+              />
             ))}
           </View>
         </View>
@@ -293,11 +257,14 @@ const EmptyState = () => (
 export default function Newsletter() {
   const { user } = useAuth();
   const navigation = useNavigation<any>();
+  const router = useRouter();
   const route = useRoute<RouteProp<Record<string, { newsletterId?: string; refreshNonce?: number }>, string>>();
   const [newsletter, setNewsletter] = useState<MorningNewsletterPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [fetched, setFetched] = useState(false);
+  const [selectedEvent, setSelectedEvent] = useState<ModalEventData | null>(null);
   const activeNewsletterIdRef = useRef<string | null>(null);
   const activeModeRef = useRef<'latest' | 'snapshot'>('latest');
 
@@ -327,7 +294,9 @@ export default function Newsletter() {
 
     try {
       const data = await loadPersistedNewsletter({ userId, authToken });
-      applyNewsletter(data, 'latest');
+      if (data) {
+        applyNewsletter(data, 'latest');
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error occurred';
       setError(message);
@@ -335,6 +304,7 @@ export default function Newsletter() {
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setFetched(true);
     }
   }, [applyNewsletter, authToken, hasNewsletter, userId]);
 
@@ -418,13 +388,34 @@ export default function Newsletter() {
     void loadLatestNewsletter();
   }, [loadLatestNewsletter, loadNewsletterSnapshot]);
 
+  const handleEventPress = useCallback(async (eventId: string) => {
+    if (!authToken) return;
+    try {
+      const res = await fetch(
+        `${getApiBaseUrl()}/event/details?event_id=${encodeURIComponent(eventId)}`,
+        { headers: { Authorization: `Bearer ${authToken}` } },
+      );
+      if (!res.ok) return;
+      const event: ModalEventData = await res.json();
+      setSelectedEvent(event);
+    } catch {}
+  }, [authToken]);
+
+  const handleAvatarPress = useCallback((friendId: string) => {
+    router.push(`/user/${friendId}` as any);
+  }, [router]);
+
   const visibleFriends = newsletter?.friends_data.filter((friend) => friend.daily_post || friend.events.length > 0) ?? [];
 
   const isEmptySnapshot = newsletter !== null && newsletter.newsletter_id === '';
 
-  const renderFriend = useCallback(({ item }: ListRenderItemInfo<FriendNewsletterData>) => {
-    return <FriendSection friend={item} />;
-  }, []);
+  const renderFriend = useCallback(({ item }: ListRenderItemInfo<FriendNewsletterData>) => (
+    <FriendSection
+      friend={item}
+      onEventPress={handleEventPress}
+      onAvatarPress={handleAvatarPress}
+    />
+  ), [handleEventPress, handleAvatarPress]);
 
   const keyExtractor = useCallback((item: FriendNewsletterData) => item.friend_id, []);
 
@@ -481,22 +472,35 @@ export default function Newsletter() {
   }
 
   return (
-    <FlatList
-      style={styles.container}
-      data={visibleFriends}
-      keyExtractor={keyExtractor}
-      renderItem={renderFriend}
-      ListHeaderComponent={listHeader}
-      ListEmptyComponent={newsletter ? <EmptyState /> : null}
-      ListFooterComponent={listFooter}
-      refreshing={refreshing}
-      onRefresh={onRefresh}
-      contentContainerStyle={styles.scrollContent}
-      initialNumToRender={4}
-      maxToRenderPerBatch={4}
-      windowSize={5}
-      removeClippedSubviews={Platform.OS === 'android'}
-    />
+    <>
+      <FlatList
+        style={styles.container}
+        data={visibleFriends}
+        keyExtractor={keyExtractor}
+        renderItem={renderFriend}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={fetched ? <EmptyState /> : null}
+        ListFooterComponent={listFooter}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        contentContainerStyle={styles.scrollContent}
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
+      />
+      <EventDetailModal
+        event={selectedEvent}
+        currentUserId={userId}
+        token={authToken ?? undefined}
+        isParticipating={false}
+        onClose={() => setSelectedEvent(null)}
+        onParticipantPress={(uid) => {
+          setSelectedEvent(null);
+          router.push(`/user/${uid}` as any);
+        }}
+      />
+    </>
   );
 }
 
@@ -724,6 +728,13 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     lineHeight: 22,
     marginBottom: SPACING.sm,
+  },
+  postImageCompact: {
+    width: '100%',
+    height: 160,
+    borderRadius: RADIUS.medium,
+    marginBottom: SPACING.sm,
+    backgroundColor: COLORS.surface,
   },
   postMetadata: {
     flexDirection: 'row',
