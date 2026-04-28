@@ -55,7 +55,7 @@ resource "null_resource" "seed_cognito_test_user" {
     awslocal dynamodb put-item \
       --region eu-west-3 \
       --table-name Users \
-      --item "{\"PK\":{\"S\":\"USER#999\"},\"SK\":{\"S\":\"PROFILE\"},\"username\":{\"S\":\"test.user\"},\"email\":{\"S\":\"$TEST_USERNAME\"},\"first_name\":{\"S\":\"test\"},\"last_name\":{\"S\":\"user\"},\"location_lat\":{\"N\":\"47.3769\"},\"location_lon\":{\"N\":\"8.5417\"},\"event_discovery_radius_km\":{\"N\":\"20\"},\"account_type\":{\"S\":\"USER\"},\"visibility\":{\"S\":\"public\"},\"profile_picture_url\":{\"S\":\"http://localhost:4566/user-media/999/photo1.jpg\"},\"created_at\":{\"S\":\"2026-03-18T00:00:00Z\"}}" >/dev/null
+      --item "{\"PK\":{\"S\":\"USER#999\"},\"SK\":{\"S\":\"PROFILE\"},\"username\":{\"S\":\"test.user\"},\"email\":{\"S\":\"$TEST_USERNAME\"},\"first_name\":{\"S\":\"test\"},\"last_name\":{\"S\":\"user\"},\"location_lat\":{\"N\":\"47.3769\"},\"location_lon\":{\"N\":\"8.5417\"},\"location_updated_at\":{\"S\":\"2026-04-27T08:00:00Z\"},\"event_discovery_radius_km\":{\"N\":\"20\"},\"account_type\":{\"S\":\"USER\"},\"visibility\":{\"S\":\"public\"},\"profile_picture_url\":{\"S\":\"http://localhost:4566/user-media/999/photo1.jpg\"},\"created_at\":{\"S\":\"2026-03-18T00:00:00Z\"}}" >/dev/null
   '
 EOT
   }

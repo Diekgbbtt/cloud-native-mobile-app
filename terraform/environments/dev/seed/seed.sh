@@ -93,19 +93,19 @@ echo "Seeding live events for $TODAY..."
 aws dynamodb put-item \
   --endpoint-url $ENDPOINT \
   --table-name Events \
-  --item "{\"PK\":{\"S\":\"EVENT#live-spont-001\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-spont-001\"},\"title\":{\"S\":\"Coffee at Blue Bottle\"},\"description\":{\"S\":\"Quick catch-up before work, who's in?\"},\"location\":{\"S\":\"Blue Bottle Coffee, Langstrasse, Zurich\"},\"start_time\":{\"S\":\"${TODAY}T10:00:00Z\"},\"event_type\":{\"S\":\"SPONTANEOUS\"},\"created_by\":{\"S\":\"100\"},\"created_at\":{\"S\":\"$WINDOW_START\"}}" \
+  --item "{\"PK\":{\"S\":\"EVENT#live-spont-001\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-spont-001\"},\"title\":{\"S\":\"Coffee at Blue Bottle\"},\"description\":{\"S\":\"Quick catch-up before work, who's in?\"},\"place\":{\"M\":{\"name\":{\"S\":\"Blue Bottle Coffee\"},\"formatted_address\":{\"S\":\"Blue Bottle Coffee, Langstrasse, Zurich\"},\"city\":{\"S\":\"Zurich\"},\"country\":{\"S\":\"Switzerland\"},\"source\":{\"S\":\"geoapify\"}}},\"location_lat\":{\"N\":\"47.3780\"},\"location_lon\":{\"N\":\"8.5360\"},\"geohash5\":{\"S\":\"u0qjd\"},\"start_time\":{\"S\":\"${TODAY}T10:00:00Z\"},\"event_type\":{\"S\":\"SPONTANEOUS\"},\"created_by\":{\"S\":\"100\"},\"created_at\":{\"S\":\"$WINDOW_START\"},\"visibility\":{\"S\":\"FRIEND_CIRCLE\"}}" \
   --region eu-west-3
 
 aws dynamodb put-item \
   --endpoint-url $ENDPOINT \
   --table-name Events \
-  --item "{\"PK\":{\"S\":\"EVENT#live-spont-002\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-spont-002\"},\"title\":{\"S\":\"Lunchtime run\"},\"description\":{\"S\":\"30 min easy pace along the river. Meet at the bridge.\"},\"location\":{\"S\":\"Limmat River, Zurich\"},\"start_time\":{\"S\":\"${TODAY}T12:00:00Z\"},\"event_type\":{\"S\":\"SPONTANEOUS\"},\"created_by\":{\"S\":\"200\"},\"created_at\":{\"S\":\"$WINDOW_START\"}}" \
+  --item "{\"PK\":{\"S\":\"EVENT#live-spont-002\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-spont-002\"},\"title\":{\"S\":\"Lunchtime run\"},\"description\":{\"S\":\"30 min easy pace along the river. Meet at the bridge.\"},\"place\":{\"M\":{\"name\":{\"S\":\"Limmat River\"},\"formatted_address\":{\"S\":\"Limmat River, Zurich\"},\"city\":{\"S\":\"Zurich\"},\"country\":{\"S\":\"Switzerland\"},\"source\":{\"S\":\"geoapify\"}}},\"location_lat\":{\"N\":\"47.3760\"},\"location_lon\":{\"N\":\"8.5400\"},\"geohash5\":{\"S\":\"u0qjd\"},\"start_time\":{\"S\":\"${TODAY}T12:00:00Z\"},\"event_type\":{\"S\":\"SPONTANEOUS\"},\"created_by\":{\"S\":\"200\"},\"created_at\":{\"S\":\"$WINDOW_START\"},\"visibility\":{\"S\":\"FRIEND_CIRCLE\"}}" \
   --region eu-west-3
 
 aws dynamodb put-item \
   --endpoint-url $ENDPOINT \
   --table-name Events \
-  --item "{\"PK\":{\"S\":\"EVENT#live-long-001\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-long-001\"},\"title\":{\"S\":\"Evening drinks\"},\"description\":{\"S\":\"Unwinding after a long week. All welcome.\"},\"location\":{\"S\":\"Hiltl Bar, Zurich\"},\"start_time\":{\"S\":\"${TODAY}T22:00:00Z\"},\"event_type\":{\"S\":\"LONG_PLAN\"},\"created_by\":{\"S\":\"100\"},\"created_at\":{\"S\":\"$WINDOW_START\"}}" \
+  --item "{\"PK\":{\"S\":\"EVENT#live-long-001\"},\"SK\":{\"S\":\"METADATA\"},\"event_id\":{\"S\":\"live-long-001\"},\"title\":{\"S\":\"Evening drinks\"},\"description\":{\"S\":\"Unwinding after a long week. All welcome.\"},\"place\":{\"M\":{\"name\":{\"S\":\"Hiltl Bar\"},\"formatted_address\":{\"S\":\"Hiltl Bar, Zurich\"},\"city\":{\"S\":\"Zurich\"},\"country\":{\"S\":\"Switzerland\"},\"source\":{\"S\":\"geoapify\"}}},\"location_lat\":{\"N\":\"47.3768\"},\"location_lon\":{\"N\":\"8.5395\"},\"geohash5\":{\"S\":\"u0qjd\"},\"start_time\":{\"S\":\"${TODAY}T22:00:00Z\"},\"event_type\":{\"S\":\"LONG_PLAN\"},\"created_by\":{\"S\":\"100\"},\"created_at\":{\"S\":\"$WINDOW_START\"},\"visibility\":{\"S\":\"FRIEND_CIRCLE\"}}" \
   --region eu-west-3
 
 echo "Seeding completed"
