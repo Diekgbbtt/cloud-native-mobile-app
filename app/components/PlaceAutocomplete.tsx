@@ -28,9 +28,14 @@ export function PlaceAutocomplete({ onSelect }: { onSelect: (p: SelectedPlace) =
     const [manual, setManual] = useState({ name: '', lat: '', lon: '' });
     const abortRef = useRef<AbortController | null>(null);
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const suppressFetchRef = useRef(false);
 
     useEffect(() => {
         if (timerRef.current) clearTimeout(timerRef.current);
+        if (suppressFetchRef.current) {
+            suppressFetchRef.current = false;
+            return;
+        }
         if (text.trim().length < MIN_CHARS) {
             setSuggestions([]);
             return;
@@ -57,20 +62,34 @@ export function PlaceAutocomplete({ onSelect }: { onSelect: (p: SelectedPlace) =
         return () => { if (timerRef.current) clearTimeout(timerRef.current); };
     }, [text, token, coords]);
 
-    const pick = (s: AutocompleteResult) => onSelect({
-        name: s.name,
-        formatted_address: s.formatted_address,
-        city: s.city,
-        country: s.country,
-        lat: s.lat,
-        lon: s.lon,
-        source: 'geoapify',
-    });
+    const pick = (s: AutocompleteResult) => {
+        abortRef.current?.abort();
+        if (timerRef.current) clearTimeout(timerRef.current);
+        setSuggestions([]);
+        setShowManual(false);
+        suppressFetchRef.current = true;
+        setText(s.formatted_address || s.name);
+        onSelect({
+            name: s.name,
+            formatted_address: s.formatted_address,
+            city: s.city,
+            country: s.country,
+            lat: s.lat,
+            lon: s.lon,
+            source: 'geoapify',
+        });
+    };
 
     const submitManual = () => {
         const lat = parseFloat(manual.lat);
         const lon = parseFloat(manual.lon);
         if (!manual.name || isNaN(lat) || isNaN(lon)) return;
+        abortRef.current?.abort();
+        if (timerRef.current) clearTimeout(timerRef.current);
+        setSuggestions([]);
+        suppressFetchRef.current = true;
+        setText(manual.name);
+        setShowManual(false);
         onSelect({
             name: manual.name,
             formatted_address: manual.name,

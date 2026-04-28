@@ -20,6 +20,7 @@ import FeedView from '@/components/FeedView';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { addDeletedEvent } from '@/utils/deletedEventsStore';
 import { addParticipatingEvent, removeParticipatingEvent, getParticipatingEvents } from '@/utils/participatingEventsStore';
+import { formatPlace } from '@/app/utils/formatPlace';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -58,7 +59,9 @@ interface FriendEvent {
     event_id: string;
     title: string;
     description?: string;
-    location: string;
+    place?: { name: string; formatted_address?: string; city?: string | null; country?: string | null; source?: string };
+    location_lat?: number;
+    location_lon?: number;
     start_time: string;
     event_type: string;
     created_by: string;
@@ -66,7 +69,6 @@ interface FriendEvent {
     created_by_profile_picture_url?: string;
     created_at: string;
     participant_limit?: number;
-    radius?: number;
     visibility?: string;
 }
 
@@ -455,7 +457,7 @@ export default function FeedPage() {
                                             styles.eventMetaText,
                                             { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.lightText }
                                         ]}>
-                                            {ev.location.toUpperCase()}
+                                            {(ev.place ? formatPlace(ev.place) : '').toUpperCase()}
                                         </Text>
                                         <Text style={[
                                             styles.eventMetaText,

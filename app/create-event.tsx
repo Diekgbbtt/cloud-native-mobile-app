@@ -508,11 +508,6 @@ export default function CreateEventScreen() {
                                         <View style={styles.fieldGroup}>
                                             <Text style={styles.label}>LOCATION</Text>
                                             <PlaceAutocomplete onSelect={(p) => { setSelectedPlace(p); setLocation(p.formatted_address); }} />
-                                            {selectedPlace && (
-                                                <Text style={[styles.suggestionText, { marginTop: 6 }]}>
-                                                    Selected: {formatPlace(selectedPlace)}
-                                                </Text>
-                                            )}
                                         </View>
 
                                         {/* Date — long-plan only */}
