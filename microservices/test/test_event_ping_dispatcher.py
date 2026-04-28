@@ -125,3 +125,82 @@ class TestEventPingDispatcher:
         fb_items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#fb")).get("Items", [])
         assert len(fa_items) == 1
         assert len(fb_items) == 1
+
+
+# ── Distance gate tests ──────────────────────────────────
+
+
+def _seed_user_location(users, user_id, lat, lon, updated_at, radius_km=20):
+    from decimal import Decimal
+    users.put_item(Item={
+        "PK": f"USER#{user_id}", "SK": "PROFILE",
+        "location_lat": Decimal(str(lat)), "location_lon": Decimal(str(lon)),
+        "location_updated_at": updated_at,
+        "event_discovery_radius_km": radius_km,
+    })
+
+
+def _now_iso():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+class TestDistanceGate:
+    _ZURICH = (47.3769, 8.5417)
+    _BERN = (46.9481, 7.4474)  # ~95 km from Zurich
+
+    def test_skips_friend_outside_radius_for_spontaneous(self, epd_handler, social_graph, users, notifications):
+        _seed_friend(social_graph, "creatorA", "friendA")
+        _seed_user_location(users, "friendA", *self._BERN, updated_at=_now_iso(), radius_km=20)
+        ev = _sqs_event([{
+            "event_id": "eA", "creator_user_id": "creatorA",
+            "event_type": "SPONTANEOUS",
+            "location_lat": self._ZURICH[0], "location_lon": self._ZURICH[1],
+        }])
+        epd_handler.lambda_handler(ev, {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friendA")).get("Items", [])
+        assert items == []
+
+    def test_skips_friend_with_stale_location(self, epd_handler, social_graph, users, notifications):
+        _seed_friend(social_graph, "creatorB", "friendB")
+        _seed_user_location(users, "friendB", *self._ZURICH, updated_at="2020-01-01T00:00:00Z")
+        ev = _sqs_event([{
+            "event_id": "eB", "creator_user_id": "creatorB",
+            "event_type": "SPONTANEOUS",
+            "location_lat": self._ZURICH[0], "location_lon": self._ZURICH[1],
+        }])
+        epd_handler.lambda_handler(ev, {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friendB")).get("Items", [])
+        assert items == []
+
+    def test_dispatches_friend_within_radius(self, epd_handler, social_graph, users, notifications):
+        _seed_friend(social_graph, "creatorC", "friendC")
+        _seed_user_location(users, "friendC", 47.3770, 8.5418, updated_at=_now_iso(), radius_km=20)
+        ev = _sqs_event([{
+            "event_id": "eC", "creator_user_id": "creatorC",
+            "event_type": "SPONTANEOUS",
+            "location_lat": self._ZURICH[0], "location_lon": self._ZURICH[1],
+        }])
+        epd_handler.lambda_handler(ev, {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friendC")).get("Items", [])
+        assert len(items) == 1
+
+    def test_long_plan_bypasses_distance_gate(self, epd_handler, social_graph, users, notifications):
+        _seed_friend(social_graph, "creatorD", "friendD")
+        _seed_user_location(users, "friendD", *self._BERN, updated_at=_now_iso(), radius_km=20)
+        ev = _sqs_event([{
+            "event_id": "eD", "creator_user_id": "creatorD",
+            "event_type": "LONG_PLAN",
+            "location_lat": self._ZURICH[0], "location_lon": self._ZURICH[1],
+        }])
+        epd_handler.lambda_handler(ev, {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friendD")).get("Items", [])
+        assert len(items) == 1
+
+    def test_missing_event_coords_falls_through_to_dispatch(self, epd_handler, social_graph, users, notifications):
+        # Backwards compat: if no event coords supplied, no gate applied.
+        _seed_friend(social_graph, "creatorE", "friendE")
+        ev = _sqs_event([{"event_id": "eE", "creator_user_id": "creatorE", "event_type": "SPONTANEOUS"}])
+        epd_handler.lambda_handler(ev, {})
+        items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friendE")).get("Items", [])
+        assert len(items) == 1

@@ -1,4 +1,5 @@
-import json, os, time, urllib.request, boto3
+import json, math, os, time, urllib.request, boto3
+from datetime import datetime, timedelta, timezone
 from boto3.dynamodb.conditions import Key, Attr
 from botocore.exceptions import ClientError
 
@@ -15,6 +16,42 @@ _connections = _dynamodb.Table(os.environ.get("CONNECTIONS_TABLE", "Connections"
 _users = _dynamodb.Table(os.environ.get("USERS_TABLE", "Users"))
 _notifications = _dynamodb.Table(os.environ.get("NOTIFICATIONS_TABLE", "Notifications"))
 _WS_EXECUTE_API_ENDPOINT = os.environ.get("WS_EXECUTE_API_ENDPOINT") or None
+
+STALE_THRESHOLD_HOURS = 24
+
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    R = 6371.0088
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlam = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlam / 2) ** 2
+    return 2 * R * math.asin(math.sqrt(a))
+
+
+def _is_stale(iso_ts):
+    if not iso_ts:
+        return True
+    try:
+        ts = datetime.fromisoformat(str(iso_ts).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return True
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - ts > timedelta(hours=STALE_THRESHOLD_HOURS)
+
+
+def _within_radius(friend_id, event_lat, event_lon):
+    """Returns True if friend's last known coords are fresh and within their discovery radius."""
+    prof = _users.get_item(Key={"PK": f"USER#{friend_id}", "SK": "PROFILE"}).get("Item", {})
+    if _is_stale(prof.get("location_updated_at")):
+        return False
+    f_lat = prof.get("location_lat")
+    f_lon = prof.get("location_lon")
+    if f_lat is None or f_lon is None:
+        return False
+    radius = float(prof.get("event_discovery_radius_km", 20))
+    return _haversine_km(float(f_lat), float(f_lon), float(event_lat), float(event_lon)) <= radius
 
 
 def _get_friends(creator_user_id):
@@ -61,7 +98,13 @@ def _send_push(expo_token, data):
         return json.loads(r.read()).get("data", {}).get("id")
 
 
-def _dispatch_to_friend(friend_id, event_id):
+def _dispatch_to_friend(friend_id, event_id, event_type=None, event_lat=None, event_lon=None):
+    # Distance gate: SPONTANEOUS events only ping friends within their fresh discovery radius.
+    # LONG_PLAN bypasses the gate (also currently produces no push from event service).
+    if event_type == "SPONTANEOUS" and event_lat is not None and event_lon is not None:
+        if not _within_radius(friend_id, event_lat, event_lon):
+            return
+
     ts = int(time.time() * 1000)
     data = {"type": "EVENT_PING", "reference_id": event_id}
     receipt_id = None
@@ -89,13 +132,16 @@ def lambda_handler(event, context):
             event_id = body.get("event_id")
             creator_user_id = body.get("creator_user_id")
             target_friend_id = body.get("target_friend_id")
+            event_type = body.get("event_type")
+            event_lat = body.get("location_lat")
+            event_lon = body.get("location_lon")
             if not event_id:
                 continue
             if target_friend_id:
-                _dispatch_to_friend(target_friend_id, event_id)
+                _dispatch_to_friend(target_friend_id, event_id, event_type, event_lat, event_lon)
             elif creator_user_id:
                 for friend_id in _get_friends(creator_user_id):
-                    _dispatch_to_friend(friend_id, event_id)
+                    _dispatch_to_friend(friend_id, event_id, event_type, event_lat, event_lon)
         except Exception:
             pass
     return {"statusCode": 200}
