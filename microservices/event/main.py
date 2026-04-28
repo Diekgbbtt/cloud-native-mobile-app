@@ -15,7 +15,7 @@ from pydantic import BaseModel
 import httpx
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from _shared.geohash_utils import encode5  # noqa: E402
+from _shared.geohash_utils import encode5, haversine_km  # noqa: E402
 
 from dynamo import (
     events_table,
@@ -29,6 +29,34 @@ from dynamo import (
 )
 
 MAX_EVENTS_PER_DAY = 5
+LOCATION_STALE_HOURS = 24
+
+
+def _location_stale(updated_at) -> bool:
+    if not updated_at:
+        return True
+    try:
+        ts = datetime.fromisoformat(str(updated_at).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return True
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - ts > timedelta(hours=LOCATION_STALE_HOURS)
+
+
+def _filter_event_by_radius(event_item: dict, is_close_friend: bool, caller_lat, caller_lon, radius_km) -> bool:
+    """Return True iff this event should be visible to the caller."""
+    if event_item.get("event_type") == "LONG_PLAN":
+        return True
+    if is_close_friend:
+        return True
+    if "location_lat" not in event_item or "location_lon" not in event_item:
+        return True  # legacy events without coords degrade open
+    d = haversine_km(
+        float(caller_lat), float(caller_lon),
+        float(event_item["location_lat"]), float(event_item["location_lon"]),
+    )
+    return d <= float(radius_km)
 logger = logging.getLogger(__name__)
 
 # Chat service endpoint for group chat provisioning
@@ -489,14 +517,26 @@ async def friends_events(user_id: str):
         KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
         FilterExpression=Attr("status").eq("FRIENDS"),
     )
-    friend_ids: list[str] = [
-        item["SK"].removeprefix("FRIEND#")
-        for item in graph_resp.get("Items", [])
-        if item.get("SK", "").startswith("FRIEND#")
-    ]
+    friend_close_map: dict[str, bool] = {}
+    for item in graph_resp.get("Items", []):
+        sk = item.get("SK", "")
+        if sk.startswith("FRIEND#"):
+            fid = sk.removeprefix("FRIEND#")
+            friend_close_map[fid] = bool(item.get("is_close_friend", False))
+    friend_ids: list[str] = list(friend_close_map.keys())
 
     if not friend_ids:
         return {"count": 0, "items": []}
+
+    # 2b. Caller location for radius gate
+    caller_profile = users_table.get_item(
+        Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+    ).get("Item") or {}
+    caller_loc_stale = _location_stale(caller_profile.get("location_updated_at"))
+    caller_lat = caller_profile.get("location_lat")
+    caller_lon = caller_profile.get("location_lon")
+    caller_radius = caller_profile.get("event_discovery_radius_km", 20)
+    apply_gate = (not caller_loc_stale) and caller_lat is not None and caller_lon is not None
 
     # 3. Collect visible, non-responded events from all friends
     now = datetime.now(timezone.utc)
@@ -518,6 +558,10 @@ async def friends_events(user_id: str):
                 continue
             # CLOSE_CIRCLE events are only visible to close friends (not yet implemented — hidden)
             if item.get("visibility") == "CLOSE_CIRCLE":
+                continue
+            if apply_gate and not _filter_event_by_radius(
+                item, friend_close_map.get(friend_id, False), caller_lat, caller_lon, caller_radius
+            ):
                 continue
             all_events.append(item)
 

@@ -469,6 +469,86 @@ class TestPingCreate:
         assert "creator_user_id" in body
 
 
+class TestFriendsEventsRadiusFilter:
+    """Verify friends-events feed gates non-close friend SPONTANEOUS events by distance."""
+
+    _ZURICH = (47.3769, 8.5417)
+    _BERN = (46.9481, 7.4474)  # ~95 km
+
+    @staticmethod
+    def _now_iso():
+        from datetime import datetime, timezone
+        return datetime.now(timezone.utc).isoformat()
+
+    @staticmethod
+    def _seed_caller(user_id, lat, lon, updated_at, radius=20):
+        from decimal import Decimal
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("Users").put_item(Item={
+            "PK": f"USER#{user_id}", "SK": "PROFILE",
+            "username": user_id,
+            "location_lat": Decimal(str(lat)), "location_lon": Decimal(str(lon)),
+            "location_updated_at": updated_at,
+            "event_discovery_radius_km": radius,
+        })
+
+    @staticmethod
+    def _seed_friend_link(caller, friend, is_close=False):
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("SocialGraph").put_item(Item={
+            "PK": f"USER#{caller}", "SK": f"FRIEND#{friend}",
+            "status": "FRIENDS", "is_close_friend": is_close,
+        })
+
+    @staticmethod
+    def _seed_event(event_id, creator, lat, lon, event_type="SPONTANEOUS"):
+        from decimal import Decimal
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
+            "PK": f"EVENT#{event_id}", "SK": "METADATA",
+            "event_id": event_id, "title": "T", "description": "d",
+            "place": {"name": "x", "formatted_address": "x", "city": "x", "country": "x", "source": "geoapify"},
+            "location_lat": Decimal(str(lat)), "location_lon": Decimal(str(lon)),
+            "geohash5": "u0qjd",
+            "start_time": "2099-01-01T00:00:00Z",
+            "event_type": event_type,
+            "created_by": creator,
+            "created_at": TestFriendsEventsRadiusFilter._now_iso(),
+            "visibility": "FRIEND_CIRCLE",
+            "is_global": False,
+        })
+
+    def test_non_close_friend_spontaneous_outside_radius_filtered(self, event_client):
+        self._seed_caller("me", *self._ZURICH, updated_at=self._now_iso(), radius=20)
+        self._seed_friend_link("me", "f1", is_close=False)
+        self._seed_event("eOut", "f1", *self._BERN)
+        r = event_client.get("/event/friends-events", params={"user_id": "me"})
+        assert r.status_code == 200
+        ids = [e["event_id"] for e in r.json()["items"]]
+        assert "eOut" not in ids
+
+    def test_close_friend_spontaneous_outside_radius_kept(self, event_client):
+        self._seed_caller("me", *self._ZURICH, updated_at=self._now_iso(), radius=20)
+        self._seed_friend_link("me", "f1", is_close=True)
+        self._seed_event("eClose", "f1", *self._BERN)
+        r = event_client.get("/event/friends-events", params={"user_id": "me"})
+        ids = [e["event_id"] for e in r.json()["items"]]
+        assert "eClose" in ids
+
+    def test_long_plan_outside_radius_kept(self, event_client):
+        self._seed_caller("me", *self._ZURICH, updated_at=self._now_iso(), radius=20)
+        self._seed_friend_link("me", "f1", is_close=False)
+        self._seed_event("eLP", "f1", *self._BERN, event_type="LONG_PLAN")
+        r = event_client.get("/event/friends-events", params={"user_id": "me"})
+        ids = [e["event_id"] for e in r.json()["items"]]
+        assert "eLP" in ids
+
+    def test_caller_with_stale_location_degrades_open(self, event_client):
+        self._seed_caller("me", *self._ZURICH, updated_at="2020-01-01T00:00:00Z", radius=20)
+        self._seed_friend_link("me", "f1", is_close=False)
+        self._seed_event("eOpen", "f1", *self._BERN)
+        r = event_client.get("/event/friends-events", params={"user_id": "me"})
+        ids = [e["event_id"] for e in r.json()["items"]]
+        assert "eOpen" in ids
+
+
 class TestEventMediaUpload:
     def test_presigned_url(self, event_client):
         r = event_client.post(
