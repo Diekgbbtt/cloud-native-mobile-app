@@ -13,6 +13,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { getApiBaseUrl } from '@/constants/apiUrl';
+import { PlaceAutocomplete, SelectedPlace } from '@/app/components/PlaceAutocomplete';
+import { formatPlace } from '@/app/utils/formatPlace';
 
 const API_BASE_URL = getApiBaseUrl();
 
@@ -27,18 +29,27 @@ const COLORS = {
     green: '#22C55E',
 };
 
+export interface EventPlace {
+    name: string;
+    formatted_address: string;
+    city: string | null;
+    country: string | null;
+    source: 'geoapify' | 'manual' | string;
+}
+
 export interface EventData {
     event_id: string;
     title: string;
     description?: string;
-    location: string;
+    place?: EventPlace;
+    location_lat?: number;
+    location_lon?: number;
     start_time: string;
     event_type: string;
     created_by: string;
     created_by_username?: string;
     created_at: string;
     participant_limit?: number;
-    radius?: number;
     deleted_by_creator?: boolean;
     visibility?: string;
 }
@@ -91,11 +102,10 @@ export default function EventDetailModal({
     const [editMode, setEditMode] = useState(false);
     const [editTitle, setEditTitle] = useState('');
     const [editDescription, setEditDescription] = useState('');
-    const [editLocation, setEditLocation] = useState('');
+    const [editPlace, setEditPlace] = useState<SelectedPlace | null>(null);
     const [editDate, setEditDate] = useState('');
     const [editTime, setEditTime] = useState('');
     const [editParticipantLimit, setEditParticipantLimit] = useState('');
-    const [editRadius, setEditRadius] = useState('');
     const [saving, setSaving] = useState(false);
     const [editVisibility, setEditVisibility] = useState<string>('FRIEND_CIRCLE');
 
@@ -173,11 +183,18 @@ export default function EventDetailModal({
         const dt = new Date(event.start_time);
         setEditTitle(event.title);
         setEditDescription(event.description ?? '');
-        setEditLocation(event.location);
+        setEditPlace(event.place && event.location_lat != null && event.location_lon != null ? {
+            name: event.place.name,
+            formatted_address: event.place.formatted_address,
+            city: event.place.city,
+            country: event.place.country,
+            lat: event.location_lat,
+            lon: event.location_lon,
+            source: (event.place.source === 'manual' ? 'manual' : 'geoapify'),
+        } : null);
         setEditDate(dt.toISOString().slice(0, 10));
         setEditTime(dt.toISOString().slice(11, 16));
         setEditParticipantLimit(event.participant_limit != null ? String(event.participant_limit) : '');
-        setEditRadius(event.radius != null ? String(event.radius) : '');
         setEditVisibility(event.visibility ?? 'FRIEND_CIRCLE');
         setEditMode(true);
     }
@@ -185,10 +202,9 @@ export default function EventDetailModal({
     async function saveEdit() {
         if (!event || !currentUserId || !token) return;
         const titleTrimmed = editTitle.trim();
-        const locationTrimmed = editLocation.trim();
         const timeTrimmed = editTime.trim();
-        if (!titleTrimmed || !locationTrimmed || !/^\d{2}:\d{2}$/.test(timeTrimmed)) {
-            Alert.alert('Missing fields', 'Title, location, and a valid time (HH:MM) are required.');
+        if (!titleTrimmed || !editPlace || !/^\d{2}:\d{2}$/.test(timeTrimmed)) {
+            Alert.alert('Missing fields', 'Title, place, and a valid time (HH:MM) are required.');
             return;
         }
         const dateStr = event.event_type === 'SPONTANEOUS'
@@ -209,10 +225,17 @@ export default function EventDetailModal({
                     event_id: event.event_id,
                     title: titleTrimmed,
                     description: editDescription.trim() || null,
-                    location: locationTrimmed,
+                    place: {
+                        name: editPlace.name,
+                        formatted_address: editPlace.formatted_address,
+                        city: editPlace.city,
+                        country: editPlace.country,
+                        source: editPlace.source,
+                    },
+                    location_lat: editPlace.lat,
+                    location_lon: editPlace.lon,
                     start_time: startTime,
                     participant_limit: editParticipantLimit ? parseInt(editParticipantLimit) : null,
-                    radius: editRadius ? parseInt(editRadius) : null,
                     visibility: editVisibility,
                 }),
             });
@@ -224,10 +247,17 @@ export default function EventDetailModal({
                 ...event,
                 title: titleTrimmed,
                 description: editDescription.trim() || undefined,
-                location: locationTrimmed,
+                place: {
+                    name: editPlace.name,
+                    formatted_address: editPlace.formatted_address,
+                    city: editPlace.city,
+                    country: editPlace.country,
+                    source: editPlace.source,
+                },
+                location_lat: editPlace.lat,
+                location_lon: editPlace.lon,
                 start_time: startTime,
                 participant_limit: editParticipantLimit ? parseInt(editParticipantLimit) : undefined,
-                radius: editRadius ? parseInt(editRadius) : undefined,
                 visibility: editVisibility,
             };
             setEditMode(false);
@@ -297,13 +327,12 @@ export default function EventDetailModal({
 
                                 <View style={styles.editField}>
                                     <Text style={styles.editLabel}>LOCATION</Text>
-                                    <TextInput
-                                        style={styles.editInput}
-                                        value={editLocation}
-                                        onChangeText={setEditLocation}
-                                        placeholder="Location"
-                                        placeholderTextColor={COLORS.lightText}
-                                    />
+                                    {editPlace ? (
+                                        <Text style={[styles.editInput, { paddingVertical: 12 }]}>
+                                            {formatPlace(editPlace)}
+                                        </Text>
+                                    ) : null}
+                                    <PlaceAutocomplete onSelect={(p) => setEditPlace(p)} />
                                 </View>
 
                                 {event.event_type === 'LONG_PLAN' && (
@@ -341,18 +370,6 @@ export default function EventDetailModal({
                                         value={editParticipantLimit}
                                         onChangeText={setEditParticipantLimit}
                                         placeholder="Leave blank for unlimited"
-                                        placeholderTextColor={COLORS.lightText}
-                                        keyboardType="number-pad"
-                                    />
-                                </View>
-
-                                <View style={styles.editField}>
-                                    <Text style={styles.editLabel}>RADIUS (KM)</Text>
-                                    <TextInput
-                                        style={styles.editInput}
-                                        value={editRadius}
-                                        onChangeText={setEditRadius}
-                                        placeholder="Leave blank for none"
                                         placeholderTextColor={COLORS.lightText}
                                         keyboardType="number-pad"
                                     />
@@ -459,7 +476,7 @@ export default function EventDetailModal({
                                         <Text style={styles.fieldLabel}>LOCATION</Text>
                                         <View style={styles.metaRow}>
                                             <Ionicons name="location" size={16} color={COLORS.purple} />
-                                            <Text style={styles.fieldValue}>{event.location}</Text>
+                                            <Text style={styles.fieldValue}>{event.place ? formatPlace(event.place) : ''}</Text>
                                         </View>
                                     </View>
 
@@ -489,12 +506,6 @@ export default function EventDetailModal({
                                         </View>
                                     ) : null}
 
-                                    {event.radius !== undefined && event.radius > 0 ? (
-                                        <View style={styles.field}>
-                                            <Text style={styles.fieldLabel}>RADIUS</Text>
-                                            <Text style={styles.fieldValue}>{event.radius} KM</Text>
-                                        </View>
-                                    ) : null}
                                 </View>
 
                                 {/* Participants Section */}

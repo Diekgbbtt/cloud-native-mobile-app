@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { formatPlace } from '@/app/utils/formatPlace';
 import { useAuth } from '@/app/context/AuthContext';
 import { useToast } from '@/app/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
@@ -67,12 +68,13 @@ interface MyEventItem {
     event_id: string;
     title: string;
     description?: string;
-    location: string;
+    place?: { name: string; formatted_address: string; city: string | null; country: string | null; source: string };
+    location_lat?: number;
+    location_lon?: number;
     start_time: string;
     event_type: 'SPONTANEOUS' | 'LONG_PLAN' | string;
     created_at: string;
     participant_limit?: number;
-    radius?: number;
     deleted_by_creator?: boolean;
     created_by?: string;
     created_by_username?: string;
@@ -338,14 +340,15 @@ export default function ProfileScreen() {
             event_id: ev.event_id,
             title: ev.title,
             description: ev.description,
-            location: ev.location,
+            place: ev.place,
+            location_lat: ev.location_lat,
+            location_lon: ev.location_lon,
             start_time: ev.start_time,
             event_type: ev.event_type,
             created_by: ev.created_by || (myEventsMode === 'created' ? (user?.user_id ?? '') : ''),
             created_by_username: ev.created_by_username,
             created_at: ev.created_at,
             participant_limit: ev.participant_limit,
-            radius: ev.radius,
             deleted_by_creator: ev.deleted_by_creator,
         };
         setSelectedEventForDetail(eventData);
@@ -961,7 +964,7 @@ export default function ProfileScreen() {
                                         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                                             <Ionicons name="location-outline" size={12} color={COLORS.lightText} />
                                             <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '700', marginLeft: 6 }}>
-                                                {ev.location.toUpperCase()}
+                                                {(ev.place ? formatPlace(ev.place) : '').toUpperCase()}
                                             </Text>
                                         </View>
 
@@ -972,37 +975,20 @@ export default function ProfileScreen() {
                                             {ev.event_type === 'LONG_PLAN' && ` · ${new Date(ev.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
                                         </Text>
 
-                                        {(ev.participant_limit !== undefined && ev.participant_limit > 0) || (ev.radius !== undefined && ev.radius > 0) ? (
+                                        {ev.participant_limit !== undefined && ev.participant_limit > 0 ? (
                                             <View style={{ flexDirection: 'row', gap: 8 }}>
-                                                {ev.participant_limit !== undefined && ev.participant_limit > 0 && (
-                                                    <View style={{
-                                                        backgroundColor: 'rgba(139,44,255,0.12)',
-                                                        borderWidth: 1,
-                                                        borderColor: 'rgba(139,44,255,0.25)',
-                                                        borderRadius: 999,
-                                                        paddingHorizontal: 10,
-                                                        paddingVertical: 5,
-                                                    }}>
-                                                        <Text style={{ color: COLORS.white, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 }}>
-                                                            PARTICIPANT LIMIT: {ev.participant_limit}
-                                                        </Text>
-                                                    </View>
-                                                )}
-
-                                                {ev.radius !== undefined && ev.radius > 0 && (
-                                                    <View style={{
-                                                        backgroundColor: 'rgba(139,44,255,0.12)',
-                                                        borderWidth: 1,
-                                                        borderColor: 'rgba(139,44,255,0.25)',
-                                                        borderRadius: 999,
-                                                        paddingHorizontal: 10,
-                                                        paddingVertical: 5,
-                                                    }}>
-                                                        <Text style={{ color: COLORS.white, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 }}>
-                                                            RADIUS: {ev.radius} KM
-                                                        </Text>
-                                                    </View>
-                                                )}
+                                                <View style={{
+                                                    backgroundColor: 'rgba(139,44,255,0.12)',
+                                                    borderWidth: 1,
+                                                    borderColor: 'rgba(139,44,255,0.25)',
+                                                    borderRadius: 999,
+                                                    paddingHorizontal: 10,
+                                                    paddingVertical: 5,
+                                                }}>
+                                                    <Text style={{ color: COLORS.white, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 }}>
+                                                        PARTICIPANT LIMIT: {ev.participant_limit}
+                                                    </Text>
+                                                </View>
                                             </View>
                                         ) : null}
                                     </View>

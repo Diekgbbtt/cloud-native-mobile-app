@@ -18,6 +18,7 @@ import PostLockOverlay from '@/components/PostLockOverlay';
 import { Ionicons } from '@expo/vector-icons';
 import { addParticipatingEvent, removeParticipatingEvent } from '@/utils/participatingEventsStore';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
+import { formatPlace } from '@/app/utils/formatPlace';
 
 const COLORS = {
     background: '#000000',
@@ -63,7 +64,9 @@ interface ProfileEvent {
     event_id: string;
     title: string;
     description?: string;
-    location: string;
+    place?: { name: string; formatted_address: string; city: string | null; country: string | null; source: string };
+    location_lat?: number;
+    location_lon?: number;
     start_time: string;
     event_type: string;
     created_by: string;
@@ -402,7 +405,9 @@ export default function PublicProfileScreen() {
             event_id: ev.event_id,
             title: ev.title,
             description: ev.description,
-            location: ev.location,
+            place: ev.place,
+            location_lat: ev.location_lat,
+            location_lon: ev.location_lon,
             start_time: ev.start_time,
             event_type: ev.event_type,
             created_by: ev.created_by,
@@ -737,7 +742,7 @@ export default function PublicProfileScreen() {
                                             ) : null}
                                             <View style={styles.eventCardMeta}>
                                                 <Ionicons name="location-outline" size={12} color={COLORS.lightText} />
-                                                <Text style={styles.eventCardMetaText}>{ev.location.toUpperCase()}</Text>
+                                                <Text style={styles.eventCardMetaText}>{(ev.place ? formatPlace(ev.place) : '').toUpperCase()}</Text>
                                                 <Text style={[styles.eventCardMetaText, { marginLeft: 10 }]}>
                                                     {new Date(ev.start_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })} UTC
                                                     {ev.event_type === 'LONG_PLAN' && ` · ${new Date(ev.start_time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}`}
