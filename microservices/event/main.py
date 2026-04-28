@@ -1,6 +1,9 @@
+import sys
+import pathlib
 import uuid
 import os
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import json
 import logging
 from urllib.parse import quote
@@ -10,6 +13,9 @@ from fastapi import FastAPI, APIRouter, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import httpx
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from _shared.geohash_utils import encode5  # noqa: E402
 
 from dynamo import (
     events_table,
@@ -33,15 +39,24 @@ CHAT_SERVICE_URL = os.getenv("CHAT_SERVICE_URL", "http://chat:3005")
 # Models
 # ---------------------------------------------------------
 
+class EventPlace(BaseModel):
+    name: str
+    formatted_address: str
+    city: str | None = None
+    country: str | None = None
+    source: str  # "geoapify" | "manual"
+
+
 class PingCreateRequest(BaseModel):
     user_id: str
     title: str                       # max 50 chars
     description: str | None = None  # max 50 words
-    location: str
+    place: EventPlace
+    location_lat: float
+    location_lon: float
     start_time: str                  # ISO 8601
     event_type: str                  # "SPONTANEOUS" | "LONG_PLAN"
     participant_limit: int | None = None
-    radius: int | None = None
     invited_friend_ids: list[str] = []
     visibility: str = 'FRIEND_CIRCLE'
 
@@ -51,10 +66,11 @@ class EventUpdateRequest(BaseModel):
     event_id: str
     title: str
     description: str | None = None
-    location: str
+    place: EventPlace
+    location_lat: float
+    location_lon: float
     start_time: str
     participant_limit: int | None = None
-    radius: int | None = None
     visibility: str | None = None
     new_invited_friend_ids: list[str] = []
 
@@ -225,19 +241,23 @@ def create_ping(req: PingCreateRequest):
     event_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).isoformat()
 
+    geohash5 = encode5(req.location_lat, req.location_lon)
+
     item = {
         "PK": f"EVENT#{event_id}",
         "SK": "METADATA",
         "event_id": event_id,
         "title": req.title,
         "description": req.description,
-        "location": req.location,
+        "place": req.place.model_dump(),
+        "location_lat": Decimal(str(req.location_lat)),
+        "location_lon": Decimal(str(req.location_lon)),
+        "geohash5": geohash5,
         "start_time": req.start_time,
         "event_type": req.event_type,
         "created_by": req.user_id,
         "created_at": created_at,
         "participant_limit": req.participant_limit,
-        "radius": req.radius,
         "visibility": req.visibility,
     }
     events_table.put_item(Item=item)
@@ -254,7 +274,13 @@ def create_ping(req: PingCreateRequest):
                 sqs_client.send_message(
                     QueueUrl=events_notification_queue_url,
                     MessageBody=json.dumps(
-                        {"event_id": event_id, "creator_user_id": req.user_id}
+                        {
+                            "event_id": event_id,
+                            "creator_user_id": req.user_id,
+                            "event_type": req.event_type,
+                            "location_lat": float(req.location_lat),
+                            "location_lon": float(req.location_lon),
+                        }
                     ),
                 )
         except Exception:
@@ -317,20 +343,24 @@ def create_global_event(req: PingCreateRequest):
     event_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).isoformat()
 
+    geohash5 = encode5(req.location_lat, req.location_lon)
+
     item = {
         "PK": f"EVENT#{event_id}",
         "SK": "METADATA",
         "event_id": event_id,
         "title": req.title,
         "description": req.description,
-        "location": req.location,
+        "place": req.place.model_dump(),
+        "location_lat": Decimal(str(req.location_lat)),
+        "location_lon": Decimal(str(req.location_lon)),
+        "geohash5": geohash5,
         "start_time": req.start_time,
         "event_type": req.event_type,
         "created_by": req.user_id,
         "created_at": created_at,
         "is_global": True,  # Mark as global for filtering in discovery
         "participant_limit": req.participant_limit,
-        "radius": req.radius,
     }
     events_table.put_item(Item=item)
 
@@ -349,6 +379,9 @@ def create_global_event(req: PingCreateRequest):
                         "event_id": event_id,
                         "creator_user_id": req.user_id,
                         "is_global": True,
+                        "event_type": req.event_type,
+                        "location_lat": float(req.location_lat),
+                        "location_lon": float(req.location_lon),
                     }
                 ),
             )
@@ -544,17 +577,20 @@ def update_event(req: EventUpdateRequest):
     if item.get("created_by") != req.user_id:
         raise HTTPException(status_code=403, detail="Only the creator can update this event")
 
+    geohash5 = encode5(req.location_lat, req.location_lon)
     update_expr = (
-        "SET title = :t, description = :d, #loc = :l, "
-        "start_time = :st, participant_limit = :pl, radius = :r"
+        "SET title = :t, description = :d, place = :p, location_lat = :la, location_lon = :lo, "
+        "geohash5 = :g, start_time = :st, participant_limit = :pl"
     )
     expr_values = {
         ":t": req.title,
         ":d": req.description,
-        ":l": req.location,
+        ":p": req.place.model_dump(),
+        ":la": Decimal(str(req.location_lat)),
+        ":lo": Decimal(str(req.location_lon)),
+        ":g": geohash5,
         ":st": req.start_time,
         ":pl": req.participant_limit,
-        ":r": req.radius,
     }
     if req.visibility:
         update_expr += ", visibility = :vis"
@@ -563,7 +599,6 @@ def update_event(req: EventUpdateRequest):
     events_table.update_item(
         Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"},
         UpdateExpression=update_expr,
-        ExpressionAttributeNames={"#loc": "location"},
         ExpressionAttributeValues=expr_values,
     )
 

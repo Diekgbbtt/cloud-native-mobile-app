@@ -188,7 +188,7 @@ resource "null_resource" "build_microservice_images" {
       docker build -t user:dev ${path.root}/../../../microservices/user
       docker build -t feed:dev ${path.root}/../../../microservices/feed
       docker build -t newsletter:dev ${path.root}/../../../microservices/newsletter
-      docker build -t event:dev ${path.root}/../../../microservices/event
+      docker build -t event:dev -f ${path.root}/../../../microservices/event/Dockerfile ${path.root}/../../../microservices
       docker build -t chat:dev ${path.root}/../../../microservices/chat
       docker build -t dailypost:dev ${path.root}/../../../microservices/dailypost
       docker build -t social:dev ${path.root}/../../../microservices/social

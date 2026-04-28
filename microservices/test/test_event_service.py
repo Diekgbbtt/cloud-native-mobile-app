@@ -309,7 +309,15 @@ class TestPingCreate:
         "user_id": "user-ping-1",
         "title": "Spontaneous BBQ",
         "description": "Come join us",
-        "location": "Central Park",
+        "place": {
+            "name": "Central Park",
+            "formatted_address": "Central Park, NYC",
+            "city": "New York",
+            "country": "USA",
+            "source": "geoapify",
+        },
+        "location_lat": 40.7829,
+        "location_lon": -73.9654,
         "start_time": "2026-04-26T18:00:00Z",
         "event_type": "SPONTANEOUS",
     }
@@ -414,11 +422,35 @@ class TestPingCreate:
         # triggers on > 50 chars.  Assert we get a 200 (not a crash).
         assert r.status_code in (200, 400, 422)
 
-    def test_ping_missing_location_returns_422(self, event_client):
-        """location is required; omitting it must yield HTTP 422."""
-        payload = {k: v for k, v in self._VALID_PAYLOAD.items() if k != "location"}
+    def test_ping_missing_place_returns_422(self, event_client):
+        """place is required; omitting it must yield HTTP 422."""
+        payload = {k: v for k, v in self._VALID_PAYLOAD.items() if k != "place"}
         r = event_client.post("/event/ping", json=payload)
         assert r.status_code == 422
+
+    def test_ping_persists_geohash5_and_place(self, event_client):
+        r = event_client.post("/event/ping", json=self._VALID_PAYLOAD)
+        assert r.status_code == 200
+        eid = r.json()["event_id"]
+        item = boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").get_item(
+            Key={"PK": f"EVENT#{eid}", "SK": "METADATA"}
+        )["Item"]
+        assert item["geohash5"]  # non-empty
+        assert item["place"]["city"] == "New York"
+        assert item["place"]["source"] == "geoapify"
+        assert "radius" not in item
+
+    def test_ping_sqs_payload_includes_event_type_and_coords(self, event_client):
+        import os
+
+        r = event_client.post("/event/ping", json=self._VALID_PAYLOAD)
+        assert r.status_code == 200
+        sqs = boto3.client("sqs", region_name="eu-west-3")
+        resp = sqs.receive_message(QueueUrl=os.environ["EVENTS_NOTIFICATION_QUEUE_URL"], MaxNumberOfMessages=1, WaitTimeSeconds=0)
+        body = json.loads(resp["Messages"][0]["Body"])
+        assert body["event_type"] == "SPONTANEOUS"
+        assert body["location_lat"] == 40.7829
+        assert body["location_lon"] == -73.9654
 
     def test_ping_sqs_message_body_is_valid_json(self, event_client):
         """SQS MessageBody must be deserializable JSON containing both required keys."""
