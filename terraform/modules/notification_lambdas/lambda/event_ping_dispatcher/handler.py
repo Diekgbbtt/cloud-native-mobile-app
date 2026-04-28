@@ -54,10 +54,10 @@ def _within_radius(friend_id, event_lat, event_lon):
     return _haversine_km(float(f_lat), float(f_lon), float(event_lat), float(event_lon)) <= radius
 
 
-def _get_friends(creator_user_id):
+def _get_close_friends(creator_user_id):
     resp = _social_graph.query(
         KeyConditionExpression=Key("PK").eq(f"USER#{creator_user_id}"),
-        FilterExpression=Attr("status").eq("FRIENDS"),
+        FilterExpression=Attr("status").eq("FRIENDS") & Attr("close").eq(True),
     )
     return [item["SK"].removeprefix("FRIEND#") for item in resp.get("Items", [])]
 
@@ -140,7 +140,7 @@ def lambda_handler(event, context):
             if target_friend_id:
                 _dispatch_to_friend(target_friend_id, event_id, event_type, event_lat, event_lon)
             elif creator_user_id:
-                for friend_id in _get_friends(creator_user_id):
+                for friend_id in _get_close_friends(creator_user_id):
                     _dispatch_to_friend(friend_id, event_id, event_type, event_lat, event_lon)
         except Exception:
             pass

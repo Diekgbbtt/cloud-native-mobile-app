@@ -42,7 +42,7 @@ def _sqs_event(records):
     return {"Records": [{"body": json.dumps(r)} for r in records]}
 
 def _seed_friend(social_graph, creator_id, friend_id):
-    social_graph.put_item(Item={"PK": f"USER#{creator_id}", "SK": f"FRIEND#{friend_id}", "status": "FRIENDS"})
+    social_graph.put_item(Item={"PK": f"USER#{creator_id}", "SK": f"FRIEND#{friend_id}", "status": "FRIENDS", "close": True})
 
 def _seed_active_connection(connections, friend_id, conn_id):
     connections.put_item(Item={"PK": f"CONNECTION#{conn_id}", "SK": f"USER#{friend_id}", "status": "ACTIVE", "ttl": int(time.time()) + 1800})
@@ -204,3 +204,47 @@ class TestDistanceGate:
         epd_handler.lambda_handler(ev, {})
         items = notifications.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq("USER#friendE")).get("Items", [])
         assert len(items) == 1
+
+
+class TestCloseOnlyDispatch:
+    """Dispatcher sends pings only to close friends (close=True on friendship item)."""
+
+    def test_close_friend_receives_ping(self, epd_handler, social_graph, connections, notifications):
+        social_graph.put_item(Item={
+            "PK": "USER#creator1", "SK": "FRIEND#closefriend",
+            "status": "FRIENDS", "close": True,
+        })
+        _seed_active_connection(connections, "closefriend", "conn-close")
+        with patch("handler._post_to_connection", return_value=True) as mock_post:
+            epd_handler.lambda_handler(
+                _sqs_event([{"event_id": "e1", "creator_user_id": "creator1"}]), {}
+            )
+        mock_post.assert_called_once()
+        all_notifs = notifications.scan()["Items"]
+        assert any(n["PK"] == "USER#closefriend" for n in all_notifs)
+
+    def test_non_close_friend_not_pinged(self, epd_handler, social_graph, connections, notifications):
+        social_graph.put_item(Item={
+            "PK": "USER#creator1", "SK": "FRIEND#nonfriend",
+            "status": "FRIENDS",
+        })
+        _seed_active_connection(connections, "nonfriend", "conn-noncl")
+        with patch("handler._post_to_connection", return_value=True) as mock_post:
+            epd_handler.lambda_handler(
+                _sqs_event([{"event_id": "e2", "creator_user_id": "creator1"}]), {}
+            )
+        mock_post.assert_not_called()
+        all_notifs = notifications.scan()["Items"]
+        assert not any(n["PK"] == "USER#nonfriend" for n in all_notifs)
+
+    def test_close_false_friend_not_pinged(self, epd_handler, social_graph, connections, notifications):
+        social_graph.put_item(Item={
+            "PK": "USER#creator1", "SK": "FRIEND#falseclose",
+            "status": "FRIENDS", "close": False,
+        })
+        _seed_active_connection(connections, "falseclose", "conn-fc")
+        with patch("handler._post_to_connection", return_value=True) as mock_post:
+            epd_handler.lambda_handler(
+                _sqs_event([{"event_id": "e3", "creator_user_id": "creator1"}]), {}
+            )
+        mock_post.assert_not_called()
