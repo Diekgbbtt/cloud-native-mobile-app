@@ -35,6 +35,10 @@ locals {
           path    = "subscription/mock-pay"
           methods = ["POST"]
         }
+        location = {
+          path    = "location"
+          methods = ["PATCH"]
+        }
       }
     }
     feed = {

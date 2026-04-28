@@ -4,7 +4,7 @@ from urllib.parse import quote
 from enum import Enum
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Attr
-from fastapi import FastAPI, APIRouter, HTTPException, Request
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dynamo import (
@@ -84,6 +84,12 @@ class MockPaymentRequest(BaseModel):
     user_id: str
     account_type: PaidAccountType
     is_public: bool
+
+
+class LocationPatchRequest(BaseModel):
+    lat: float
+    lon: float
+    captured_at: str
 
 
 # ---------------------------------------------------------
@@ -681,6 +687,32 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@router.patch("/location", status_code=204)
+def patch_location(payload: LocationPatchRequest, user_id: str):
+    """Persist user's most-recent coordinates and capture timestamp."""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    if not (-90.0 <= payload.lat <= 90.0) or not (-180.0 <= payload.lon <= 180.0):
+        raise HTTPException(status_code=400, detail="lat/lon out of range")
+
+    existing = users_table.get_item(
+        Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+    ).get("Item")
+    if not existing:
+        raise HTTPException(status_code=404, detail="User profile not found")
+
+    users_table.update_item(
+        Key={"PK": f"USER#{user_id}", "SK": "PROFILE"},
+        UpdateExpression="SET location_lat = :la, location_lon = :lo, location_updated_at = :ts",
+        ExpressionAttributeValues={
+            ":la": Decimal(str(payload.lat)),
+            ":lo": Decimal(str(payload.lon)),
+            ":ts": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    return Response(status_code=204)
+
 
 app.include_router(router)
 

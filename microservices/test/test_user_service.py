@@ -105,6 +105,55 @@ class TestProfile:
         assert "s3://" not in r.json()["profile_picture_url"]
 
 
+# ── PATCH /user/location ─────────────────────────────────
+
+
+def _seed_user(user_id="u1"):
+    import boto3
+    ddb = boto3.resource("dynamodb", region_name="eu-west-3")
+    ddb.Table("Users").put_item(Item={
+        "PK": f"USER#{user_id}",
+        "SK": "PROFILE",
+        "username": "alice",
+        "email": "alice@example.com",
+    })
+
+
+class TestPatchLocation:
+    def test_updates_lat_lon_and_timestamp(self, user_client):
+        _seed_user("u1")
+        r = user_client.patch(
+            "/user/location",
+            params={"user_id": "u1"},
+            json={"lat": 47.3769, "lon": 8.5417, "captured_at": "2026-04-27T10:00:00Z"},
+        )
+        assert r.status_code == 204
+        import boto3
+        item = boto3.resource("dynamodb", region_name="eu-west-3").Table("Users").get_item(
+            Key={"PK": "USER#u1", "SK": "PROFILE"}
+        )["Item"]
+        assert float(item["location_lat"]) == 47.3769
+        assert float(item["location_lon"]) == 8.5417
+        assert "location_updated_at" in item
+
+    def test_rejects_out_of_range_lat(self, user_client):
+        _seed_user("u1")
+        r = user_client.patch(
+            "/user/location",
+            params={"user_id": "u1"},
+            json={"lat": 999.0, "lon": 0.0, "captured_at": "2026-04-27T10:00:00Z"},
+        )
+        assert r.status_code == 400
+
+    def test_missing_profile_returns_404(self, user_client):
+        r = user_client.patch(
+            "/user/location",
+            params={"user_id": "ghost"},
+            json={"lat": 1.0, "lon": 2.0, "captured_at": "2026-04-27T10:00:00Z"},
+        )
+        assert r.status_code == 404
+
+
 # ── media upload URL ─────────────────────────────────────
 
 class TestMediaUpload:
