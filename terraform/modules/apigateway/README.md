@@ -3,7 +3,9 @@
 This document describes the current backend runtime in LocalStack for:
 
 - API Gateway (REST API v1)
-- ECS microservices (`user`, `feed`, `newsletter`, `event`, `chat`)
+- ECS microservices (`user`, `feed`, `newsletter`, `event`, `chat`, `dailypost`, `social`, `location`)
+
+The `location` service (port 3008) proxies Geoapify autocomplete and resolve. Routes: `GET /location/autocomplete?text=…&lat=…&lon=…` and `GET /location/resolve?place_id=…`. Both Cognito-protected. The user service exposes `PATCH /user/location?user_id=…` which persists `Users.PROFILE.location_lat/lon/location_updated_at` (also Cognito-protected). Together these support real-place event posting and user-discovery-radius gating across the feed and event-ping dispatcher.
 - DynamoDB tables and data contracts
 - End-to-end request paths from a sample frontend
 

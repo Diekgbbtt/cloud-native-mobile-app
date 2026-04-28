@@ -17,6 +17,7 @@ Each microservice is a FastAPI app running as its own ECS Fargate task inside Lo
 | `chat` | 3005 | Send message, chat history |
 | `dailypost` | 3006 | Create daily post, fetch feed of delivered posts, share posts, media upload URL |
 | `social` | 3007 | Send/accept/reject friend requests, delete friendships, fetch friends list, friendship status |
+| `location` | 3008 | Geoapify-backed place autocomplete (`/location/autocomplete`) and full-detail resolve (`/location/resolve`). Cognito-protected; uses an in-process LRU cache and reads `GEOAPIFY_API_KEY` from env. |
 
 Each service has two source files: `main.py` (FastAPI routes with an `APIRouter(prefix="/<service>")`) and `dynamo.py` (DynamoDB/S3 client setup via environment variables).
 
@@ -34,7 +35,7 @@ terraform init
 terraform apply
 ```
 
-`terraform apply` builds Docker images for all 7 services, provisions ECS task definitions and services in LocalStack, and starts the containers. LocalStack ECS emulates Fargate by running the containers directly on the host Docker daemon (mounted via `/var/run/docker.sock`).
+`terraform apply` builds Docker images for all 8 services, provisions ECS task definitions and services in LocalStack, and starts the containers. LocalStack ECS emulates Fargate by running the containers directly on the host Docker daemon (mounted via `/var/run/docker.sock`).
 
 ### Image rebuild behaviour
 
@@ -417,3 +418,37 @@ pytest test_newsletter_scheduler.py -v
 - The persisted snapshot stores `newsletter_id`, `items`, `friends_data`, `metadata`, and `expires_at`.
 - The SQS message body is valid JSON with shape `{"user_id": str, "newsletter_id": str}`.
 - The handler always returns `{"statusCode": 200}`.
+
+---
+
+## Geo-location system
+
+### Place data model on events
+Events created via `POST /event/ping` (and `/event/global`) accept a structured `place` plus top-level `location_lat` / `location_lon`. The legacy `radius` and free-text `location` field are gone.
+
+```jsonc
+{
+  "place": {
+    "name": "ETH Zurich",
+    "formatted_address": "ETH Zurich, Ramistrasse 101, 8092 Zurich",
+    "city": "Zurich",
+    "country": "Switzerland",
+    "source": "geoapify"          // "geoapify" | "manual"
+  },
+  "location_lat": 47.3769,
+  "location_lon": 8.5417,
+  "geohash5": "u0qjd"              // computed server-side via pygeohash
+}
+```
+
+The event service computes `geohash5` (precision-5 geohash, ~5 km cell) on every create/update. The shared helpers live in `microservices/_shared/geohash_utils.py` and are bundled into the `event` and `feed` Docker images via a `microservices/`-wide build context.
+
+### `PATCH /user/location` (`user` service)
+The frontend (`LocationContext`) calls this endpoint on app foreground, every 5 minutes, and on significant-movement watcher emissions. Body: `{ "lat": <float>, "lon": <float>, "captured_at": <ISO8601> }`. Persists `location_lat`, `location_lon`, `location_updated_at` on `Users.PROFILE`. Treated as stale after 24 hours.
+
+### Distance gate on friend feed and event pings
+- `GET /event/friends-events` (event service) applies a Haversine distance gate to non-close friends' SPONTANEOUS events. Close friends always see; LONG_PLAN events bypass the gate. If the caller's `location_updated_at` is missing or older than 24 h, the filter degrades open (returns everything, preserving legacy behaviour).
+- The `event_ping_dispatcher` Lambda (`terraform/modules/notification_lambdas/lambda/event_ping_dispatcher`) applies the same staleness/distance check before pushing or dispatching a WS notification. Stale or far friends are silently skipped.
+
+### End-to-end test
+`microservices/test/e2e_geo_location.py` runs against a live LocalStack deployment. It reads runtime IDs from `terraform output`, logs in as the seeded test user, and exercises every endpoint of the system (autocomplete, PATCH location, event create with place, friend-feed inclusion, far-friend filtering, LONG_PLAN bypass, stale-location degrade-open).

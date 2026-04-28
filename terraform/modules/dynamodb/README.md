@@ -71,11 +71,14 @@ SK = PROFILE
   "email": "alice@example.com",
   "location_lat": 47.3769,
   "location_lon": 8.5417,
+  "location_updated_at": "2026-04-27T08:00:00Z",
   "event_discovery_radius_km": 20,
   "account_type": "USER",
   "created_at": "2026-03-05T10:00:00Z"
 }
 ```
+
+`location_updated_at` is refreshed by the `PATCH /user/location` endpoint (called from the FE `LocationContext` on app foreground / 5 min interval / 200 m movement). Treated as stale after 24 h by the feed and ping-dispatcher distance gates.
 
 ---
 
@@ -174,6 +177,7 @@ SK = MEDIA#{timestamp}
 **GSIs**:
 - `EventScopeStartIndex` — hash_key=`event_scope`, range_key=`start_time`, projection=ALL. Supports geo/time discovery queries.
 - `CreatedByTimeIndex` — hash_key=`created_by`, range_key=`start_time`, projection=ALL. Supports fetching events created by a specific user in chronological order.
+- `EventGeohashIndex` — hash_key=`geohash5`, range_key=`start_time`, projection=ALL. Geohash-based proximity discovery (precision-5 ≈ 5 km cell). Read paths that don't traverse the friend graph (e.g. future "events near me" queries) can scan the caller's cell and 8 neighbours, then filter by Haversine distance.
 
 #### Event Metadata
 
@@ -191,14 +195,21 @@ SK = METADATA
   "PK": "EVENT#987",
   "SK": "METADATA",
   "created_by": "123",
-  "event_scope": "PERSONAL",
-  "event_horizon": "DAILY_PLAN",
+  "event_type": "SPONTANEOUS",
   "title": "Drinks tonight",
+  "place": {
+    "name": "Sky Bar",
+    "formatted_address": "Sky Bar, Zurich",
+    "city": "Zurich",
+    "country": "Switzerland",
+    "source": "geoapify"
+  },
   "location_lat": 47.38,
   "location_lon": 8.54,
-  "radius_km": 10,
+  "geohash5": "u0qjd",
   "participant_limit": 8,
   "start_time": "2026-03-05T20:00:00Z",
+  "visibility": "FRIEND_CIRCLE",
   "created_at": "2026-03-05T17:00:00Z"
 }
 ```
@@ -412,4 +423,4 @@ cd terraform/modules/dynamodb
 terraform test
 ```
 
-**Covered assertions**: all 9 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Newsletters`, `Notifications`, `Connections`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on Events (`event_scope`/`start_time`, ALL projection), `CreatedByTimeIndex` GSI on Events (`created_by`/`start_time`, ALL projection), `SKIndex` GSI on Users (`SK`, ALL projection), `UserConnectionsIndex` GSI on Connections (`SK`, ALL projection), TTL enabled on Connections.
+**Covered assertions**: all 9 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Newsletters`, `Notifications`, `Connections`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on Events (`event_scope`/`start_time`, ALL projection), `CreatedByTimeIndex` GSI on Events (`created_by`/`start_time`, ALL projection), `EventGeohashIndex` GSI on Events (`geohash5`/`start_time`, ALL projection), `SKIndex` GSI on Users (`SK`, ALL projection), `UserConnectionsIndex` GSI on Connections (`SK`, ALL projection), TTL enabled on Connections.

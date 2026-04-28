@@ -125,6 +125,12 @@ Friends can respond to events with **Attend**, **Maybe**, or **Decline**. Once a
 
 The Create Event screen shows a live quota bar (`X / 5 EVENTS REMAINING TODAY`) and blocks the form entirely when the daily limit is reached. The Ping button in the Feed/Newsletter floating deck shows the remaining count and is disabled at zero.
 
+### Location
+
+Events carry a structured `place` (name, formatted address, city, country, source) plus precise lat/lon coordinates. The Create Event screen uses a `PlaceAutocomplete` component (debounced 2 s, abort-on-keystroke) backed by the `location` microservice (port 3008) which proxies Geoapify. If no suggestion matches, users can expand a manual-coordinate form. Tapping an event's address from preview/detail opens an iOS action sheet of installed map apps (Apple Maps / Google Maps) or falls back to the web Google Maps URL.
+
+Each user has a personal **discovery radius** (`event_discovery_radius_km`, default 20). The user's last-known coordinates are pushed via `PATCH /user/location` from the FE `LocationContext` on app foreground / 5 min interval / 200 m movement. Friend-feed and event-ping dispatch use this to filter SPONTANEOUS events: non-close friends only see/are pinged for SPONTANEOUS events within their fresh radius; close friends always see; LONG_PLAN events bypass the gate entirely. If the user's location is older than 24 h, the filter degrades open (everything is shown, no pings are sent).
+
 ### Visibility
 
 Each event has a visibility level chosen at creation:
