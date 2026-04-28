@@ -54,6 +54,8 @@ node_modules
 
 # microservice python application venv dependencies packages
 **/.venv312/**
+**/.venv/**
+
 
 # Terraform state
 terraform.tfstate

@@ -14,6 +14,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import { PlaceAutocomplete, SelectedPlace } from '@/app/components/PlaceAutocomplete';
+import { openInMaps } from '@/app/components/MapLauncher';
 import { formatPlace } from '@/app/utils/formatPlace';
 
 const API_BASE_URL = getApiBaseUrl();
@@ -197,6 +198,22 @@ export default function EventDetailModal({
         setEditParticipantLimit(event.participant_limit != null ? String(event.participant_limit) : '');
         setEditVisibility(event.visibility ?? 'FRIEND_CIRCLE');
         setEditMode(true);
+    }
+
+    async function openEventLocationInMaps() {
+        if (!event?.place || event.location_lat == null || event.location_lon == null) {
+            Alert.alert('Location unavailable', 'No coordinates are available for this event.');
+            return;
+        }
+        try {
+            await openInMaps({
+                name: event.place.name,
+                lat: event.location_lat,
+                lon: event.location_lon,
+            });
+        } catch {
+            Alert.alert('Unable to open maps', 'Could not open a maps application for this location.');
+        }
     }
 
     async function saveEdit() {
@@ -474,10 +491,15 @@ export default function EventDetailModal({
 
                                     <View style={styles.field}>
                                         <Text style={styles.fieldLabel}>LOCATION</Text>
-                                        <View style={styles.metaRow}>
+                                        <TouchableOpacity
+                                            style={styles.metaRow}
+                                            activeOpacity={0.7}
+                                            onPress={openEventLocationInMaps}
+                                            disabled={!event.place || event.location_lat == null || event.location_lon == null}
+                                        >
                                             <Ionicons name="location" size={16} color={COLORS.purple} />
                                             <Text style={styles.fieldValue}>{event.place ? formatPlace(event.place) : ''}</Text>
-                                        </View>
+                                        </TouchableOpacity>
                                     </View>
 
                                     <View style={styles.field}>
@@ -1033,4 +1055,3 @@ const styles = StyleSheet.create({
         color: COLORS.white,
     },
 });
-

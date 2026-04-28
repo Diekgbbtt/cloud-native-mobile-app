@@ -273,7 +273,7 @@ Attributes:
 - location_lat, location_lon (number)
 - start_time (ISO 8601 timestamp)
 - end_time (ISO 8601 timestamp)
-- event_type (string) - "SPONTANEOUS", "PLANNED", "SCHEDULED"
+- event_type (string) - "SPONTANEOUS", "LONG_PLAN"
 - attendees (list of user_ids)
 - status (string) - "ACTIVE", "COMPLETED", "CANCELLED"
 
@@ -905,7 +905,7 @@ EventData:
   - description: Optional[str]
   - location_lat/lon: float
   - location_name: Optional[str]
-  - event_type: str ("SPONTANEOUS", "PLANNED", "SCHEDULED")
+  - event_type: str ("SPONTANEOUS", "LONG_PLAN")
   - start_time: str (ISO 8601)
   - cover_image_url: Optional[str]
   - attendees_count: int
