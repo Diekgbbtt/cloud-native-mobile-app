@@ -8,6 +8,8 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import LocationGate from '@/components/LocationGate';
+import { PlaceAutocomplete } from '@/app/components/PlaceAutocomplete';
+import { formatPlace } from '@/app/utils/formatPlace';
 
 const COLORS = {
     background: '#000000',
@@ -80,6 +82,7 @@ export default function CreateEventScreen() {
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
     const [location, setLocation] = useState('');
+    const [selectedPlace, setSelectedPlace] = useState<import('./components/PlaceAutocomplete').SelectedPlace | null>(null);
     const [date, setDate] = useState('');
     const [time, setTime] = useState('');
     const [participantLimit, setParticipantLimit] = useState(DEFAULT_PARTICIPANT_LIMIT);
@@ -164,7 +167,7 @@ export default function CreateEventScreen() {
 
     const displayPingRemaining = pingRemaining ?? 0;
 
-    const isReady = !isLocked && !!eventType && !!eventVisibility && titleOk && descOk && location.trim() && dateOk && timeOk && longPlanFutureOk;
+    const isReady = !isLocked && !!eventType && !!eventVisibility && titleOk && descOk && !!selectedPlace && dateOk && timeOk && longPlanFutureOk;
 
     async function createEvent() {
         if (!isReady || !user?.user_id || !user?.token) return;
@@ -173,15 +176,23 @@ export default function CreateEventScreen() {
             const startTime = new Date(`${dateStr}T${time.trim()}:00Z`).toISOString();
 
             const endpoint = eventVisibility === 'GLOBAL_BUBBLE' ? '/event/global' : '/event/ping';
+            if (!selectedPlace) return;
             const payload = {
                 user_id: user.user_id,
                 title: title.trim(),
                 description: description.trim() || null,
-                location: location.trim(),
+                place: {
+                    name: selectedPlace.name,
+                    formatted_address: selectedPlace.formatted_address,
+                    city: selectedPlace.city,
+                    country: selectedPlace.country,
+                    source: selectedPlace.source,
+                },
+                location_lat: selectedPlace.lat,
+                location_lon: selectedPlace.lon,
                 start_time: startTime,
                 event_type: eventType,
                 participant_limit: participantLimit,
-                radius: radius,
                 visibility: eventVisibility,
             };
 
@@ -496,32 +507,11 @@ export default function CreateEventScreen() {
                                         {/* Location */}
                                         <View style={styles.fieldGroup}>
                                             <Text style={styles.label}>LOCATION</Text>
-                                            <TextInput
-                                                style={styles.input}
-                                                placeholder="Search location"
-                                                placeholderTextColor={COLORS.greyText}
-                                                value={location}
-                                                onChangeText={(value) => {
-                                                    setLocation(value);
-                                                    setShowLocationSuggestions(true);
-                                                }}
-                                                onFocus={() => setShowLocationSuggestions(true)}
-                                            />
-                                            {showLocationSuggestions && filteredPlaces.length > 0 && (
-                                                <View style={styles.suggestionsCard}>
-                                                    {filteredPlaces.slice(0, 6).map((place) => (
-                                                        <TouchableOpacity
-                                                            key={place}
-                                                            style={styles.suggestionItem}
-                                                            onPress={() => {
-                                                                setLocation(place);
-                                                                setShowLocationSuggestions(false);
-                                                            }}
-                                                        >
-                                                            <Text style={styles.suggestionText}>{place}</Text>
-                                                        </TouchableOpacity>
-                                                    ))}
-                                                </View>
+                                            <PlaceAutocomplete onSelect={(p) => { setSelectedPlace(p); setLocation(p.formatted_address); }} />
+                                            {selectedPlace && (
+                                                <Text style={[styles.suggestionText, { marginTop: 6 }]}>
+                                                    Selected: {formatPlace(selectedPlace)}
+                                                </Text>
                                             )}
                                         </View>
 

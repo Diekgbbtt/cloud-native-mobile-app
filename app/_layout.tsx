@@ -5,6 +5,7 @@ import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-rout
 import { AuthProvider, useAuth } from '@/app/context/AuthContext';
 import { ToastProvider } from '@/app/context/ToastContext';
 import { NotificationProvider } from '@/app/context/NotificationContext';
+import { LocationProvider } from '@/app/context/LocationContext';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -183,11 +184,13 @@ function RootLayoutNav() {
 export default function RootLayout() {
     return (
         <AuthProvider>
-            <NotificationProvider>
-                <ToastProvider>
-                    <RootLayoutNav />
-                </ToastProvider>
-            </NotificationProvider>
+            <LocationProvider>
+                <NotificationProvider>
+                    <ToastProvider>
+                        <RootLayoutNav />
+                    </ToastProvider>
+                </NotificationProvider>
+            </LocationProvider>
         </AuthProvider>
     );
 }
