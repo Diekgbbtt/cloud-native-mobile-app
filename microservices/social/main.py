@@ -51,6 +51,12 @@ class FriendActionBody(BaseModel):
     friend_id: str
 
 
+class ToggleCloseBody(BaseModel):
+    user_id: str
+    friend_id: str
+    close: bool
+
+
 # ---------------------------------------------------------
 # Router
 # ---------------------------------------------------------
@@ -245,12 +251,14 @@ async def get_friends_enriched(user_id: str):
         print(f"[SOCIAL_SVC] Query returned {len(items)} items")
         
         friend_ids = []
+        close_by_id: dict[str, bool] = {}
         for item in items:
             try:
                 sk = item.get("SK", "")
                 if sk:
                     friend_id = sk.removeprefix("FRIEND#")
                     friend_ids.append(friend_id)
+                    close_by_id[friend_id] = bool(item.get("close", False))
             except Exception as item_err:
                 print(f"[SOCIAL_SVC] Error parsing item: {item_err}, item: {item}")
         
@@ -282,6 +290,7 @@ async def get_friends_enriched(user_id: str):
                                 "last_name": profile.get("last_name", ""),
                                 "profile_picture_url": profile.get("profile_picture_url") or None,
                                 "created_at": profile.get("created_at"),
+                                "close": close_by_id.get(friend_id, False),
                             })
                             print(f"[SOCIAL_SVC] ✓ Fetched profile for friend {friend_id}")
                         except json.JSONDecodeError as json_err:
@@ -502,6 +511,36 @@ async def get_pending_requests(user_id: str):
         print(f"[SOCIAL_SVC] Error fetching pending requests: {type(e).__name__}: {e}")
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Failed to fetch pending requests: {str(e)}")
+
+
+@router.patch("/close-friendship")
+def toggle_close_friendship(req: ToggleCloseBody):
+    item = social_graph_table.get_item(
+        Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
+    ).get("Item")
+    if not item or item.get("status") != "FRIENDS":
+        raise HTTPException(status_code=404, detail="Friendship not found")
+
+    if req.close and not item.get("close", False):
+        resp = social_graph_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{req.user_id}"),
+            FilterExpression=Attr("status").eq("FRIENDS") & Attr("close").eq(True),
+        )
+        if len(resp.get("Items", [])) >= 25:
+            raise HTTPException(status_code=422, detail="Inner circle limit of 25 reached")
+
+    for pk_user, sk_user in [
+        (req.user_id, req.friend_id),
+        (req.friend_id, req.user_id),
+    ]:
+        social_graph_table.update_item(
+            Key={"PK": f"USER#{pk_user}", "SK": f"FRIEND#{sk_user}"},
+            UpdateExpression="SET #cl = :c",
+            ExpressionAttributeNames={"#cl": "close"},
+            ExpressionAttributeValues={":c": req.close},
+        )
+
+    return {"user_id": req.user_id, "friend_id": req.friend_id, "close": req.close}
 
 
 # ---------------------------------------------------------
