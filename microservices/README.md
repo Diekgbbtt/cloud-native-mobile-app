@@ -13,11 +13,10 @@ Each microservice is a FastAPI app running as its own ECS Fargate task inside Lo
 | `user` | 3001 | Registration, profile, search, presigned S3 upload URL |
 | `feed` | 3002 | Main feed, search, like, comment |
 | `newsletter` | 3003 | Read-only newsletter snapshots (`/latest`, `/fetch`) |
-| `event` | 3004 | Create event (FRIEND_CIRCLE / CLOSE_CIRCLE / GLOBAL_BUBBLE visibility), event details, RSVP, participant list, media upload URL |
+| `event` | 3004 | Create event, event details, media upload URL |
 | `chat` | 3005 | Send message, chat history |
 | `dailypost` | 3006 | Create daily post, fetch feed of delivered posts, share posts, media upload URL |
-| `social` | 3007 | Send/accept/reject friend requests, delete friendships, fetch friends list, friendship status |
-| `location` | 3008 | Geoapify-backed place autocomplete (`/location/autocomplete`) and full-detail resolve (`/location/resolve`). Cognito-protected; uses an in-process LRU cache and reads `GEOAPIFY_API_KEY` from env. |
+| `social` | 3007 | Send/accept/reject friend requests, delete friendships, fetch friends list, friendship status, toggle inner circle membership (`PATCH /social/close-friendship`) |
 
 Each service has two source files: `main.py` (FastAPI routes with an `APIRouter(prefix="/<service>")`) and `dynamo.py` (DynamoDB/S3 client setup via environment variables).
 
@@ -35,7 +34,7 @@ terraform init
 terraform apply
 ```
 
-`terraform apply` builds Docker images for all 8 services, provisions ECS task definitions and services in LocalStack, and starts the containers. LocalStack ECS emulates Fargate by running the containers directly on the host Docker daemon (mounted via `/var/run/docker.sock`).
+`terraform apply` builds Docker images for all 7 services, provisions ECS task definitions and services in LocalStack, and starts the containers. LocalStack ECS emulates Fargate by running the containers directly on the host Docker daemon (mounted via `/var/run/docker.sock`).
 
 ### Image rebuild behaviour
 
@@ -170,46 +169,29 @@ pytest test_google_auth_lambda.py -v
 - The optional registration fields round-trip correctly.
 - All existing registration tests continue to pass (backward-compatible defaults).
 
-#### Event service ping tests (`test_event_service.py` — `TestPingCreate`)
+#### Event service create-event tests (`test_event_service.py` — `TestCreateEvent`)
 
-`POST /event/global` creates an event and publishes an SQS notification after a successful DynamoDB write. SPONTANEOUS events trigger push notifications; LONG_PLAN events do not.
-`POST /event/ping` is the active event creation endpoint. It generates a UUID `event_id` server-side, persists the event, and publishes a notification to SQS.
+`POST /event/create` now requires `creator_user_id` and publishes an SQS notification after a successful DynamoDB write.
 
-**Request body fields (`PingCreateRequest`):**
+**Request body fields:**
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `event_id` | `str` | yes | Unique event identifier |
-| `visibility` | `str` | no | `"FRIEND_CIRCLE"` (default), `"CLOSE_CIRCLE"`, or `"GLOBAL_BUBBLE"` |
-| `user_id` | `str` | yes | ID of the user creating the event; stored as `created_by` in DynamoDB |
-| `title` | `str` | yes | Maximum 50 characters |
-| `description` | `str \| null` | no | Maximum 50 words |
-| `location` | `str` | yes | Human-readable location string |
+| `scope` | `str` | yes | `"public"` or `"private"` |
 | `start_time` | `str` | yes | ISO 8601 timestamp |
-| `event_type` | `str` | yes | `"SPONTANEOUS"` or `"LONG_PLAN"` |
-
-**Visibility behaviour:**
-- `FRIEND_CIRCLE` — visible to all friends of the creator.
-- `CLOSE_CIRCLE` — intended for close friends only; currently hidden from all non-creator feeds until the close-friends feature is implemented.
-- `GLOBAL_BUBBLE` — visible to friends and on the Discovery tab; restricted to Business and Influencer accounts.
+| `creator_user_id` | `str` | yes | ID of the user creating the event; stored as `created_by` in DynamoDB |
+| `cover_image_url` | `str \| null` | no | Public URL or `s3://` URI (normalized to HTTP on write) |
 
 **Behaviour contracts established by the tests:**
 - `creator_user_id` is a required field; omitting it yields HTTP 422.
-- `creator_id` is persisted on the DynamoDB item (`PK=EVENT#{event_id}`, `SK=METADATA`) and returned in the response.
-- After a successful PutItem for SPONTANEOUS events, a JSON message `{"event_id": ..., "creator_user_id": ...}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`.
-- LONG_PLAN events are stored but no SQS message is sent (no push notification).
-- `user_id`, `title`, `location`, `start_time`, and `event_type` are required; omitting any yields HTTP 422.
-- Title > 50 characters returns HTTP 400; description > 50 words returns HTTP 400.
-- A UUID `event_id` is generated server-side and returned in the response alongside `PK=EVENT#{event_id}` and `SK=METADATA`.
-- `created_by` in the DynamoDB item equals `req.user_id` (not a missing field).
-- After a successful PutItem, a JSON message `{"event_id": <generated_uuid>, "creator_user_id": <req.user_id>}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`. The `event_id` in the SQS message matches the value returned in the HTTP response.
+- `created_by` is persisted on the DynamoDB item (`PK=EVENT#{event_id}`, `SK=METADATA`) and returned in the response.
+- After a successful PutItem, a JSON message `{"event_id": ..., "creator_user_id": ...}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`.
 - SQS publish failures are caught and logged; the HTTP response is always 200 when DynamoDB write succeeds.
-- No `INVITE#` records are created — invitation management has been removed.
 
-**Bug fixed (2026-04-26):** The SQS publish previously referenced `req.event_id` and `req.creator_user_id`, which are not fields on `PingCreateRequest`. This caused a silent `AttributeError` on every call, meaning no event notifications were ever dispatched. The fix changes the message body to use the locally-generated `event_id` variable and `req.user_id`.
-
-**conftest.py setup:**
-- `aws_mocks` fixture creates the `Events` table with `CreatedByTimeIndex` GSI (hash=`created_by`, range=`start_time`) and `EventScopeStartIndex` GSI; `Users` table with `SKIndex` GSI; SQS queues `newsletter-queue` and `events-notification-queue` with their URLs injected into `EVENTS_NOTIFICATION_QUEUE_URL` and `NEWSLETTER_QUEUE_URL`.
+**conftest.py additions:**
+- `SQS_ENDPOINT` is cleared from environment (same pattern as `DYNAMODB_ENDPOINT`).
+- `aws_mocks` fixture now creates: `Newsletters` plain table; `Events` table with `CreatedByTimeIndex` GSI (hash=`created_by`, range=`start_time`) and `EventScopeStartIndex` GSI; `Users` table with `SKIndex` GSI; `Connections` table with `UserConnectionsIndex` GSI; `Notifications` plain table; SQS queues `newsletter-queue` and `events-notification-queue` with their URLs injected into `EVENTS_NOTIFICATION_QUEUE_URL` and `NEWSLETTER_QUEUE_URL`.
 
 ---
 
@@ -331,7 +313,7 @@ pytest test_event_ping_dispatcher.py -v
 - An empty `Records` list returns `{"statusCode": 200}` immediately (no-op).
 - Each SQS record body must be valid JSON with at least `event_id`; malformed JSON or missing `event_id` is silently skipped — the handler never crashes.
 - If `target_friend_id` is present in the body, dispatch goes only to that user (social-graph query is bypassed entirely).
-- If only `creator_user_id` is present, the SocialGraph table is queried (`PK=USER#{creator_user_id}`, `FilterExpression status=FRIENDS`); only items with `status="FRIENDS"` are included — `PENDING` or other statuses are excluded.
+- If only `creator_user_id` is present, the SocialGraph table is queried (`PK=USER#{creator_user_id}`, `FilterExpression status=FRIENDS AND close=True`); only items with both `status="FRIENDS"` and `close=True` are dispatched to — non-close friends and `PENDING` relationships are excluded.
 - Per-friend dispatch: first checks the Connections table via `UserConnectionsIndex` GSI (`SK=USER#{friend_id}`, `status=ACTIVE`). If an active connection exists, `PostToConnection` is called (first connection ID used). A `GoneException` (410) from API Gateway Management is silently swallowed.
 - If no active WebSocket connection exists, the Users table is checked for `PK=USER#{friend_id}`, `SK=DEVICE_TOKEN#ios`. If an Expo token is found, a push is sent via `https://exp.host/--/api/v2/push/send`; the returned `data.id` is stored as `receipt_id`.
 - A Notification record is always written regardless of delivery path: `PK=USER#{friend_id}`, `SK=NOTIF#{ts_ms}`, `type=EVENT_PING`, `reference_id=event_id`. `receipt_id` and `delivery_verified=False` are added only when a push ticket was obtained.
@@ -418,37 +400,3 @@ pytest test_newsletter_scheduler.py -v
 - The persisted snapshot stores `newsletter_id`, `items`, `friends_data`, `metadata`, and `expires_at`.
 - The SQS message body is valid JSON with shape `{"user_id": str, "newsletter_id": str}`.
 - The handler always returns `{"statusCode": 200}`.
-
----
-
-## Geo-location system
-
-### Place data model on events
-Events created via `POST /event/ping` (and `/event/global`) accept a structured `place` plus top-level `location_lat` / `location_lon`. The legacy `radius` and free-text `location` field are gone.
-
-```jsonc
-{
-  "place": {
-    "name": "ETH Zurich",
-    "formatted_address": "ETH Zurich, Ramistrasse 101, 8092 Zurich",
-    "city": "Zurich",
-    "country": "Switzerland",
-    "source": "geoapify"          // "geoapify" | "manual"
-  },
-  "location_lat": 47.3769,
-  "location_lon": 8.5417,
-  "geohash5": "u0qjd"              // computed server-side via pygeohash
-}
-```
-
-The event service computes `geohash5` (precision-5 geohash, ~5 km cell) on every create/update. The shared helpers live in `microservices/_shared/geohash_utils.py` and are bundled into the `event` and `feed` Docker images via a `microservices/`-wide build context.
-
-### `PATCH /user/location` (`user` service)
-The frontend (`LocationContext`) calls this endpoint on app foreground, every 5 minutes, and on significant-movement watcher emissions. Body: `{ "lat": <float>, "lon": <float>, "captured_at": <ISO8601> }`. Persists `location_lat`, `location_lon`, `location_updated_at` on `Users.PROFILE`. Treated as stale after 24 hours.
-
-### Distance gate on friend feed and event pings
-- `GET /event/friends-events` (event service) applies a Haversine distance gate to non-close friends' SPONTANEOUS events. Close friends always see; LONG_PLAN events bypass the gate. If the caller's `location_updated_at` is missing or older than 24 h, the filter degrades open (returns everything, preserving legacy behaviour).
-- The `event_ping_dispatcher` Lambda (`terraform/modules/notification_lambdas/lambda/event_ping_dispatcher`) applies the same staleness/distance check before pushing or dispatching a WS notification. Stale or far friends are silently skipped.
-
-### End-to-end test
-`microservices/test/e2e_geo_location.py` runs against a live LocalStack deployment. It reads runtime IDs from `terraform output`, logs in as the seeded test user, and exercises every endpoint of the system (autocomplete, PATCH location, event create with place, friend-feed inclusion, far-friend filtering, LONG_PLAN bypass, stale-location degrade-open).

@@ -3,9 +3,7 @@
 This document describes the current backend runtime in LocalStack for:
 
 - API Gateway (REST API v1)
-- ECS microservices (`user`, `feed`, `newsletter`, `event`, `chat`, `dailypost`, `social`, `location`)
-
-The `location` service (port 3008) proxies Geoapify autocomplete and resolve. Routes: `GET /location/autocomplete?text=…&lat=…&lon=…` and `GET /location/resolve?place_id=…`. Both Cognito-protected. The user service exposes `PATCH /user/location?user_id=…` which persists `Users.PROFILE.location_lat/lon/location_updated_at` (also Cognito-protected). Together these support real-place event posting and user-discovery-radius gating across the feed and event-ping dispatcher.
+- ECS microservices (`user`, `feed`, `newsletter`, `event`, `chat`)
 - DynamoDB tables and data contracts
 - End-to-end request paths from a sample frontend
 
@@ -136,6 +134,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 | GET | `/social/friends` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3007/social/friends` |
 | GET | `/social/pending` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3007/social/pending` |
 | GET | `/social/status` | Cognito | `Authorization: Bearer <token>` | Query: `user_id`, `other_user_id` | `http://host.docker.internal:3007/social/status` |
+| PATCH | `/social/close-friendship` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "user_id": string, "friend_id": string, "close": boolean }` | `http://host.docker.internal:3007/social/close-friendship` |
 | POST | `/auth/google` | None | `Content-Type: application/json` | Body: `{ "idToken": string, "location_lat"?: number, "location_lon"?: number }` | Lambda `google_auth` (AWS_PROXY) — defined in `terraform/modules/google_auth_lambda` |
 
 ## 3) Interface Agreements
@@ -177,6 +176,7 @@ Primary key model across tables is `PK` + `SK` (both `S`).
 | `social` | `SocialGraph` | accept/reject request | Update or delete both-side items; on accept `status` → `FRIENDS`, `initiated_by` removed |
 | `social` | `SocialGraph` | delete friendship | Delete `PK=USER#{user_id}`, `SK=FRIEND#{friend_id}` and the reverse |
 | `social` | `SocialGraph` | list friends / status | Query `PK=USER#{user_id}`, filter by `status` |
+| `social` | `SocialGraph` | toggle inner circle | `UpdateItem` on both sides: sets `close=true/false`; enforces ≤ 25 close friends per user before setting `close=true` |
 
 ## 4) Sample End-to-End Interaction Diagrams
 
