@@ -54,6 +54,7 @@ interface Friend {
     last_name: string;
     profile_picture_url?: string;
     username?: string;
+    close?: boolean;
 }
 
 interface FriendRequest {
@@ -260,6 +261,28 @@ export default function ProfileScreen() {
         } catch (e: any) {
             console.error('[PROFILE] Failed to load friend requests:', e.message);
             setFriendRequests([]);
+        }
+    }
+
+    async function toggleInnerCircle(friendId: string, currentlyClose: boolean) {
+        if (!user?.user_id || !user?.token) return;
+        setFriends(prev => prev.map(f =>
+            f.user_id === friendId ? { ...f, close: !currentlyClose } : f
+        ));
+        try {
+            await authenticatedFetch(
+                '/social/close-friendship',
+                user.token,
+                {
+                    method: 'PATCH',
+                    body: JSON.stringify({ user_id: user.user_id, friend_id: friendId, close: !currentlyClose }),
+                }
+            );
+        } catch (e: any) {
+            setFriends(prev => prev.map(f =>
+                f.user_id === friendId ? { ...f, close: currentlyClose } : f
+            ));
+            Alert.alert('Error', e.message?.includes('422') ? 'Inner circle is full (max 25)' : 'Failed to update');
         }
     }
 
@@ -724,26 +747,37 @@ export default function ProfileScreen() {
                                     </View>
                                 ) : (
                                     friends.map((friend) => (
-                                        <TouchableOpacity
+                                        <View
                                             key={friend.user_id}
-                                            style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.cardDark, borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: COLORS.borderColor }}
-                                            onPress={() => router.push(`/user/${friend.user_id}`)}
+                                            style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.cardDark, borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: friend.close ? COLORS.purple : COLORS.borderColor }}
                                         >
-                                            {friend.profile_picture_url ? (
-                                                <Image
-                                                    source={{ uri: friend.profile_picture_url }}
-                                                    style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, resizeMode: 'cover' }}
-                                                />
-                                            ) : (
-                                                <View style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, backgroundColor: COLORS.background, borderWidth: 1, borderColor: COLORS.borderColor, justifyContent: 'center', alignItems: 'center' }}>
-                                                    <Ionicons name="person" size={22} color={COLORS.lightText} />
-                                                </View>
-                                            )}
-                                            <Text style={{ flex: 1, color: COLORS.white, fontSize: 14, fontWeight: '900', letterSpacing: 0.3 }}>
-                                                @{friend.username}
-                                            </Text>
-                                            <Ionicons name="chevron-forward" size={16} color={COLORS.purple} />
-                                        </TouchableOpacity>
+                                            <TouchableOpacity
+                                                style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
+                                                onPress={() => router.push(`/user/${friend.user_id}`)}
+                                            >
+                                                {friend.profile_picture_url ? (
+                                                    <Image
+                                                        source={{ uri: friend.profile_picture_url }}
+                                                        style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, resizeMode: 'cover' }}
+                                                    />
+                                                ) : (
+                                                    <View style={{ width: 44, height: 44, borderRadius: 22, marginRight: 12, backgroundColor: COLORS.background, borderWidth: 1, borderColor: COLORS.borderColor, justifyContent: 'center', alignItems: 'center' }}>
+                                                        <Ionicons name="person" size={22} color={COLORS.lightText} />
+                                                    </View>
+                                                )}
+                                                <Text style={{ flex: 1, color: COLORS.white, fontSize: 14, fontWeight: '900', letterSpacing: 0.3 }}>
+                                                    @{friend.username}
+                                                </Text>
+                                            </TouchableOpacity>
+                                            <TouchableOpacity
+                                                onPress={() => toggleInnerCircle(friend.user_id, !!friend.close)}
+                                                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: friend.close ? COLORS.purple : 'transparent', borderWidth: 1, borderColor: COLORS.purple, marginLeft: 8 }}
+                                            >
+                                                <Text style={{ color: friend.close ? COLORS.white : COLORS.purple, fontSize: 10, fontWeight: '900' }}>
+                                                    {friend.close ? 'INNER ✓' : '+ INNER'}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        </View>
                                     ))
                                 )}
                             </>
