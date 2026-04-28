@@ -469,84 +469,70 @@ class TestPingCreate:
         assert "creator_user_id" in body
 
 
-class TestFriendsEventsRadiusFilter:
-    """Verify friends-events feed gates non-close friend SPONTANEOUS events by distance."""
+class TestFriendsEventsCloseOnly:
+    """friends-events returns only events from close friends with start_time > now."""
 
-    _ZURICH = (47.3769, 8.5417)
-    _BERN = (46.9481, 7.4474)  # ~95 km
-
-    @staticmethod
-    def _now_iso():
-        from datetime import datetime, timezone
-        return datetime.now(timezone.utc).isoformat()
+    _FUTURE = "2099-01-01T12:00:00+00:00"
+    _PAST   = "2000-01-01T12:00:00+00:00"
 
     @staticmethod
-    def _seed_caller(user_id, lat, lon, updated_at, radius=20):
-        from decimal import Decimal
-        boto3.resource("dynamodb", region_name="eu-west-3").Table("Users").put_item(Item={
-            "PK": f"USER#{user_id}", "SK": "PROFILE",
-            "username": user_id,
-            "location_lat": Decimal(str(lat)), "location_lon": Decimal(str(lon)),
-            "location_updated_at": updated_at,
-            "event_discovery_radius_km": radius,
-        })
-
-    @staticmethod
-    def _seed_friend_link(caller, friend, is_close=False):
+    def _seed_friendship(user_id, friend_id, close: bool):
         boto3.resource("dynamodb", region_name="eu-west-3").Table("SocialGraph").put_item(Item={
-            "PK": f"USER#{caller}", "SK": f"FRIEND#{friend}",
-            "status": "FRIENDS", "is_close_friend": is_close,
+            "PK": f"USER#{user_id}", "SK": f"FRIEND#{friend_id}",
+            "status": "FRIENDS",
+            **({"close": True} if close else {}),
         })
 
     @staticmethod
-    def _seed_event(event_id, creator, lat, lon, event_type="SPONTANEOUS"):
-        from decimal import Decimal
+    def _seed_event(event_id, creator, start_time):
         boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
             "PK": f"EVENT#{event_id}", "SK": "METADATA",
-            "event_id": event_id, "title": "T", "description": "d",
-            "place": {"name": "x", "formatted_address": "x", "city": "x", "country": "x", "source": "geoapify"},
-            "location_lat": Decimal(str(lat)), "location_lon": Decimal(str(lon)),
-            "geohash5": "u0qjd",
-            "start_time": "2099-01-01T00:00:00Z",
-            "event_type": event_type,
+            "event_id": event_id,
+            "title": "Test Event",
+            "start_time": start_time,
+            "event_type": "LONG_PLAN",
             "created_by": creator,
-            "created_at": TestFriendsEventsRadiusFilter._now_iso(),
+            "created_at": "2026-01-01T00:00:00+00:00",
             "visibility": "FRIEND_CIRCLE",
-            "is_global": False,
         })
 
-    def test_non_close_friend_spontaneous_outside_radius_filtered(self, event_client):
-        self._seed_caller("me", *self._ZURICH, updated_at=self._now_iso(), radius=20)
-        self._seed_friend_link("me", "f1", is_close=False)
-        self._seed_event("eOut", "f1", *self._BERN)
+    def test_close_friend_event_returned(self, event_client):
+        self._seed_friendship("me", "f1", close=True)
+        self._seed_event("ev1", "f1", self._FUTURE)
         r = event_client.get("/event/friends-events", params={"user_id": "me"})
         assert r.status_code == 200
-        ids = [e["event_id"] for e in r.json()["items"]]
-        assert "eOut" not in ids
+        assert any(e["event_id"] == "ev1" for e in r.json()["items"])
 
-    def test_close_friend_spontaneous_outside_radius_kept(self, event_client):
-        self._seed_caller("me", *self._ZURICH, updated_at=self._now_iso(), radius=20)
-        self._seed_friend_link("me", "f1", is_close=True)
-        self._seed_event("eClose", "f1", *self._BERN)
+    def test_non_close_friend_event_excluded(self, event_client):
+        self._seed_friendship("me", "f2", close=False)
+        self._seed_event("ev2", "f2", self._FUTURE)
         r = event_client.get("/event/friends-events", params={"user_id": "me"})
-        ids = [e["event_id"] for e in r.json()["items"]]
-        assert "eClose" in ids
+        assert r.status_code == 200
+        assert not any(e["event_id"] == "ev2" for e in r.json()["items"])
 
-    def test_long_plan_outside_radius_kept(self, event_client):
-        self._seed_caller("me", *self._ZURICH, updated_at=self._now_iso(), radius=20)
-        self._seed_friend_link("me", "f1", is_close=False)
-        self._seed_event("eLP", "f1", *self._BERN, event_type="LONG_PLAN")
+    def test_past_event_excluded(self, event_client):
+        self._seed_friendship("me", "f3", close=True)
+        self._seed_event("ev3", "f3", self._PAST)
         r = event_client.get("/event/friends-events", params={"user_id": "me"})
-        ids = [e["event_id"] for e in r.json()["items"]]
-        assert "eLP" in ids
+        assert r.status_code == 200
+        assert not any(e["event_id"] == "ev3" for e in r.json()["items"])
 
-    def test_caller_with_stale_location_degrades_open(self, event_client):
-        self._seed_caller("me", *self._ZURICH, updated_at="2020-01-01T00:00:00Z", radius=20)
-        self._seed_friend_link("me", "f1", is_close=False)
-        self._seed_event("eOpen", "f1", *self._BERN)
+    def test_empty_list_when_no_close_friends(self, event_client):
+        self._seed_friendship("me", "f4", close=False)
+        self._seed_event("ev4", "f4", self._FUTURE)
         r = event_client.get("/event/friends-events", params={"user_id": "me"})
-        ids = [e["event_id"] for e in r.json()["items"]]
-        assert "eOpen" in ids
+        assert r.status_code == 200
+        assert r.json() == {"count": 0, "items": []}
+
+    def test_already_rsvped_event_excluded(self, event_client):
+        self._seed_friendship("me", "f5", close=True)
+        self._seed_event("ev5", "f5", self._FUTURE)
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
+            "PK": "USER#me#RSVP", "SK": "EVENT#ev5", "event_id": "ev5", "response": "ATTEND",
+        })
+        r = event_client.get("/event/friends-events", params={"user_id": "me"})
+        assert r.status_code == 200
+        assert not any(e["event_id"] == "ev5" for e in r.json()["items"])
 
 
 class TestEventMediaUpload:

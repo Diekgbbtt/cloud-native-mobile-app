@@ -44,19 +44,7 @@ def _location_stale(updated_at) -> bool:
     return datetime.now(timezone.utc) - ts > timedelta(hours=LOCATION_STALE_HOURS)
 
 
-def _filter_event_by_radius(event_item: dict, is_close_friend: bool, caller_lat, caller_lon, radius_km) -> bool:
-    """Return True iff this event should be visible to the caller."""
-    if event_item.get("event_type") == "LONG_PLAN":
-        return True
-    if is_close_friend:
-        return True
-    if "location_lat" not in event_item or "location_lon" not in event_item:
-        return True  # legacy events without coords degrade open
-    d = haversine_km(
-        float(caller_lat), float(caller_lon),
-        float(event_item["location_lat"]), float(event_item["location_lon"]),
-    )
-    return d <= float(radius_km)
+
 logger = logging.getLogger(__name__)
 
 # Chat service endpoint for group chat provisioning
@@ -495,15 +483,10 @@ def rsvp_event(req: RSVPRequest):
 @router.get("/friends-events")
 async def friends_events(user_id: str):
     """
-    Returns visible events from friends that the user hasn't responded to yet.
-
-    Visibility:
-    - SPONTANEOUS: created in the current 8:30 AM window.
-    - LONG_PLAN: visible from 8:30 AM on the event day until the event's start_time.
-
-    Events the user has already RSVPed to (any response) are excluded.
+    Returns upcoming events (start_time > now) from close friends (close=True)
+    that the calling user has not yet RSVPed to.
     """
-    # 1. Get user's existing RSVPs to exclude already-responded events
+    # 1. Get event IDs the user has already responded to
     rsvp_resp = events_table.query(
         KeyConditionExpression=(
             Key("PK").eq(f"USER#{user_id}#RSVP") &
@@ -512,76 +495,55 @@ async def friends_events(user_id: str):
     )
     responded_ids: set[str] = {item["event_id"] for item in rsvp_resp.get("Items", [])}
 
-    # 2. Get friend list directly from SocialGraph (same DB, no inter-service HTTP)
+    # 2. Get close friends only
     graph_resp = social_graph_table.query(
         KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
-        FilterExpression=Attr("status").eq("FRIENDS"),
+        FilterExpression=Attr("status").eq("FRIENDS") & Attr("close").eq(True),
     )
-    friend_close_map: dict[str, bool] = {}
-    for item in graph_resp.get("Items", []):
-        sk = item.get("SK", "")
-        if sk.startswith("FRIEND#"):
-            fid = sk.removeprefix("FRIEND#")
-            friend_close_map[fid] = bool(item.get("is_close_friend", False))
-    friend_ids: list[str] = list(friend_close_map.keys())
+    close_friend_ids = [
+        item["SK"].removeprefix("FRIEND#")
+        for item in graph_resp.get("Items", [])
+        if item.get("SK", "").startswith("FRIEND#")
+    ]
 
-    if not friend_ids:
+    if not close_friend_ids:
         return {"count": 0, "items": []}
 
-    # 2b. Caller location for radius gate
-    caller_profile = users_table.get_item(
-        Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
-    ).get("Item") or {}
-    caller_loc_stale = _location_stale(caller_profile.get("location_updated_at"))
-    caller_lat = caller_profile.get("location_lat")
-    caller_lon = caller_profile.get("location_lon")
-    caller_radius = caller_profile.get("event_discovery_radius_km", 20)
-    apply_gate = (not caller_loc_stale) and caller_lat is not None and caller_lon is not None
-
-    # 3. Collect visible, non-responded events from all friends
-    now = datetime.now(timezone.utc)
-    window_start = _get_window_start()
+    # 3. Collect upcoming events from each close friend using the GSI
+    now_iso = datetime.now(timezone.utc).isoformat()
     all_events: list[dict] = []
 
-    for friend_id in friend_ids:
-        scan_resp = events_table.scan(
-            FilterExpression=(
-                Attr("created_by").eq(friend_id) &
-                Attr("SK").eq("METADATA")
-            )
+    for friend_id in close_friend_ids:
+        resp = events_table.query(
+            IndexName="CreatedByTimeIndex",
+            KeyConditionExpression=(
+                Key("created_by").eq(friend_id) &
+                Key("start_time").gt(now_iso)
+            ),
+            FilterExpression=Attr("SK").eq("METADATA"),
         )
-        for item in scan_resp.get("Items", []):
-            event_id = item.get("event_id", "")
-            if event_id in responded_ids:
-                continue
-            if not _is_event_visible(item, now, window_start):
-                continue
-            # CLOSE_CIRCLE events are only visible to close friends (not yet implemented — hidden)
-            if item.get("visibility") == "CLOSE_CIRCLE":
-                continue
-            if apply_gate and not _filter_event_by_radius(
-                item, friend_close_map.get(friend_id, False), caller_lat, caller_lon, caller_radius
-            ):
-                continue
-            all_events.append(item)
+        for item in resp.get("Items", []):
+            if item.get("event_id", "") not in responded_ids:
+                all_events.append(item)
 
-    # Enrich each event with the creator's username and profile picture
+    # 4. Enrich with creator username and profile picture
     creator_ids = {item.get("created_by") for item in all_events if item.get("created_by")}
     creator_usernames: dict[str, str] = {}
     creator_pics: dict[str, str | None] = {}
     for creator_id in creator_ids:
-        resp = users_table.get_item(Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"})
-        profile = resp.get("Item")
+        profile = users_table.get_item(
+            Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"}
+        ).get("Item")
         if profile:
             creator_usernames[creator_id] = profile.get("username", creator_id)
             creator_pics[creator_id] = profile.get("profile_picture_url")
 
     for item in all_events:
-        creator_id = item.get("created_by", "")
-        item["created_by_username"] = creator_usernames.get(creator_id, creator_id)
-        item["created_by_profile_picture_url"] = creator_pics.get(creator_id)
+        cid = item.get("created_by", "")
+        item["created_by_username"] = creator_usernames.get(cid, cid)
+        item["created_by_profile_picture_url"] = creator_pics.get(cid)
 
-    all_events.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    all_events.sort(key=lambda x: x.get("start_time", ""))
     return {"count": len(all_events), "items": all_events}
 
 
