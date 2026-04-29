@@ -11,7 +11,7 @@ Each microservice is a FastAPI app running as its own ECS Fargate task inside Lo
 | Service | Port | Responsibilities |
 |---|---|---|
 | `user` | 3001 | Registration, profile, search, presigned S3 upload URL |
-| `feed` | 3002 | Main feed, search, like, comment |
+| `feed` | 3002 | Main feed, search, like, comment; inner-circle daily-post + CLOSE_CIRCLE event feed (`/inner-circle`); FRIEND_CIRCLE event feed (`/friend-circle`) |
 | `newsletter` | 3003 | Read-only newsletter snapshots (`/latest`, `/fetch`) |
 | `event` | 3004 | Create event, event details, media upload URL |
 | `chat` | 3005 | Send message, chat history |
@@ -73,7 +73,8 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | File | Service covered |
 |---|---|
 | `test_user_service.py` | user |
-| `test_feed_service.py` | feed |
+| `test_feed_service.py` | feed (main feed, search) |
+| `test_feed_inner_circle_and_friends_events.py` | feed (`/inner-circle`, `/friend-circle`) |
 | `test_newsletter_service.py` | newsletter snapshot API |
 | `test_event_service.py` | event |
 | `test_chat_service.py` | chat |
@@ -91,6 +92,49 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
 
 `aws_mocks` now also creates the `Newsletters` table and standardizes the Events GSI name to `CreatedByTimeIndex` (`created_by` hash key, `start_time` range key) so the newsletter snapshot and event tests use the same schema the services expect.
+
+---
+
+#### Feed inner-circle and friend-circle tests (`test_feed_inner_circle_and_friends_events.py`)
+
+`test_feed_inner_circle_and_friends_events.py` tests three endpoint groups on the `feed` service (port 3002) via an in-process `TestClient`.
+
+Run only these tests:
+
+```bash
+pytest test_feed_inner_circle_and_friends_events.py -v
+```
+
+**`dynamo.py` additions:** `social_graph_table` (`SOCIAL_GRAPH_TABLE` env var, default `SocialGraph`), `events_table` (`EVENTS_TABLE`, default `Events`), `daily_posts_table` (`DAILY_POSTS_TABLE`, default `DailyPosts`).
+
+**Behaviour contracts — `GET /feed/inner-circle?user_id=<id>`:**
+
+- Queries `SocialGraph` for friends with `status="FRIENDS"` AND `close=True`; PENDING or non-close relationships are excluded.
+- For each close friend, queries `DailyPosts` (`PK=USER#{friend_id}`, `SK begins_with POST#`); filters by `expires_at > now` (unix timestamp).
+- Selects the top 15 close friends by active post count; `inner_circle_friends` in the response is capped at 15.
+- Enriches each post with `sender_id`, `sender_name` (from `Users.username`), and `sender_picture_url`.
+- Returns `{"count": N, "total": N, "inner_circle_friends": N, "items": [...]}`.
+- No friends or no active posts → `count=0, items=[]`.
+- Missing `user_id` query parameter → HTTP 422.
+
+**Behaviour contracts — `GET /feed/inner-circle?user_id=<id>` (events section):**
+
+- Queries `SocialGraph` for friends with `status="FRIENDS"` AND `close=True`.
+- For each close friend queries the Events `CreatedByTimeIndex` GSI (`created_by=friend_id`, `start_time > now`), filtered to `visibility="CLOSE_CIRCLE"`.
+- Excludes events where `created_by == user_id` (own events).
+- Enriches each event with `creator_username` and `creator_picture_url`.
+- Returns the events list under the `"events"` key alongside the existing `"items"` (daily posts).
+- No close friends → `events=[]`.
+
+**Behaviour contracts — `GET /feed/friend-circle?user_id=<id>`:**
+
+- Queries `SocialGraph` for ALL accepted friends (`status="FRIENDS"`, any `close` value).
+- For each friend queries the Events `CreatedByTimeIndex` GSI (`created_by=friend_id`, `start_time > now`), filtered to `visibility="FRIEND_CIRCLE"`.
+- Excludes events where `created_by == user_id` (own events).
+- Enriches each event with `creator_username` and `creator_picture_url` from the Users table.
+- Returns `{"count": N, "items": [...]}` sorted by `start_time` ascending.
+- No friends, no upcoming events, or all filtered → `count=0, items=[]`.
+- Missing `user_id` query parameter → HTTP 422.
 
 ---
 

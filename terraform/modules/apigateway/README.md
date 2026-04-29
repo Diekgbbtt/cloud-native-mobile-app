@@ -113,6 +113,8 @@ All paths below are relative to `http://localhost:4566/rest`.
 | GET | `/user/search` | Cognito | `Authorization: Bearer <token>` | Query: any user profile attributes (`user_id`, `username`, `email`, `account_type`, etc.); optional `limit` | `http://host.docker.internal:3001/user/search` |
 | GET | `/feed/main` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3002/feed/main` |
 | GET | `/feed/search` | Cognito | `Authorization: Bearer <token>` | Query: `username` | `http://host.docker.internal:3002/feed/search` |
+| GET | `/feed/inner-circle` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3002/feed/inner-circle` |
+| GET | `/feed/friend-circle` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3002/feed/friend-circle` |
 | POST | `/feed/like` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "content_id": string, "user_id": string }` | `http://host.docker.internal:3002/feed/like` |
 | POST | `/feed/comment` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: `{ "content_id": string, "user_id": string, "text": string }` | `http://host.docker.internal:3002/feed/comment` |
 | GET | `/newsletter/latest` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3003/newsletter/latest` |
@@ -162,7 +164,11 @@ Primary key model across tables is `PK` + `SK` (both `S`).
 |---|---|---|---|
 | `user` | `Users` | register/get profile | `PK=USER#{user_id}`, `SK=PROFILE` |
 | `feed` | `Content` | main feed query | Query `PK=USER#{user_id}` |
-| `feed` | `Users` | search profile by username | `PK=USER#{username}`, `SK=PROFILE` |
+| `feed` | `Users` | search / enrich sender or creator | `PK=USER#{user_id}`, `SK=PROFILE` |
+| `feed` | `SocialGraph` | resolve friends and close friends | Query `PK=USER#{user_id}`, filter `status=FRIENDS` |
+| `feed` | `DailyPosts` | inner-circle active post query | Query `PK=USER#{friend_id}`, `SK begins_with POST#`, filter `expires_at > now` |
+| `feed` | `Events` | inner-circle events (CLOSE_CIRCLE from close friends) | `CreatedByTimeIndex` GSI: `created_by=friend_id`, filter `start_time > now AND visibility=CLOSE_CIRCLE`, close friends only |
+| `feed` | `Events` | friend-circle events (FRIEND_CIRCLE from all friends) | `CreatedByTimeIndex` GSI: `created_by=friend_id`, filter `start_time > now AND visibility=FRIEND_CIRCLE` |
 | `newsletter` | `Users` | read profile/timezone | `PK=USER#{user_id}`, `SK=PROFILE` |
 | `newsletter` | `SocialGraph` | read friendships | Query `PK=USER#{user_id}`, filter `status=FRIENDS` |
 | `newsletter` | `DailyPosts` | read friend posts | `PK=USER#{friend_id}`, `SK=POST#{post_id}` |

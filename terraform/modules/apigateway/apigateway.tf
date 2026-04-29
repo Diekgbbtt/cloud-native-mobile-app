@@ -52,6 +52,14 @@ locals {
           path    = "search"
           methods = ["GET"]
         }
+        inner-circle = {
+          path    = "inner-circle"
+          methods = ["GET"]
+        }
+        friend_circle = {
+          path    = "friend-circle"
+          methods = ["GET"]
+        }
       }
     }
     newsletter = {
@@ -184,6 +192,10 @@ locals {
           path    = "friends"
           methods = ["GET"]
         }
+        close_friendship = {
+          path    = "close-friendship"
+          methods = ["PATCH"]
+        }
         enriched_friends = {
           path    = "enriched-friends"
           methods = ["GET"]
@@ -221,8 +233,8 @@ locals {
           path    = "share"
           methods = ["POST"]
         }
-        feed = {
-          path    = "feed"
+        friends-post = {
+          path    = "friends-post"
           methods = ["GET"]
         }
         media_upload_url = {

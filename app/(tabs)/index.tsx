@@ -48,11 +48,14 @@ const API_BASE_URL = getApiBaseUrl();
 interface DeliveredPost {
     post_id: string;
     sender_id: string;
+    sender_name?: string;
+    sender_picture_url?: string;
     post: string;
     media_url?: string;
     media_type?: string;
     created_at: string;
-    delivered_at: string;
+    delivered_at?: string;
+    expires_at?: number;
 }
 
 interface FriendEvent {
@@ -99,8 +102,8 @@ export default function FeedPage() {
 
     const userId = user?.user_id;
 
-    const [posts, setPosts] = useState<DeliveredPost[]>([]);
-    const [innerCircleFriendIds, setInnerCircleFriendIds] = useState<Set<string>>(new Set());
+    const [innerCirclePosts, setInnerCirclePosts] = useState<DeliveredPost[]>([]);
+    const [friendsPosts, setFriendsPosts] = useState<DeliveredPost[]>([]);
     const [postsLoading, setPostsLoading] = useState(false);
     const [friendEvents, setFriendEvents] = useState<FriendEvent[]>([]);
     const [participatingIds, setParticipatingIds] = useState<Set<string>>(new Set());
@@ -115,11 +118,14 @@ export default function FeedPage() {
             return;
         }
         try {
-            const [innerCircleRes, feedRes, ownRes, pingRes, eventsRes, myEventsRes] = await Promise.all([
-                fetch(`${API_BASE_URL}/dailypost/inner-circle?user_id=${userId}`, {
+            const [innerCircleRes, eventsRes, friendsPostRes, ownRes, pingRes] = await Promise.all([
+                fetch(`${API_BASE_URL}/feed/inner-circle?user_id=${userId}`, {
                     headers: { Authorization: `Bearer ${user?.token}` },
                 }),
-                fetch(`${API_BASE_URL}/dailypost/feed?user_id=${userId}`, {
+                fetch(`${API_BASE_URL}/feed/friends-events?user_id=${userId}`, {
+                    headers: { Authorization: `Bearer ${user?.token}` },
+                }),
+                fetch(`${API_BASE_URL}/dailypost/friends-post?user_id=${userId}`, {
                     headers: { Authorization: `Bearer ${user?.token}` },
                 }),
                 fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, {
@@ -128,17 +134,26 @@ export default function FeedPage() {
                 fetch(`${API_BASE_URL}/event/daily-count?user_id=${userId}`, {
                     headers: { Authorization: `Bearer ${user?.token}` },
                 }),
-                fetch(`${API_BASE_URL}/event/friends-events?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                }),
-                fetch(`${API_BASE_URL}/event/my-events?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                }),
             ]);
 
             const innerCircleData = innerCircleRes.ok ? await innerCircleRes.json() : { items: [] };
-            const feedData = feedRes.ok ? await feedRes.json() : { items: [] };
-            const ownData = ownRes.ok ? await ownRes.json() : { items: [] };
+            const friendsPostData = friendsPostRes.ok ? await friendsPostRes.json() : { items: [] };
+
+            setInnerCirclePosts(innerCircleData.items ?? []);
+            setFriendsPosts(friendsPostData.items ?? []);
+
+            // 8:30 AM UTC window — determine if user has posted today
+            if (ownRes.ok) {
+                const ownData = await ownRes.json();
+                const now = new Date();
+                const windowStart = new Date(now);
+                windowStart.setUTCHours(8, 30, 0, 0);
+                if (now < windowStart) windowStart.setUTCDate(windowStart.getUTCDate() - 1);
+                const posted = (ownData.items ?? []).some(
+                    (p: any) => new Date(p.created_at) >= windowStart
+                );
+                setHasPostedToday(posted);
+            }
 
             if (pingRes.ok) {
                 const pingData = await pingRes.json();
@@ -146,13 +161,12 @@ export default function FeedPage() {
             }
 
             const friendItems: FriendEvent[] = eventsRes.ok ? ((await eventsRes.json()).items ?? []) : [];
-            const myItems: FriendEvent[] = myEventsRes.ok ? ((await myEventsRes.json()).items ?? []) : [];
             const sortEvents = (a: FriendEvent, b: FriendEvent) => {
                 if (a.event_type !== b.event_type)
                     return a.event_type === 'SPONTANEOUS' ? -1 : 1;
                 return new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
             };
-            const merged = [...myItems, ...friendItems].sort(sortEvents);
+            const merged = [...friendItems].sort(sortEvents);
 
             // Merge participating events from local store (within 24h window for LONG_PLAN)
             const storedParticipating = getParticipatingEvents(userId);
@@ -167,31 +181,6 @@ export default function FeedPage() {
                 .map(e => e as unknown as FriendEvent);
             setFriendEvents([...merged, ...extra].sort(sortEvents));
             setParticipatingIds(new Set(storedParticipating.map(e => e.event_id)));
-
-            // 8:30 AM UTC window logic
-            const now = new Date();
-            const windowStart = new Date(now);
-            windowStart.setUTCHours(8, 30, 0, 0);
-            if (now < windowStart) windowStart.setUTCDate(windowStart.getUTCDate() - 1);
-
-            const posted = (ownData.items ?? []).some(
-                (p: any) => new Date(p.created_at) >= windowStart
-            );
-            setHasPostedToday(posted);
-
-            const ownToday: DeliveredPost[] = (ownData.items ?? [])
-                .filter((p: any) => new Date(p.created_at) >= windowStart)
-                .map((p: any) => ({ ...p, sender_id: 'you', delivered_at: p.created_at }));
-
-            // Use full feed for display (inner-circle data is separated by endpoint)
-            const allPosts = [...ownToday, ...(feedData.items ?? [])];
-            setPosts(allPosts);
-
-            // Track inner circle friend IDs for UI purposes (from backend response)
-            const innerCircleIds = (innerCircleData.items ?? [])
-                .map((p: DeliveredPost) => p.sender_id)
-                .filter((id: string) => id !== 'you');
-            setInnerCircleFriendIds(new Set(innerCircleIds));
         } catch {
             // keep state as-is
         } finally {
@@ -214,10 +203,7 @@ export default function FeedPage() {
         setRefreshing(false);
     };
 
-    // Filter posts based on active view
-    const displayedPosts = activeView === 'inner-circle'
-        ? posts.filter(p => p.sender_id === 'you' || innerCircleFriendIds.has(p.sender_id))
-        : posts;
+    const displayedPosts = activeView === 'inner-circle' ? innerCirclePosts : friendsPosts;
 
     async function handleRsvp(eventId: string, response: 'ATTEND' | 'DECLINE') {
         if (!userId || !user?.token) return;
@@ -295,7 +281,6 @@ export default function FeedPage() {
                     <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.purple} />
                 }
             >
-                {/* Developer Trick: Long press the header to test locking/unlocking the newsletter! */}
                 <FeedHeader toggleTest={() => setHasPostedToday(!hasPostedToday)} />
 
                 {/* LOUD TYPOGRAPHIC HEADER - Inner Circle / Feed */}
@@ -515,7 +500,7 @@ export default function FeedPage() {
                             <Ionicons name="calendar-outline" size={36} color={COLORS.purple} style={{ marginBottom: 12 }} />
                             <Text style={styles.inlineLockTitle}>NO EVENTS YET</Text>
                             <Text style={[styles.inlineLockSubtitle, { marginBottom: 20 }]}>
-                                YOUR CIRCLE HASN'T CREATED ANY EVENTS.
+                                YOUR CIRCLE HAS NOT CREATED ANY EVENTS.
                             </Text>
                             <TouchableOpacity
                                 style={styles.inlineUnlockButton}
@@ -570,65 +555,40 @@ export default function FeedPage() {
                 ) : (
                     <PostLockOverlay isLocked={!hasPostedToday}>
                         {displayedPosts.length === 0 ? (
-                            innerSubView === 'posts' ? (
-                                <View style={styles.blockWrapper}>
-                                    <View
-                                        style={[styles.darkCard, { backgroundColor: COLORS.offWhite, opacity: 0.15 }]}
-                                        pointerEvents="none"
-                                    >
-                                        <View style={styles.postContent}>
-                                            <Text style={styles.newsletterCategory}>RECAP // MORNING DISPATCH</Text>
-                                            <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 28 }]}>
-                                                YOUR CIRCLE'S DAILY POSTS ARRIVE AT 8:30 AM.
-                                            </Text>
-                                        </View>
-                                    </View>
-                                    <View style={styles.inlineLockOverlay}>
-                                        <View style={styles.inlineLockBox}>
-                                            <Ionicons name="eye-off" size={36} color={COLORS.purple} style={{ marginBottom: 10 }} />
-                                            <Text style={styles.inlineLockTitle}>VISION / OBSCURED</Text>
-                                            <Text style={styles.inlineLockSubtitle}>
-                                                YOUR CIRCLE HASN'T POSTED YET TODAY.
-                                            </Text>
-                                        </View>
-                                    </View>
+                            <View style={styles.blockWrapper}>
+                                <View style={[styles.darkCard, { padding: 24 }]}>
+                                    <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
+                                    <Text style={[styles.headlineText, { fontSize: 20 }]}>NO DISPATCHES YET TODAY.</Text>
+                                    <Text style={styles.articleBody}>Your inner circle has not posted yet.</Text>
                                 </View>
-                            ) : (
-                                <View style={styles.blockWrapper}>
-                                    <View style={[styles.darkCard, { padding: 24 }]}>
-                                        <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
-                                        <Text style={[styles.headlineText, { fontSize: 20 }]}>NO DISPATCHES YET TODAY.</Text>
-                                        <Text style={styles.articleBody}>Your inner circle hasn't posted yet.</Text>
-                                    </View>
-                                </View>
-                            )
+                            </View>
                         ) : (
-                            displayedPosts.map((item) => (
-                                <View key={item.post_id} style={styles.blockWrapper}>
-                                    <View style={[styles.darkCard, { backgroundColor: COLORS.offWhite }]}>
-                                        {item.media_url && (
-                                            <Image source={{ uri: item.media_url }} style={styles.postImage} />
-                                        )}
-                                        <View style={styles.postContent}>
-                                            <Text style={styles.newsletterCategory}>
-                                                DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : item.sender_id.toUpperCase()}
+                        displayedPosts.map((item) => (
+                            <View key={item.post_id} style={styles.blockWrapper}>
+                                <View style={[styles.darkCard, { backgroundColor: COLORS.offWhite }]}>
+                                    {item.media_url && (
+                                        <Image source={{ uri: item.media_url }} style={styles.postImage} />
+                                    )}
+                                    <View style={styles.postContent}>
+                                        <Text style={styles.newsletterCategory}>
+                                            DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : item.sender_id.toUpperCase()}
+                                        </Text>
+                                        <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
+                                            {item.post.toUpperCase()}
+                                        </Text>
+                                        <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
+                                            <Text style={[styles.authorName, { color: COLORS.black }]}>
+                                                DELIVERED //{' '}
+                                                {new Date(item.delivered_at ?? item.created_at).toLocaleDateString('en-US', {
+                                                    month: 'short', day: 'numeric', timeZone: 'UTC',
+                                                }).toUpperCase()}
                                             </Text>
-                                            <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
-                                                {item.post.toUpperCase()}
-                                            </Text>
-                                            <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
-                                                <Text style={[styles.authorName, { color: COLORS.black }]}>
-                                                    DELIVERED //{' '}
-                                                    {new Date(item.delivered_at).toLocaleDateString('en-US', {
-                                                        month: 'short', day: 'numeric', timeZone: 'UTC',
-                                                    }).toUpperCase()}
-                                                </Text>
-                                            </View>
                                         </View>
                                     </View>
                                 </View>
-                            ))
-                        )}
+                            </View>
+                        ))
+                    )}
                     </PostLockOverlay>
                 ))}
 

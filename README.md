@@ -138,7 +138,7 @@ Each event has a visibility level chosen at creation:
 | Visibility | Who sees it |
 |---|---|
 | **FRIEND CIRCLE** | All of the creator's friends |
-| **CLOSE CIRCLE** | Only friends the creator has personally marked as close friends (feature not yet fully implemented — events are currently only visible to the creator) |
+| **CLOSE CIRCLE** | Only friends the creator has personally marked as close friends. These events are excluded from `GET /feed/friends-events` (general feed); only the inner-circle feed surfaces them. |
 | **GLOBAL BUBBLE** | All friends + featured on the Discovery tab for nearby users; restricted to Business and Influencer accounts |
 
 ### Feed tab structure

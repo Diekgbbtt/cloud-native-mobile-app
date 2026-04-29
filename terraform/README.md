@@ -65,7 +65,7 @@ Reusable infrastructure components live under `modules/`:
 | `apigateway/` | REST API Gateway, resources, methods, and integrations |
 | `cognito/` | User Pool, App Client, and API Gateway authorizer |
 | `media_storage/` | S3 buckets with CORS and public-read policies |
-| `microservices/` | Microservice infrastructure (ECS task + service per domain) |
+| `microservices/` | Microservice infrastructure (ECS task + service per domain). The `feed` ECS task now also receives `SOCIAL_GRAPH_TABLE`, `EVENTS_TABLE`, and `DAILY_POSTS_TABLE` env vars to support `/feed/inner-circle` and `/feed/friends-events` without service-to-service calls. |
 | `google_auth_lambda/` | Google OAuth token-exchange Lambda (`POST /auth/google`) and its API Gateway wiring |
 | `websocket_api/` | API Gateway v2 WebSocket API (`bubble-ws`) with `$connect`/`$disconnect`/`$default` routes and `ws_connect_handler` Lambda |
 | `notification_lambdas/` | 6 notification Lambdas, 2 SQS queues, 3 EventBridge rules, and 3 REST API routes (`/bff/load`, `/notification/list`, `/user/device-token`) |

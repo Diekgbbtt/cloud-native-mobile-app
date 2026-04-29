@@ -430,10 +430,9 @@ async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
     }
 
 
-@router.get("/feed")
-async def get_feed(user_id: str):
+@router.get("/friends-post")
+async def get_friends_posts(user_id: str):
     """
-    Pull-based feed: aggregates active (non-expired) daily posts from all friends.
     Only returns posts that haven't passed their 24-hour expiration timestamp.
     Enriches each post with the sender's name and profile picture from the user service.
     Returns up to 50 posts sorted newest first.
@@ -504,107 +503,6 @@ async def get_feed(user_id: str):
     all_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     capped = all_posts[:50]
     return {"count": len(capped), "total": len(all_posts), "items": capped}
-
-
-@router.get("/inner-circle")
-async def get_inner_circle(user_id: str):
-    """
-    Inner Circle feed: aggregates active (non-expired) daily posts from the top 15 most-active friends.
-    Friends are ranked by post frequency (most recent posts first).
-    Only shows posts within their 24-hour expiration window.
-    
-    Algorithm:
-    1. Fetch all friends from social service
-    2. Query each friend's active posts
-    3. Count posts per friend
-    4. Select top 15 friends by post count
-    5. Return all posts from those 15 friends, sorted newest first
-    """
-    # 1. Resolve friends via social service
-    friend_ids: list[str] = []
-    try:
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(
-                f"{social_service_url}/social/friends",
-                params={"user_id": user_id},
-                timeout=5.0,
-            )
-            if resp.status_code == 200:
-                friend_ids = [f["friend_id"] for f in resp.json().get("friends", [])]
-    except Exception:
-        pass
-
-    if not friend_ids:
-        return {"count": 0, "total": 0, "items": []}
-
-    # 2. Fetch user profiles concurrently for enrichment
-    profiles: dict[str, dict] = {}
-    try:
-        async with httpx.AsyncClient() as client:
-            responses = await asyncio.gather(
-                *[
-                    client.get(
-                        f"{user_service_url}/user/profile",
-                        params={"user_id": fid},
-                        timeout=5.0,
-                    )
-                    for fid in friend_ids
-                ],
-                return_exceptions=True,
-            )
-        for fid, r in zip(friend_ids, responses):
-            if isinstance(r, Exception):
-                continue
-            if r.status_code == 200:
-                data = r.json()
-                profiles[fid] = {
-                    "sender_name": data.get("username") or data.get("first_name") or fid,
-                    "sender_picture_url": data.get("profile_picture_url"),
-                }
-    except Exception:
-        pass
-
-    # 3. Query each friend's active posts and count them
-    friend_post_count: dict[str, list[dict]] = {}
-    
-    for fid in friend_ids:
-        try:
-            response = daily_posts_table.query(
-                KeyConditionExpression=Key("PK").eq(f"USER#{fid}") & Key("SK").begins_with("POST#")
-            )
-            posts = response.get("Items", [])
-            active_posts = filter_active_posts(posts)
-            if active_posts:
-                friend_post_count[fid] = active_posts
-        except Exception:
-            pass
-
-    # 4. Select top 15 friends by post count
-    top_15_friends = sorted(
-        friend_post_count.keys(),
-        key=lambda fid: len(friend_post_count[fid]),
-        reverse=True
-    )[:15]
-
-    # 5. Collect all posts from top 15, enrich with profile data
-    all_posts: list[dict] = []
-    for fid in top_15_friends:
-        for item in friend_post_count[fid]:
-            profile = profiles.get(fid, {})
-            item["sender_id"] = fid
-            item["sender_name"] = profile.get("sender_name", fid)
-            item["sender_picture_url"] = profile.get("sender_picture_url")
-            all_posts.append(item)
-
-    # 6. Sort newest first
-    all_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-    
-    return {
-        "count": len(all_posts),
-        "total": len(all_posts),
-        "inner_circle_friends": len(top_15_friends),
-        "items": all_posts
-    }
 
 
 @router.post("/cleanup")

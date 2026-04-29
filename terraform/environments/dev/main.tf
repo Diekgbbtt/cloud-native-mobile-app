@@ -384,6 +384,9 @@ module "microservice_feed" {
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     USERS_TABLE           = "Users"
     CONTENT_TABLE         = "Content"
+    SOCIAL_GRAPH_TABLE    = "SocialGraph"
+    EVENTS_TABLE          = "Events"
+    DAILY_POSTS_TABLE     = "DailyPosts"
     DAILYPOST_SERVICE_URL = "http://host.docker.internal:${local.microservices.dailypost.port}"
   }
 }
