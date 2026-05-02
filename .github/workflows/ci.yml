@@ -47,8 +47,6 @@ jobs:
             --coverage \
             --coverageThreshold='{"global":{"lines":90,"functions":90,"branches":90}}' \
             --ci \
-            --reporters=default \
-            --reporters=jest-junit
         env:
           CI: true
 

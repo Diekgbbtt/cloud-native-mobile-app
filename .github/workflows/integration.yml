@@ -137,14 +137,13 @@ jobs:
 
       - name: Run integration test suite
         run: |
-
-        cd microservices/test
-        pytest -v \
-          --cov=.. \
-          --cov-fail-under=90 \
-          --cov-report=xml:coverage.xml \
-          --junitxml=integration-report.xml \
-          --tb=short
+          cd microservices/test
+          pytest -v \
+            --cov=.. \
+            --cov-fail-under=90 \
+            --cov-report=xml:coverage.xml \
+            --junitxml=integration-report.xml \
+            --tb=short
           # cd microservices/test #Comment out for the time being, until e2e tests are implemented.
           # pytest -v \
           #   --junitxml=integration-report.xml \
