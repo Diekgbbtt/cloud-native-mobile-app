@@ -74,6 +74,7 @@ interface MyEventItem {
     location_lon?: number;
     start_time: string;
     event_type: 'SPONTANEOUS' | 'LONG_PLAN' | string;
+    visibility?: 'CLOSE_CIRCLE' | 'FRIEND_CIRCLE' | 'GLOBAL_BUBBLE' | string;
     created_at: string;
     participant_limit?: number;
     deleted_by_creator?: boolean;
@@ -141,9 +142,9 @@ export default function ProfileScreen() {
     const [myEvents, setMyEvents] = useState<MyEventItem[]>([]);
     const [participatingEvents, setParticipatingEvents] = useState<MyEventItem[]>([]);
     const [myEventsMode, setMyEventsMode] = useState<'created' | 'participating'>('created');
-    const [myEventsView, setMyEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
+    const [myEventsVisibility, setMyEventsVisibility] = useState<'CLOSE_CIRCLE' | 'FRIEND_CIRCLE' | 'GLOBAL_BUBBLE'>('FRIEND_CIRCLE');
     const [participatingEventsView, setParticipatingEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
-    const [friendsView, setFriendsView] = useState<'friends' | 'requests'>('friends');
+    const [friendsView, setFriendsView] = useState<'friends' | 'inner' | 'requests'>('friends');
     const [selectedEventForDetail, setSelectedEventForDetail] = useState<EventData | null>(null);
 
     const [loading, setLoading] = useState(false);
@@ -177,9 +178,12 @@ export default function ProfileScreen() {
         ...Array.from(deletedMap.values()),
         ...myEvents.filter((ev) => !deletedMap.has(ev.event_id)),
     ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    const filteredMyEvents = mergedCreatedEvents.filter((ev) => ev.event_type === myEventsView);
+    const filteredMyEvents = mergedCreatedEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === myEventsVisibility);
     const filteredParticipatingEvents = participatingEvents.filter((ev) => ev.event_type === participatingEventsView);
     const displayedMyEvents = myEventsMode === 'created' ? filteredMyEvents : filteredParticipatingEvents;
+    const regularFriends = friends.filter((friend) => !friend.close);
+    const innerFriends = friends.filter((friend) => !!friend.close);
+    const displayedFriends = friendsView === 'inner' ? innerFriends : regularFriends;
 
     useFocusEffect(
         React.useCallback(() => {
@@ -284,6 +288,44 @@ export default function ProfileScreen() {
             ));
             Alert.alert('Error', e.message?.includes('422') ? 'Inner circle is full (max 25)' : 'Failed to update');
         }
+    }
+
+    async function handleRemoveFriend(friendId: string) {
+        if (!user?.user_id || !user?.token) return;
+
+        Alert.alert(
+            'Remove friend?',
+            'This will remove them from your friends list.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Remove',
+                    style: 'destructive',
+                    onPress: async () => {
+                        const previousFriends = friends;
+                        setFriends(prev => prev.filter((f) => f.user_id !== friendId));
+
+                        try {
+                            await authenticatedFetch(
+                                '/social/friendship',
+                                user.token,
+                                {
+                                    method: 'DELETE',
+                                    body: JSON.stringify({
+                                        user_id: user.user_id,
+                                        friend_id: friendId,
+                                    }),
+                                }
+                            );
+                            showToast('Friend removed', 'success');
+                        } catch {
+                            setFriends(previousFriends);
+                            showToast('Failed to remove friend', 'error');
+                        }
+                    },
+                },
+            ]
+        );
     }
 
     async function fetchMyEvents() {
@@ -710,7 +752,8 @@ export default function ProfileScreen() {
                         {/* FRIENDS/REQUESTS SUB-TABS */}
                         <View style={{ flexDirection: 'row', gap: 10, marginBottom: 20, justifyContent: 'center' }}>
                             {([
-                                { key: 'friends', label: `FRIENDS (${friends.length})` },
+                                { key: 'friends', label: `FRIENDS (${regularFriends.length})` },
+                                { key: 'inner', label: `INNER FRIENDS (${innerFriends.length})` },
                                 { key: 'requests', label: `REQUESTS${friendRequests.length > 0 ? ` (${friendRequests.length})` : ''}` },
                             ] as const).map(({ key, label }) => {
                                 const active = friendsView === key;
@@ -737,16 +780,20 @@ export default function ProfileScreen() {
                         </View>
 
                         {/* FRIENDS LIST */}
-                        {friendsView === 'friends' && (
+                        {(friendsView === 'friends' || friendsView === 'inner') && (
                             <>
-                                {friends.length === 0 ? (
+                                {displayedFriends.length === 0 ? (
                                     <View style={{ alignItems: 'center', paddingVertical: 40 }}>
                                         <Ionicons name="people-outline" size={32} color={COLORS.lightText} />
-                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>NO FRIENDS YET</Text>
-                                        <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4, textAlign: 'center' }}>CONNECT WITH THE BUBBLE COMMUNITY</Text>
+                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>
+                                            {friendsView === 'inner' ? 'NO INNER FRIENDS YET' : 'NO FRIENDS YET'}
+                                        </Text>
+                                        <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4, textAlign: 'center' }}>
+                                            {friendsView === 'inner' ? 'ADD PEOPLE FROM FRIENDS INTO INNER FRIENDS' : 'CONNECT WITH THE BUBBLE COMMUNITY'}
+                                        </Text>
                                     </View>
                                 ) : (
-                                    friends.map((friend) => (
+                                    displayedFriends.map((friend) => (
                                         <View
                                             key={friend.user_id}
                                             style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.cardDark, borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: friend.close ? COLORS.purple : COLORS.borderColor }}
@@ -769,14 +816,27 @@ export default function ProfileScreen() {
                                                     @{friend.username}
                                                 </Text>
                                             </TouchableOpacity>
-                                            <TouchableOpacity
-                                                onPress={() => toggleInnerCircle(friend.user_id, !!friend.close)}
-                                                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: friend.close ? COLORS.purple : 'transparent', borderWidth: 1, borderColor: COLORS.purple, marginLeft: 8 }}
-                                            >
-                                                <Text style={{ color: friend.close ? COLORS.white : COLORS.purple, fontSize: 10, fontWeight: '900' }}>
-                                                    {friend.close ? 'INNER ✓' : '+ INNER'}
-                                                </Text>
-                                            </TouchableOpacity>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 8 }}>
+                                                <TouchableOpacity
+                                                    onPress={() => toggleInnerCircle(friend.user_id, !!friend.close)}
+                                                    style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: friend.close ? COLORS.purple : 'transparent', borderWidth: 1, borderColor: COLORS.purple }}
+                                                >
+                                                    <Text style={{ color: friend.close ? COLORS.white : COLORS.purple, fontSize: 10, fontWeight: '900' }}>
+                                                        {friend.close ? 'REMOVE' : '+ INNER'}
+                                                    </Text>
+                                                </TouchableOpacity>
+
+                                                {friendsView === 'friends' && (
+                                                    <TouchableOpacity
+                                                        onPress={() => handleRemoveFriend(friend.user_id)}
+                                                        style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: 'transparent', borderWidth: 1, borderColor: COLORS.red }}
+                                                    >
+                                                        <Text style={{ color: COLORS.red, fontSize: 10, fontWeight: '900' }}>
+                                                            REMOVE
+                                                        </Text>
+                                                    </TouchableOpacity>
+                                                )}
+                                            </View>
                                         </View>
                                     ))
                                 )}
@@ -866,16 +926,21 @@ export default function ProfileScreen() {
                         </View>
 
                         {myEventsMode === 'created' && (
-                            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 20, justifyContent: 'center' }}>
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={{ gap: 10, marginBottom: 20, paddingHorizontal: 4 }}
+                            >
                                 {([
-                                    { key: 'SPONTANEOUS', label: `SPONTANEOUS (${myEvents.filter((ev) => ev.event_type === 'SPONTANEOUS').length})` },
-                                    { key: 'LONG_PLAN', label: `LONG PLAN (${myEvents.filter((ev) => ev.event_type === 'LONG_PLAN').length})` },
+                                    { key: 'CLOSE_CIRCLE', label: `CLOSE CIRCLE (${myEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === 'CLOSE_CIRCLE').length})` },
+                                    { key: 'FRIEND_CIRCLE', label: `FRIEND CIRCLE (${myEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === 'FRIEND_CIRCLE').length})` },
+                                    { key: 'GLOBAL_BUBBLE', label: `GLOBAL BUBBLE (${myEvents.filter((ev) => ev.visibility === 'GLOBAL_BUBBLE').length})` },
                                 ] as const).map(({ key, label }) => {
-                                    const active = myEventsView === key;
+                                    const active = myEventsVisibility === key;
                                     return (
                                         <TouchableOpacity
                                             key={key}
-                                            onPress={() => setMyEventsView(key)}
+                                            onPress={() => setMyEventsVisibility(key)}
                                             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                             style={{
                                                 backgroundColor: active ? COLORS.purple : '#1C1C1C',
@@ -892,7 +957,7 @@ export default function ProfileScreen() {
                                         </TouchableOpacity>
                                     );
                                 })}
-                            </View>
+                            </ScrollView>
                         )}
 
                         {myEventsMode === 'participating' && (
@@ -932,12 +997,12 @@ export default function ProfileScreen() {
                                 <Ionicons name="calendar-outline" size={32} color={COLORS.lightText} />
                                 <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>
                                     {myEventsMode === 'created'
-                                        ? `NO ${myEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENTS`
+                                        ? `NO ${myEventsVisibility === 'CLOSE_CIRCLE' ? 'CLOSE CIRCLE' : myEventsVisibility === 'FRIEND_CIRCLE' ? 'FRIEND CIRCLE' : 'GLOBAL BUBBLE'} EVENTS`
                                         : `NO ${participatingEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} PARTICIPATING EVENTS`}
                                 </Text>
                                 <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4 }}>
                                     {myEventsMode === 'created'
-                                        ? `CREATE A ${myEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENT`
+                                        ? `CREATE A ${myEventsVisibility === 'CLOSE_CIRCLE' ? 'CLOSE CIRCLE' : myEventsVisibility === 'FRIEND_CIRCLE' ? 'FRIEND CIRCLE' : 'GLOBAL BUBBLE'} EVENT`
                                         : `ATTEND A ${participatingEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENT TO SEE IT HERE`}
                                 </Text>
                             </View>
@@ -1046,7 +1111,24 @@ export default function ProfileScreen() {
                     setSelectedEventForDetail(null);
                     router.push(`/user/${uid}`);
                 }}
-                onEventUpdated={(updated) => setSelectedEventForDetail(updated)}
+                onEventUpdated={(updated) => {
+                    setSelectedEventForDetail(updated);
+                    setMyEvents(prev => prev.map(e =>
+                        e.event_id === updated.event_id
+                            ? {
+                                ...e,
+                                title: updated.title,
+                                description: updated.description,
+                                place: updated.place,
+                                location_lat: updated.location_lat,
+                                location_lon: updated.location_lon,
+                                start_time: updated.start_time,
+                                participant_limit: updated.participant_limit,
+                                visibility: updated.visibility,
+                            }
+                            : e
+                    ));
+                }}
             />
         </SafeAreaView>
     );

@@ -25,7 +25,7 @@ const COLORS = {
 };
 
 const API_BASE_URL = getApiBaseUrl();
-const MAX_EVENTS_PER_DAY = 5;
+const DEFAULT_MAX_EVENTS = 5;
 const MAX_TITLE_CHARS = 50;
 const MAX_DESC_WORDS = 50;
 const MIN_PARTICIPANT_LIMIT = 1;
@@ -96,7 +96,8 @@ export default function CreateEventScreen() {
     const [accountType, setAccountType] = useState<string | null>(null);
     const [accountTypeLoading, setAccountTypeLoading] = useState(true);
 
-    const pingRemaining = dailyUsed === null ? null : Math.max(0, MAX_EVENTS_PER_DAY - dailyUsed);
+    const maxEvents = accountType === 'BUSINESS' || accountType === 'INFLUENCER' ? 10 : DEFAULT_MAX_EVENTS;
+    const pingRemaining = dailyUsed === null ? null : Math.max(0, maxEvents - dailyUsed);
     const isLocked = pingRemaining === 0;
     
     // Check if user can post to Global Bubble
@@ -274,8 +275,8 @@ export default function CreateEventScreen() {
                                 <View style={[styles.quotaDot, { backgroundColor: dotColor(pingRemaining) }]} />
                                 <Text style={[styles.quotaText, isLocked && { color: COLORS.danger }]}>
                                     {isLocked
-                                        ? `DAILY LIMIT REACHED — ${MAX_EVENTS_PER_DAY}/${MAX_EVENTS_PER_DAY} EVENTS USED`
-                                        : `${displayPingRemaining} / ${MAX_EVENTS_PER_DAY} EVENTS REMAINING TODAY`}
+                                        ? `DAILY LIMIT REACHED — ${maxEvents}/${maxEvents} EVENTS USED`
+                                        : `${displayPingRemaining} / ${maxEvents} EVENTS REMAINING TODAY`}
                                 </Text>
                             </View>
                         )}
@@ -286,7 +287,7 @@ export default function CreateEventScreen() {
                                 <Ionicons name="lock-closed" size={36} color={COLORS.danger} style={{ marginBottom: 12 }} />
                                 <Text style={styles.lockedTitle}>LIMIT REACHED</Text>
                                 <Text style={styles.lockedSubtitle}>
-                                    YOU'VE USED ALL {MAX_EVENTS_PER_DAY} EVENT SLOTS FOR TODAY.{'\n'}
+                                    YOU'VE USED ALL {maxEvents} EVENT SLOTS FOR TODAY.{'\n'}
                                     RESETS AT 8:30 AM UTC.
                                 </Text>
                             </View>

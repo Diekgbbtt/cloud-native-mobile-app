@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Platform } from 'react-native';
-import * as Notifications from 'expo-notifications';
+import { Notifications, isNotificationsAvailable } from '@/app/utils/safeNotifications';
 import { useAuth } from '@/app/context/AuthContext';
 import { useWebSocket, WsMessage } from '@/app/hooks/useWebSocket';
 import { usePushNotifications } from '@/app/hooks/usePushNotifications';
@@ -53,9 +53,7 @@ function fixLocalhostUrl(url: string): string {
 }
 
 function extractNotificationData(
-  notification:
-    | Notifications.Notification
-    | Notifications.NotificationResponse,
+  notification: any,
 ): Notification | null {
   const data = 'notification' in notification
     ? notification.notification.request.content.data
@@ -147,7 +145,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   }, [user]);
 
   useEffect(() => {
-    if (!authToken) {
+    if (!authToken || !isNotificationsAvailable) {
       setLatestNotification(null);
       return;
     }
