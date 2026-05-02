@@ -9,3 +9,4 @@ python-dotenv==1.0.1
 joserfc>=1.6.3
 pygeohash==3.2.2
 python-ulid
+pytest-cov
