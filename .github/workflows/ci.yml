@@ -215,7 +215,7 @@ jobs:
               owner: context.repo.owner,
               repo: context.repo.repo,
               pull_number: context.payload.pull_request.number,
-              reviewers: ["stratidisgeorgios","andrernd","sohithvishnu","loktung1211","Diekgbbtt"]
+              reviewers: ["stratidisgeorgios","Diekgbbtt"]
             });
 
             // Also add a label so it's visible on the board
