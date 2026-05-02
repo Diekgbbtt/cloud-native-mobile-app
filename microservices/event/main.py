@@ -28,7 +28,8 @@ from dynamo import (
     events_notification_queue_url,
 )
 
-MAX_EVENTS_PER_DAY = 5
+DEFAULT_MAX_EVENTS_PER_DAY = 5
+PREMIUM_MAX_EVENTS_PER_DAY = 10
 LOCATION_STALE_HOURS = 24
 
 
@@ -117,6 +118,15 @@ class EventMediaUploadUrlRequest(BaseModel):
 # ---------------------------------------------------------
 
 router = APIRouter(prefix="/event")
+
+
+def _get_daily_event_limit(user_id: str) -> int:
+    user_profile_resp = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PROFILE"})
+    user_profile = user_profile_resp.get("Item") or {}
+    account_type = str(user_profile.get("account_type") or "NORMAL").upper()
+    if account_type in {"BUSINESS", "INFLUENCER"}:
+        return PREMIUM_MAX_EVENTS_PER_DAY
+    return DEFAULT_MAX_EVENTS_PER_DAY
 
 
 # ---------------------------------------------------------
@@ -248,10 +258,11 @@ def create_ping(req: PingCreateRequest):
 
     window_start = _get_window_start()
     used = _count_user_events_in_window(req.user_id, window_start)
-    if used >= MAX_EVENTS_PER_DAY:
+    max_events_per_day = _get_daily_event_limit(req.user_id)
+    if used >= max_events_per_day:
         raise HTTPException(
             status_code=429,
-            detail=f"Daily event limit reached ({MAX_EVENTS_PER_DAY}/day). Resets at 8:30 AM UTC."
+            detail=f"Daily event limit reached ({max_events_per_day}/day). Resets at 8:30 AM UTC."
         )
 
     event_id = str(uuid.uuid4())
@@ -349,10 +360,11 @@ def create_global_event(req: PingCreateRequest):
     # Step 3: Rate limiting — enforce 5 events per day
     window_start = _get_window_start()
     used = _count_user_events_in_window(req.user_id, window_start)
-    if used >= MAX_EVENTS_PER_DAY:
+    max_events_per_day = _get_daily_event_limit(req.user_id)
+    if used >= max_events_per_day:
         raise HTTPException(
             status_code=429,
-            detail=f"Daily event limit reached ({MAX_EVENTS_PER_DAY}/day). Resets at 8:30 AM UTC."
+            detail=f"Daily event limit reached ({max_events_per_day}/day). Resets at 8:30 AM UTC."
         )
 
     # Step 4: Create the event
@@ -808,10 +820,11 @@ def daily_event_count(user_id: str):
     """Returns events used today and remaining quota."""
     window_start = _get_window_start()
     used = _count_user_events_in_window(user_id, window_start)
+    max_events_per_day = _get_daily_event_limit(user_id)
     return {
         "used": used,
-        "remaining": max(0, MAX_EVENTS_PER_DAY - used),
-        "limit": MAX_EVENTS_PER_DAY,
+        "remaining": max(0, max_events_per_day - used),
+        "limit": max_events_per_day,
     }
 
 

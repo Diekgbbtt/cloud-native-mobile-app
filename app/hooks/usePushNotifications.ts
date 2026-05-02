@@ -2,49 +2,9 @@ import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { getApiBaseUrl } from '@/constants/apiUrl';
+import { Notifications, isNotificationsAvailable } from '@/app/utils/safeNotifications';
 
 const isExpoGo = Constants.appOwnership === 'expo';
-
-// ============================================================================
-// SAFE MODULE LOAD: Handle missing native module at app startup
-// ============================================================================
-let Notifications: any;
-let isNotificationsAvailable = false;
-
-try {
-  // Try to require the native module
-  // In Expo Go or when native binary hasn't been rebuilt, this throws
-  Notifications = require('expo-notifications');
-  isNotificationsAvailable = true;
-  console.debug('[usePushNotifications] ✓ expo-notifications native module loaded');
-} catch (error: any) {
-  console.warn(
-    '[usePushNotifications] expo-notifications native module not available.\n' +
-    'Reason: ' + error.message + '\n' +
-    'Solution: Native modules require a development build (npx expo run:ios/android).\n' +
-    '          For Expo Go, push notifications will be disabled.'
-  );
-  
-  // Provide safe fallback mocks so the rest of the app doesn't crash
-  Notifications = {
-    setNotificationHandler: () => {
-      console.debug('[usePushNotifications] setNotificationHandler (mock) - noop');
-    },
-    getPermissionsAsync: async () => {
-      console.debug('[usePushNotifications] getPermissionsAsync (mock) - returning undetermined');
-      return { status: 'undetermined' };
-    },
-    requestPermissionsAsync: async () => {
-      console.debug('[usePushNotifications] requestPermissionsAsync (mock) - returning undetermined');
-      return { status: 'undetermined' };
-    },
-    getExpoPushTokenAsync: async () => {
-      console.debug('[usePushNotifications] getExpoPushTokenAsync (mock) - returning mock token');
-      return { data: 'mock-token-native-unavailable' };
-    },
-  };
-  isNotificationsAvailable = false;
-}
 
 /**
  * Requests push notification permissions, obtains the Expo push token,

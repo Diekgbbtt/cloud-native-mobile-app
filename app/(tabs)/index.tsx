@@ -96,6 +96,7 @@ export default function FeedPage() {
     const [refreshing, setRefreshing] = useState(false);
     const [hasPostedToday, setHasPostedToday] = useState(false);
     const [pingRemaining, setPingRemaining] = useState<number | null>(null);
+    const [pingLimit, setPingLimit] = useState(5);
     const [activeView, setActiveView] = useState<'inner-circle' | 'feed'>('inner-circle');
     const [innerSubView, setInnerSubView] = useState<'all' | 'posts' | 'events'>('all');
     const [eventTypeFilter, setEventTypeFilter] = useState<'all' | 'spontaneous' | 'long_plan'>('all');
@@ -158,6 +159,7 @@ export default function FeedPage() {
             if (pingRes.ok) {
                 const pingData = await pingRes.json();
                 setPingRemaining(pingData.remaining ?? null);
+                setPingLimit(pingData.limit ?? 5);
             }
 
             const friendItems: FriendEvent[] = eventsRes.ok ? ((await eventsRes.json()).items ?? []) : [];
@@ -673,7 +675,7 @@ export default function FeedPage() {
                 >
                     <Ionicons name="flash" size={18} color={COLORS.background} />
                     <Text style={styles.deckButtonTextSolid}>
-                        {pingRemaining === null || pingRemaining === 5
+                        {pingRemaining === null || pingRemaining === pingLimit
                             ? 'PING'
                             : `PING (${pingRemaining})`}
                     </Text>

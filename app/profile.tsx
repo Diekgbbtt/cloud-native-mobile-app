@@ -1111,7 +1111,24 @@ export default function ProfileScreen() {
                     setSelectedEventForDetail(null);
                     router.push(`/user/${uid}`);
                 }}
-                onEventUpdated={(updated) => setSelectedEventForDetail(updated)}
+                onEventUpdated={(updated) => {
+                    setSelectedEventForDetail(updated);
+                    setMyEvents(prev => prev.map(e =>
+                        e.event_id === updated.event_id
+                            ? {
+                                ...e,
+                                title: updated.title,
+                                description: updated.description,
+                                place: updated.place,
+                                location_lat: updated.location_lat,
+                                location_lon: updated.location_lon,
+                                start_time: updated.start_time,
+                                participant_limit: updated.participant_limit,
+                                visibility: updated.visibility,
+                            }
+                            : e
+                    ));
+                }}
             />
         </SafeAreaView>
     );

@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@/app/utils/safeAsyncStorage';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 
 const NEWSLETTER_ID_KEY = '@bubble/newsletter_id';
