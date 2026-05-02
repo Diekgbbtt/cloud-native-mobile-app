@@ -86,21 +86,23 @@ function buildSuccessfulGoogleResponse(idToken = 'google-id-token-abc') {
  * PascalCase for Cognito token fields; snake_case for user profile fields.
  */
 function buildLambdaSuccessResponse(overrides: Record<string, unknown> = {}) {
+  const body = {
+    AccessToken: 'cognito-access-token',
+    IdToken: 'cognito-id-token',
+    RefreshToken: 'cognito-refresh-token',
+    ExpiresIn: 3600,
+    TokenType: 'Bearer',
+    user_id: 'user-123',
+    email: 'user@gmail.com',
+    first_name: 'Jane',
+    last_name: 'Doe',
+    profile_picture_url: 'https://example.com/avatar.png',
+    ...overrides,
+  };
   return {
     ok: true,
-    json: async () => ({
-      AccessToken: 'cognito-access-token',
-      IdToken: 'cognito-id-token',
-      RefreshToken: 'cognito-refresh-token',
-      ExpiresIn: 3600,
-      TokenType: 'Bearer',
-      user_id: 'user-123',
-      email: 'user@gmail.com',
-      first_name: 'Jane',
-      last_name: 'Doe',
-      profile_picture_url: 'https://example.com/avatar.png',
-      ...overrides,
-    }),
+    text: async () => JSON.stringify(body),
+    json: async () => body,
   };
 }
 
@@ -144,7 +146,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
 
     expect(mockHasPlayServices).toHaveBeenCalledTimes(1);
     expect(mockGoogleSignIn).toHaveBeenCalledTimes(1);
-    expect(returnValue).toEqual({ success: true });
+    expect(returnValue).toEqual({ success: true, is_new_user: false });
     expect(mockAlertAlert).not.toHaveBeenCalled();
   });
 
@@ -245,6 +247,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
     mockGoogleSignIn.mockResolvedValueOnce(buildSuccessfulGoogleResponse());
     (global.fetch as jest.Mock).mockResolvedValueOnce({
       ok: false,
+      text: async () => JSON.stringify({ error: 'Token validation failed' }),  
       json: async () => ({ error: 'Token validation failed' }),
     });
 
@@ -269,6 +272,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
     mockGoogleSignIn.mockResolvedValueOnce(buildSuccessfulGoogleResponse());
     (global.fetch as jest.Mock).mockResolvedValueOnce({
       ok: false,
+      text: async () => JSON.stringify({}), 
       json: async () => ({}),
     });
 
@@ -280,7 +284,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
 
     expect(mockAlertAlert).toHaveBeenCalledWith(
       'Google Sign-In Failed',
-      'Google sign-in failed',
+      'Google sign-in failed on the backend',
     );
   });
 
@@ -369,6 +373,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
       token: 'cognito-id-token',
       accessToken: 'cognito-access-token',
       refreshToken: 'cognito-refresh-token',
+      is_new_user: false,
     });
   });
 });

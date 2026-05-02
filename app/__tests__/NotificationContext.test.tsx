@@ -163,7 +163,7 @@ beforeEach(() => {
   mockResponseNotificationListener = null;
   mockGetLastNotificationResponseAsync.mockResolvedValue(null);
   global.fetch = jest.fn();
-  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'debug').mockImplementation(() => {});
   process.env.EXPO_PUBLIC_BFF_LOAD_URL = 'http://localhost:4566/bff/load';
 });
 
@@ -305,7 +305,7 @@ describe('NotificationContext / NotificationProvider', () => {
     await act(async () => {});
 
     expect(global.fetch).not.toHaveBeenCalled();
-    expect(console.warn).toHaveBeenCalledWith(
+    expect(console.debug).toHaveBeenCalledWith(
       '[NotificationContext] EXPO_PUBLIC_BFF_LOAD_URL is not set',
     );
   });
@@ -322,7 +322,7 @@ describe('NotificationContext / NotificationProvider', () => {
 
     await act(async () => {});
 
-    expect(console.warn).toHaveBeenCalledWith(
+    expect(console.debug).toHaveBeenCalledWith(
       '[NotificationContext] BFF load returned non-OK status:',
       403,
     );
@@ -342,10 +342,7 @@ describe('NotificationContext / NotificationProvider', () => {
 
     await act(async () => {});
 
-    expect(console.warn).toHaveBeenCalledWith(
-      '[NotificationContext] Failed to load BFF data:',
-      expect.any(Error),
-    );
+    expect(console.debug).toHaveBeenCalledWith('[NotificationContext] Failed to load BFF data');
     expect(result.current.notifications).toHaveLength(0);
   });
 

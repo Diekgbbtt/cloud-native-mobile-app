@@ -48,7 +48,7 @@ jest.mock('@/constants/apiUrl', () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   global.fetch = jest.fn();
-  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'debug').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
 
   // Default: permission already granted, token available
@@ -181,9 +181,9 @@ describe('usePushNotifications', () => {
 
     expect(global.fetch).not.toHaveBeenCalled();
     expect(result.current.expoPushToken).toBeNull();
-    expect(console.warn).toHaveBeenCalledWith(
+    expect(console.debug).toHaveBeenCalledWith(
       '[usePushNotifications] Could not get push token:',
-      expect.any(Error),
+      'No projectId found. Please use expo-modules to get a push token.',
     );
   });
 
@@ -213,9 +213,9 @@ describe('usePushNotifications', () => {
 
     // Token was still set before the POST (set before fetch call in implementation)
     expect(result.current.expoPushToken).toBe('ExponentPushToken[abc123]');
-    expect(console.warn).toHaveBeenCalledWith(
+    expect(console.debug).toHaveBeenCalledWith(
       '[usePushNotifications] Network error registering device token:',
-      expect.any(Error),
+      'Network request failed',
     );
   });
 
@@ -229,7 +229,7 @@ describe('usePushNotifications', () => {
 
     await act(async () => {});
 
-    expect(console.warn).toHaveBeenCalledWith(
+    expect(console.debug).toHaveBeenCalledWith(
       '[usePushNotifications] Device token registration failed:',
       500,
     );
