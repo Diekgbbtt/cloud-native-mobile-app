@@ -74,6 +74,7 @@ interface MyEventItem {
     location_lon?: number;
     start_time: string;
     event_type: 'SPONTANEOUS' | 'LONG_PLAN' | string;
+    visibility?: 'CLOSE_CIRCLE' | 'FRIEND_CIRCLE' | 'GLOBAL_BUBBLE' | string;
     created_at: string;
     participant_limit?: number;
     deleted_by_creator?: boolean;
@@ -141,7 +142,7 @@ export default function ProfileScreen() {
     const [myEvents, setMyEvents] = useState<MyEventItem[]>([]);
     const [participatingEvents, setParticipatingEvents] = useState<MyEventItem[]>([]);
     const [myEventsMode, setMyEventsMode] = useState<'created' | 'participating'>('created');
-    const [myEventsView, setMyEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
+    const [myEventsVisibility, setMyEventsVisibility] = useState<'CLOSE_CIRCLE' | 'FRIEND_CIRCLE' | 'GLOBAL_BUBBLE'>('FRIEND_CIRCLE');
     const [participatingEventsView, setParticipatingEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
     const [friendsView, setFriendsView] = useState<'friends' | 'inner' | 'requests'>('friends');
     const [selectedEventForDetail, setSelectedEventForDetail] = useState<EventData | null>(null);
@@ -177,7 +178,7 @@ export default function ProfileScreen() {
         ...Array.from(deletedMap.values()),
         ...myEvents.filter((ev) => !deletedMap.has(ev.event_id)),
     ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    const filteredMyEvents = mergedCreatedEvents.filter((ev) => ev.event_type === myEventsView);
+    const filteredMyEvents = mergedCreatedEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === myEventsVisibility);
     const filteredParticipatingEvents = participatingEvents.filter((ev) => ev.event_type === participatingEventsView);
     const displayedMyEvents = myEventsMode === 'created' ? filteredMyEvents : filteredParticipatingEvents;
     const regularFriends = friends.filter((friend) => !friend.close);
@@ -925,16 +926,21 @@ export default function ProfileScreen() {
                         </View>
 
                         {myEventsMode === 'created' && (
-                            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 20, justifyContent: 'center' }}>
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={{ gap: 10, marginBottom: 20, paddingHorizontal: 4 }}
+                            >
                                 {([
-                                    { key: 'SPONTANEOUS', label: `SPONTANEOUS (${myEvents.filter((ev) => ev.event_type === 'SPONTANEOUS').length})` },
-                                    { key: 'LONG_PLAN', label: `LONG PLAN (${myEvents.filter((ev) => ev.event_type === 'LONG_PLAN').length})` },
+                                    { key: 'CLOSE_CIRCLE', label: `CLOSE CIRCLE (${myEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === 'CLOSE_CIRCLE').length})` },
+                                    { key: 'FRIEND_CIRCLE', label: `FRIEND CIRCLE (${myEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === 'FRIEND_CIRCLE').length})` },
+                                    { key: 'GLOBAL_BUBBLE', label: `GLOBAL BUBBLE (${myEvents.filter((ev) => ev.visibility === 'GLOBAL_BUBBLE').length})` },
                                 ] as const).map(({ key, label }) => {
-                                    const active = myEventsView === key;
+                                    const active = myEventsVisibility === key;
                                     return (
                                         <TouchableOpacity
                                             key={key}
-                                            onPress={() => setMyEventsView(key)}
+                                            onPress={() => setMyEventsVisibility(key)}
                                             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                             style={{
                                                 backgroundColor: active ? COLORS.purple : '#1C1C1C',
@@ -951,7 +957,7 @@ export default function ProfileScreen() {
                                         </TouchableOpacity>
                                     );
                                 })}
-                            </View>
+                            </ScrollView>
                         )}
 
                         {myEventsMode === 'participating' && (
@@ -991,12 +997,12 @@ export default function ProfileScreen() {
                                 <Ionicons name="calendar-outline" size={32} color={COLORS.lightText} />
                                 <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>
                                     {myEventsMode === 'created'
-                                        ? `NO ${myEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENTS`
+                                        ? `NO ${myEventsVisibility === 'CLOSE_CIRCLE' ? 'CLOSE CIRCLE' : myEventsVisibility === 'FRIEND_CIRCLE' ? 'FRIEND CIRCLE' : 'GLOBAL BUBBLE'} EVENTS`
                                         : `NO ${participatingEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} PARTICIPATING EVENTS`}
                                 </Text>
                                 <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4 }}>
                                     {myEventsMode === 'created'
-                                        ? `CREATE A ${myEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENT`
+                                        ? `CREATE A ${myEventsVisibility === 'CLOSE_CIRCLE' ? 'CLOSE CIRCLE' : myEventsVisibility === 'FRIEND_CIRCLE' ? 'FRIEND CIRCLE' : 'GLOBAL BUBBLE'} EVENT`
                                         : `ATTEND A ${participatingEventsView === 'SPONTANEOUS' ? 'SPONTANEOUS' : 'LONG PLAN'} EVENT TO SEE IT HERE`}
                                 </Text>
                             </View>
