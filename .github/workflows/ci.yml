@@ -42,15 +42,10 @@ jobs:
         run: npm ci
 
       - name: Run Jest with coverage
-        run: |
-          npm test -- \
-            --coverage \
-            --coverageThreshold='{"global":{"lines":60,"functions":60,"branches":60}}' \ 
-            --ci \
-#set to 60 but it should be 90 in the future, we set it low for now to avoid blocking on coverage until we have more tests
-
+        run: npm test -- --coverage --coverageThreshold='{"global":{"lines":60,"functions":60,"branches":60}}' --ci
         env:
           CI: true
+        # Target: 90% coverage in future when tests are more comprehensive
 
       - name: Upload coverage report
         if: always()
@@ -77,19 +72,12 @@ jobs:
           cache-dependency-path: microservices/test/requirements.txt
 
       - name: Install dependencies
-        run: |
-          cd microservices/test
-          pip install -r requirements.txt
+        working-directory: microservices
+        run: pip install -r test/requirements.txt
 
       - name: Run pytest with coverage
-        run: |
-          cd microservices/test
-          pytest -v \
-            --cov=.. \
-            --cov-fail-under=90 \
-            --cov-report=xml:coverage.xml \
-            --cov-report=term-missing \
-            --junitxml=pytest-report.xml
+        working-directory: microservices
+        run: pytest test/ -v --cov=. --cov-fail-under=90 --cov-report=xml:coverage.xml --cov-report=term-missing --junitxml=pytest-report.xml
         env:
           AWS_ACCESS_KEY_ID: test
           AWS_SECRET_ACCESS_KEY: test
@@ -100,7 +88,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: backend-coverage
-          path: microservices/test/coverage.xml
+          path: microservices/coverage.xml
           retention-days: 7
 
   # ── 3. SAST — Static Application Security Testing ──────────────
