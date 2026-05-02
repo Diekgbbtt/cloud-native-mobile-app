@@ -143,7 +143,7 @@ export default function ProfileScreen() {
     const [myEventsMode, setMyEventsMode] = useState<'created' | 'participating'>('created');
     const [myEventsView, setMyEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
     const [participatingEventsView, setParticipatingEventsView] = useState<'SPONTANEOUS' | 'LONG_PLAN'>('SPONTANEOUS');
-    const [friendsView, setFriendsView] = useState<'friends' | 'requests'>('friends');
+    const [friendsView, setFriendsView] = useState<'friends' | 'inner' | 'requests'>('friends');
     const [selectedEventForDetail, setSelectedEventForDetail] = useState<EventData | null>(null);
 
     const [loading, setLoading] = useState(false);
@@ -180,6 +180,9 @@ export default function ProfileScreen() {
     const filteredMyEvents = mergedCreatedEvents.filter((ev) => ev.event_type === myEventsView);
     const filteredParticipatingEvents = participatingEvents.filter((ev) => ev.event_type === participatingEventsView);
     const displayedMyEvents = myEventsMode === 'created' ? filteredMyEvents : filteredParticipatingEvents;
+    const regularFriends = friends.filter((friend) => !friend.close);
+    const innerFriends = friends.filter((friend) => !!friend.close);
+    const displayedFriends = friendsView === 'inner' ? innerFriends : regularFriends;
 
     useFocusEffect(
         React.useCallback(() => {
@@ -284,6 +287,44 @@ export default function ProfileScreen() {
             ));
             Alert.alert('Error', e.message?.includes('422') ? 'Inner circle is full (max 25)' : 'Failed to update');
         }
+    }
+
+    async function handleRemoveFriend(friendId: string) {
+        if (!user?.user_id || !user?.token) return;
+
+        Alert.alert(
+            'Remove friend?',
+            'This will remove them from your friends list.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Remove',
+                    style: 'destructive',
+                    onPress: async () => {
+                        const previousFriends = friends;
+                        setFriends(prev => prev.filter((f) => f.user_id !== friendId));
+
+                        try {
+                            await authenticatedFetch(
+                                '/social/friendship',
+                                user.token,
+                                {
+                                    method: 'DELETE',
+                                    body: JSON.stringify({
+                                        user_id: user.user_id,
+                                        friend_id: friendId,
+                                    }),
+                                }
+                            );
+                            showToast('Friend removed', 'success');
+                        } catch {
+                            setFriends(previousFriends);
+                            showToast('Failed to remove friend', 'error');
+                        }
+                    },
+                },
+            ]
+        );
     }
 
     async function fetchMyEvents() {
@@ -710,7 +751,8 @@ export default function ProfileScreen() {
                         {/* FRIENDS/REQUESTS SUB-TABS */}
                         <View style={{ flexDirection: 'row', gap: 10, marginBottom: 20, justifyContent: 'center' }}>
                             {([
-                                { key: 'friends', label: `FRIENDS (${friends.length})` },
+                                { key: 'friends', label: `FRIENDS (${regularFriends.length})` },
+                                { key: 'inner', label: `INNER FRIENDS (${innerFriends.length})` },
                                 { key: 'requests', label: `REQUESTS${friendRequests.length > 0 ? ` (${friendRequests.length})` : ''}` },
                             ] as const).map(({ key, label }) => {
                                 const active = friendsView === key;
@@ -737,16 +779,20 @@ export default function ProfileScreen() {
                         </View>
 
                         {/* FRIENDS LIST */}
-                        {friendsView === 'friends' && (
+                        {(friendsView === 'friends' || friendsView === 'inner') && (
                             <>
-                                {friends.length === 0 ? (
+                                {displayedFriends.length === 0 ? (
                                     <View style={{ alignItems: 'center', paddingVertical: 40 }}>
                                         <Ionicons name="people-outline" size={32} color={COLORS.lightText} />
-                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>NO FRIENDS YET</Text>
-                                        <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4, textAlign: 'center' }}>CONNECT WITH THE BUBBLE COMMUNITY</Text>
+                                        <Text style={{ color: COLORS.white, fontSize: 14, fontWeight: '900', marginTop: 12 }}>
+                                            {friendsView === 'inner' ? 'NO INNER FRIENDS YET' : 'NO FRIENDS YET'}
+                                        </Text>
+                                        <Text style={{ color: COLORS.lightText, fontSize: 11, fontWeight: '800', marginTop: 4, textAlign: 'center' }}>
+                                            {friendsView === 'inner' ? 'ADD PEOPLE FROM FRIENDS INTO INNER FRIENDS' : 'CONNECT WITH THE BUBBLE COMMUNITY'}
+                                        </Text>
                                     </View>
                                 ) : (
-                                    friends.map((friend) => (
+                                    displayedFriends.map((friend) => (
                                         <View
                                             key={friend.user_id}
                                             style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.cardDark, borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: friend.close ? COLORS.purple : COLORS.borderColor }}
@@ -769,14 +815,27 @@ export default function ProfileScreen() {
                                                     @{friend.username}
                                                 </Text>
                                             </TouchableOpacity>
-                                            <TouchableOpacity
-                                                onPress={() => toggleInnerCircle(friend.user_id, !!friend.close)}
-                                                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: friend.close ? COLORS.purple : 'transparent', borderWidth: 1, borderColor: COLORS.purple, marginLeft: 8 }}
-                                            >
-                                                <Text style={{ color: friend.close ? COLORS.white : COLORS.purple, fontSize: 10, fontWeight: '900' }}>
-                                                    {friend.close ? 'INNER ✓' : '+ INNER'}
-                                                </Text>
-                                            </TouchableOpacity>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 8 }}>
+                                                <TouchableOpacity
+                                                    onPress={() => toggleInnerCircle(friend.user_id, !!friend.close)}
+                                                    style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: friend.close ? COLORS.purple : 'transparent', borderWidth: 1, borderColor: COLORS.purple }}
+                                                >
+                                                    <Text style={{ color: friend.close ? COLORS.white : COLORS.purple, fontSize: 10, fontWeight: '900' }}>
+                                                        {friend.close ? 'REMOVE' : '+ INNER'}
+                                                    </Text>
+                                                </TouchableOpacity>
+
+                                                {friendsView === 'friends' && (
+                                                    <TouchableOpacity
+                                                        onPress={() => handleRemoveFriend(friend.user_id)}
+                                                        style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: 'transparent', borderWidth: 1, borderColor: COLORS.red }}
+                                                    >
+                                                        <Text style={{ color: COLORS.red, fontSize: 10, fontWeight: '900' }}>
+                                                            REMOVE
+                                                        </Text>
+                                                    </TouchableOpacity>
+                                                )}
+                                            </View>
                                         </View>
                                     ))
                                 )}
