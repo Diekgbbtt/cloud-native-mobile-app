@@ -52,12 +52,12 @@ export function useWebSocket(wsUrl: string | null, sessionToken: string | null) 
         const parsed: WsMessage = JSON.parse(event.data as string);
         setLatestMessage(parsed);
       } catch {
-        console.debug('[useWebSocket] Received non-JSON message');
+        console.warn('[useWebSocket] Received non-JSON message:', event.data);
       }
     };
 
     socket.onerror = (event) => {
-      console.debug('[useWebSocket] WebSocket error');
+      console.warn('[useWebSocket] WebSocket error:', event);
     };
 
     socket.onclose = () => {
