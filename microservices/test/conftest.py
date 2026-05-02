@@ -11,6 +11,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
 # ---------------------------------------------------------------------------
 # Environment – must be set BEFORE any service module is imported

@@ -124,8 +124,16 @@ class TestChatHistory:
 
 # Additional tests migrated from test_chat_main_extra.py
 def test_normalize_user_pair_helpers():
-    from microservices.chat import main as chat_main
-
+    #from microservices.chat import main as chat_main
+    import importlib, sys, os
+    _chat_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'chat'))
+    if _chat_path not in sys.path:
+        sys.path.insert(0, _chat_path)
+    for _mod in list(sys.modules):
+        if _mod in ('main', 'dynamo'):
+            del sys.modules[_mod]
+    import importlib
+    chat_main = importlib.import_module('main')
     a, b = chat_main._normalize_user_pair("z", "a")
     assert (a, b) == ("a", "z")
 
@@ -134,8 +142,16 @@ def test_get_direct_chat_id_and_create_direct():
     import boto3
     import uuid
     from datetime import datetime, timezone
-    from microservices.chat import main as chat_main
-
+    #from microservices.chat import main as chat_main
+    import importlib, sys, os
+    _chat_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'chat'))
+    if _chat_path not in sys.path:
+        sys.path.insert(0, _chat_path)
+    for _mod in list(sys.modules):
+        if _mod in ('main', 'dynamo'):
+            del sys.modules[_mod]
+    import importlib
+    chat_main = importlib.import_module('main')
     ddb = boto3.resource("dynamodb", region_name="eu-west-3")
     chats = ddb.Table("Chats")
 

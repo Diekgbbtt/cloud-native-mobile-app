@@ -280,7 +280,15 @@ class TestPingCreate:
 
 # Additional tests migrated from test_event_main_extra.py
 def test_normalize_media_url_variants():
-    from microservices.event import main as event_main
+    #from microservices.event import main as event_main
+    import importlib, sys, os
+    _event_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'event'))
+    if _event_path not in sys.path:
+        sys.path.insert(0, _event_path)
+    for _mod in list(sys.modules):
+        if _mod in ('main', 'dynamo'):
+            del sys.modules[_mod]
+    event_main = importlib.import_module('main')
 
     assert event_main._normalize_media_url(None) is None
     assert event_main._normalize_media_url("") == ""
@@ -291,7 +299,15 @@ def test_normalize_media_url_variants():
 
 
 def test_is_event_visible_spontaneous_and_long_plan():
-    from microservices.event import main as event_main
+    #from microservices.event import main as event_main
+    import importlib, sys, os
+    _event_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'event'))
+    if _event_path not in sys.path:
+        sys.path.insert(0, _event_path)
+    for _mod in list(sys.modules):
+        if _mod in ('main', 'dynamo'):
+            del sys.modules[_mod]
+    event_main = importlib.import_module('main')
     from datetime import datetime, timezone, timedelta
 
     now = datetime.now(timezone.utc)
@@ -313,8 +329,15 @@ def test_is_event_visible_spontaneous_and_long_plan():
 
 
 def test_provision_event_group_chat_success_and_failure(monkeypatch):
-    from microservices.event import main as event_main
-
+    #from microservices.event import main as event_main
+    import importlib, sys, os
+    _event_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'event'))
+    if _event_path not in sys.path:
+        sys.path.insert(0, _event_path)
+    for _mod in list(sys.modules):
+        if _mod in ('main', 'dynamo'):
+            del sys.modules[_mod]
+    event_main = importlib.import_module('main')
     class FakeResp:
         def raise_for_status(self):
             return None
@@ -344,7 +367,15 @@ def test_provision_event_group_chat_success_and_failure(monkeypatch):
 
 
 def test_create_ping_validation_and_storage(monkeypatch):
-    from microservices.event import main as event_main
+    #from microservices.event import main as event_main
+    import importlib, sys, os
+    _event_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'event'))
+    if _event_path not in sys.path:
+        sys.path.insert(0, _event_path)
+    for _mod in list(sys.modules):
+        if _mod in ('main', 'dynamo'):
+            del sys.modules[_mod]
+    event_main = importlib.import_module('main')
     import boto3
     from datetime import datetime, timezone, timedelta
     import pytest
@@ -387,8 +418,8 @@ def test_create_ping_validation_and_storage(monkeypatch):
 
     # Exceed daily limit
     ws = event_main._get_window_start()
-    # Pre-seed MAX_EVENTS_PER_DAY events for user
-    for i in range(event_main.MAX_EVENTS_PER_DAY):
+    # Pre-seed DEFAULT_MAX_EVENTS_PER_DAY events for user
+    for i in range(event_main.DEFAULT_MAX_EVENTS_PER_DAY):
         events.put_item(Item={"PK": f"EVENT#seed{i}", "SK": "METADATA", "created_by": "u3", "created_at": ws.isoformat()})
 
     payload3 = payload2.model_copy()
@@ -580,9 +611,9 @@ class TestGlobalEventCreate:
         assert r.status_code == 400
 
     def test_global_event_respects_daily_limit(self, event_client, global_event_payload):
-        """After 5 events, should return 429."""
+        """After 10 events, should return 429."""
         self._seed_user_with_account_type("business-user", "BUSINESS")
-        for i in range(5):
+        for i in range(10):
             r = event_client.post("/event/global", json=global_event_payload)
             assert r.status_code == 200
         
