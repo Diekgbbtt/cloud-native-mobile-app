@@ -80,6 +80,7 @@ interface MyEventItem {
     deleted_by_creator?: boolean;
     created_by?: string;
     created_by_username?: string;
+    is_global?: boolean;
 }
 
 
@@ -178,7 +179,8 @@ export default function ProfileScreen() {
         ...Array.from(deletedMap.values()),
         ...myEvents.filter((ev) => !deletedMap.has(ev.event_id)),
     ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    const filteredMyEvents = mergedCreatedEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === myEventsVisibility);
+    const getMyEventVisibility = (ev: MyEventItem) => ev.visibility ?? (ev.is_global ? 'GLOBAL_BUBBLE' : 'FRIEND_CIRCLE');
+    const filteredMyEvents = mergedCreatedEvents.filter((ev) => getMyEventVisibility(ev) === myEventsVisibility);
     const filteredParticipatingEvents = participatingEvents.filter((ev) => ev.event_type === participatingEventsView);
     const displayedMyEvents = myEventsMode === 'created' ? filteredMyEvents : filteredParticipatingEvents;
     const regularFriends = friends.filter((friend) => !friend.close);
@@ -932,9 +934,9 @@ export default function ProfileScreen() {
                                 contentContainerStyle={{ gap: 10, marginBottom: 20, paddingHorizontal: 4 }}
                             >
                                 {([
-                                    { key: 'CLOSE_CIRCLE', label: `CLOSE CIRCLE (${myEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === 'CLOSE_CIRCLE').length})` },
-                                    { key: 'FRIEND_CIRCLE', label: `FRIEND CIRCLE (${myEvents.filter((ev) => (ev.visibility ?? 'FRIEND_CIRCLE') === 'FRIEND_CIRCLE').length})` },
-                                    { key: 'GLOBAL_BUBBLE', label: `GLOBAL BUBBLE (${myEvents.filter((ev) => ev.visibility === 'GLOBAL_BUBBLE').length})` },
+                                    { key: 'CLOSE_CIRCLE', label: `CLOSE CIRCLE (${myEvents.filter((ev) => getMyEventVisibility(ev) === 'CLOSE_CIRCLE').length})` },
+                                    { key: 'FRIEND_CIRCLE', label: `FRIEND CIRCLE (${myEvents.filter((ev) => getMyEventVisibility(ev) === 'FRIEND_CIRCLE').length})` },
+                                    { key: 'GLOBAL_BUBBLE', label: `GLOBAL BUBBLE (${myEvents.filter((ev) => getMyEventVisibility(ev) === 'GLOBAL_BUBBLE').length})` },
                                 ] as const).map(({ key, label }) => {
                                     const active = myEventsVisibility === key;
                                     return (

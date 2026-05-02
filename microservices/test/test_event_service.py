@@ -146,6 +146,43 @@ class TestCreateEvent:
         assert r.status_code == 200
         assert r.json()["cover_image_url"] is None
 
+    def test_create_global_sets_global_bubble_visibility(self, event_client):
+        import boto3
+
+        dynamodb = boto3.resource("dynamodb", region_name="eu-west-3")
+        dynamodb.Table("Users").put_item(Item={
+            "PK": "USER#business-1",
+            "SK": "PROFILE",
+            "account_type": "BUSINESS",
+            "username": "business-one",
+        })
+
+        r = event_client.post(
+            "/event/global",
+            json={
+                "user_id": "business-1",
+                "title": "Global Launch",
+                "description": "Visible in the global bubble",
+                "place": {
+                    "name": "Central Plaza",
+                    "formatted_address": "Central Plaza, Zurich",
+                    "city": "Zurich",
+                    "country": "Switzerland",
+                    "source": "geoapify",
+                },
+                "location_lat": 47.3769,
+                "location_lon": 8.5417,
+                "start_time": "2099-01-01T12:00:00Z",
+                "event_type": "LONG_PLAN",
+                "participant_limit": 10,
+                "visibility": "GLOBAL_BUBBLE",
+            },
+        )
+
+        assert r.status_code == 200
+        data = r.json()
+        assert data["visibility"] == "GLOBAL_BUBBLE"
+
 
     def test_create_with_title_stores_title(self, event_client):
         """POST with title field must return it in response and persist it in DynamoDB."""
@@ -470,7 +507,7 @@ class TestPingCreate:
 
 
 class TestFriendsEventsCloseOnly:
-    """friends-events returns only events from close friends with start_time > now."""
+    """friends-events visibility rules for accepted friends and creator-owned close circle."""
 
     _FUTURE = "2099-01-01T12:00:00+00:00"
     _PAST   = "2000-01-01T12:00:00+00:00"
@@ -484,7 +521,7 @@ class TestFriendsEventsCloseOnly:
         })
 
     @staticmethod
-    def _seed_event(event_id, creator, start_time):
+    def _seed_event(event_id, creator, start_time, visibility="FRIEND_CIRCLE"):
         boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
             "PK": f"EVENT#{event_id}", "SK": "METADATA",
             "event_id": event_id,
@@ -493,22 +530,31 @@ class TestFriendsEventsCloseOnly:
             "event_type": "LONG_PLAN",
             "created_by": creator,
             "created_at": "2026-01-01T00:00:00+00:00",
-            "visibility": "FRIEND_CIRCLE",
+            "visibility": visibility,
         })
 
-    def test_close_friend_event_returned(self, event_client):
-        self._seed_friendship("me", "f1", close=True)
+    def test_friend_circle_event_returned_for_friend(self, event_client):
+        self._seed_friendship("me", "f1", close=False)
         self._seed_event("ev1", "f1", self._FUTURE)
         r = event_client.get("/event/friends-events", params={"user_id": "me"})
         assert r.status_code == 200
         assert any(e["event_id"] == "ev1" for e in r.json()["items"])
 
-    def test_non_close_friend_event_excluded(self, event_client):
+    def test_close_circle_event_hidden_without_creator_close(self, event_client):
         self._seed_friendship("me", "f2", close=False)
-        self._seed_event("ev2", "f2", self._FUTURE)
+        self._seed_friendship("f2", "me", close=False)
+        self._seed_event("ev2", "f2", self._FUTURE, visibility="CLOSE_CIRCLE")
         r = event_client.get("/event/friends-events", params={"user_id": "me"})
         assert r.status_code == 200
         assert not any(e["event_id"] == "ev2" for e in r.json()["items"])
+
+    def test_close_circle_event_visible_when_creator_marks_viewer_close(self, event_client):
+        self._seed_friendship("me", "f6", close=False)
+        self._seed_friendship("f6", "me", close=True)
+        self._seed_event("ev6", "f6", self._FUTURE, visibility="CLOSE_CIRCLE")
+        r = event_client.get("/event/friends-events", params={"user_id": "me"})
+        assert r.status_code == 200
+        assert any(e["event_id"] == "ev6" for e in r.json()["items"])
 
     def test_past_event_excluded(self, event_client):
         self._seed_friendship("me", "f3", close=True)
@@ -517,9 +563,7 @@ class TestFriendsEventsCloseOnly:
         assert r.status_code == 200
         assert not any(e["event_id"] == "ev3" for e in r.json()["items"])
 
-    def test_empty_list_when_no_close_friends(self, event_client):
-        self._seed_friendship("me", "f4", close=False)
-        self._seed_event("ev4", "f4", self._FUTURE)
+    def test_empty_list_when_no_friends(self, event_client):
         r = event_client.get("/event/friends-events", params={"user_id": "me"})
         assert r.status_code == 200
         assert r.json() == {"count": 0, "items": []}
@@ -533,6 +577,18 @@ class TestFriendsEventsCloseOnly:
         r = event_client.get("/event/friends-events", params={"user_id": "me"})
         assert r.status_code == 200
         assert not any(e["event_id"] == "ev5" for e in r.json()["items"])
+
+    def test_friend_circle_event_visible_to_multiple_friends(self, event_client):
+        loktung = "loktung"
+        self._seed_event("ev-loktung", loktung, self._FUTURE, visibility="FRIEND_CIRCLE")
+
+        for viewer_id in ("004", "005", "006", "007"):
+            self._seed_friendship(viewer_id, loktung, close=False)
+
+        for viewer_id in ("004", "005", "006", "007"):
+            r = event_client.get("/event/friends-events", params={"user_id": viewer_id})
+            assert r.status_code == 200
+            assert any(e["event_id"] == "ev-loktung" for e in r.json()["items"]), viewer_id
 
 
 class TestEventMediaUpload:

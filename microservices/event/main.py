@@ -388,6 +388,7 @@ def create_global_event(req: PingCreateRequest):
         "created_by": req.user_id,
         "created_at": created_at,
         "is_global": True,  # Mark as global for filtering in discovery
+        "visibility": "GLOBAL_BUBBLE",
         "participant_limit": req.participant_limit,
     }
     events_table.put_item(Item=item)
@@ -495,8 +496,12 @@ def rsvp_event(req: RSVPRequest):
 @router.get("/friends-events")
 async def friends_events(user_id: str):
     """
-    Returns upcoming events (start_time > now) from close friends (close=True)
+    Returns upcoming events (start_time > now) from accepted friends
     that the calling user has not yet RSVPed to.
+
+    Visibility rules:
+    - FRIEND_CIRCLE / GLOBAL_BUBBLE: visible to all accepted friends.
+    - CLOSE_CIRCLE: visible only if the creator has marked the viewer as close.
     """
     # 1. Get event IDs the user has already responded to
     rsvp_resp = events_table.query(
@@ -507,25 +512,47 @@ async def friends_events(user_id: str):
     )
     responded_ids: set[str] = {item["event_id"] for item in rsvp_resp.get("Items", [])}
 
-    # 2. Get close friends only
+    # 2. Get accepted friends from the viewer side. Also include reverse edges
+    # in case the social graph is only stored on the other user's row.
     graph_resp = social_graph_table.query(
         KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
-        FilterExpression=Attr("status").eq("FRIENDS") & Attr("close").eq(True),
+        FilterExpression=Attr("status").eq("FRIENDS"),
     )
-    close_friend_ids = [
+    friend_ids = [
         item["SK"].removeprefix("FRIEND#")
         for item in graph_resp.get("Items", [])
         if item.get("SK", "").startswith("FRIEND#")
     ]
 
-    if not close_friend_ids:
+    # If no forward entries found (or to be defensive), also scan for reverse entries
+    # where other users have this viewer listed as a friend. This handles cases
+    # where friendship rows aren't mirrored.
+    try:
+        reverse_resp = social_graph_table.scan(
+            FilterExpression=(Attr("SK").eq(f"FRIEND#{user_id}") & Attr("status").eq("FRIENDS"))
+        )
+        for item in reverse_resp.get("Items", []):
+            pk = item.get("PK", "")
+            if pk.startswith("USER#"):
+                reverse_owner = pk.removeprefix("USER#")
+                if reverse_owner and reverse_owner not in friend_ids:
+                    friend_ids.append(reverse_owner)
+    except Exception:
+        # Fall back to forward-only list on any error scanning the table
+        pass
+
+    if not friend_ids:
         return {"count": 0, "items": []}
 
-    # 3. Collect upcoming events from each close friend using the GSI
+    # 3. Collect upcoming events from each friend using the GSI.
+    # For CLOSE_CIRCLE events, gate by creator->viewer close relationship.
     now_iso = datetime.now(timezone.utc).isoformat()
     all_events: list[dict] = []
+    creator_close_cache: dict[str, bool] = {}
 
-    for friend_id in close_friend_ids:
+    for friend_id in friend_ids:
+        if friend_id == user_id:
+            continue
         resp = events_table.query(
             IndexName="CreatedByTimeIndex",
             KeyConditionExpression=(
@@ -535,8 +562,24 @@ async def friends_events(user_id: str):
             FilterExpression=Attr("SK").eq("METADATA"),
         )
         for item in resp.get("Items", []):
-            if item.get("event_id", "") not in responded_ids:
-                all_events.append(item)
+            if item.get("event_id", "") in responded_ids:
+                continue
+
+            visibility = item.get("visibility", "FRIEND_CIRCLE")
+            if visibility == "CLOSE_CIRCLE":
+                if friend_id not in creator_close_cache:
+                    creator_edge = social_graph_table.get_item(
+                        Key={"PK": f"USER#{friend_id}", "SK": f"FRIEND#{user_id}"}
+                    ).get("Item")
+                    creator_close_cache[friend_id] = bool(
+                        creator_edge
+                        and creator_edge.get("status") == "FRIENDS"
+                        and creator_edge.get("close") is True
+                    )
+                if not creator_close_cache[friend_id]:
+                    continue
+
+            all_events.append(item)
 
     # 4. Enrich with creator username and profile picture
     creator_ids = {item.get("created_by") for item in all_events if item.get("created_by")}

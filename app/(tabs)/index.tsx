@@ -107,6 +107,7 @@ export default function FeedPage() {
     const [friendsPosts, setFriendsPosts] = useState<DeliveredPost[]>([]);
     const [postsLoading, setPostsLoading] = useState(false);
     const [friendEvents, setFriendEvents] = useState<FriendEvent[]>([]);
+    const [globalBubbleEvents, setGlobalBubbleEvents] = useState<FriendEvent[]>([]);
     const [participatingIds, setParticipatingIds] = useState<Set<string>>(new Set());
     const [eventsLoading, setEventsLoading] = useState(false);
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -123,7 +124,7 @@ export default function FeedPage() {
                 fetch(`${API_BASE_URL}/feed/inner-circle?user_id=${userId}`, {
                     headers: { Authorization: `Bearer ${user?.token}` },
                 }),
-                fetch(`${API_BASE_URL}/feed/friends-events?user_id=${userId}`, {
+                fetch(`${API_BASE_URL}/event/friends-events?user_id=${userId}`, {
                     headers: { Authorization: `Bearer ${user?.token}` },
                 }),
                 fetch(`${API_BASE_URL}/dailypost/friends-post?user_id=${userId}`, {
@@ -168,7 +169,13 @@ export default function FeedPage() {
                     return a.event_type === 'SPONTANEOUS' ? -1 : 1;
                 return new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
             };
-            const merged = [...friendItems].sort(sortEvents);
+            
+            // Split events by visibility: FRIEND_CIRCLE goes to INNER, GLOBAL_BUBBLE goes to FEED
+            const friendCircleEvents = friendItems.filter(ev => ev.visibility !== 'GLOBAL_BUBBLE');
+            const globalEvents = friendItems.filter(ev => ev.visibility === 'GLOBAL_BUBBLE');
+            
+            const mergedFriendCircle = [...friendCircleEvents].sort(sortEvents);
+            const mergedGlobal = [...globalEvents].sort(sortEvents);
 
             // Merge participating events from local store (within 24h window for LONG_PLAN)
             const storedParticipating = getParticipatingEvents(userId);
@@ -177,11 +184,17 @@ export default function FeedPage() {
                 if (ev.event_type === 'SPONTANEOUS') return true;
                 return (new Date(ev.start_time).getTime() - nowMs) <= 24 * 60 * 60 * 1000;
             });
-            const mergedIds = new Set(merged.map(e => e.event_id));
+            const mergedIds = new Set([...mergedFriendCircle, ...mergedGlobal].map(e => e.event_id));
             const extra = participating24h
                 .filter(e => !mergedIds.has(e.event_id))
                 .map(e => e as unknown as FriendEvent);
-            setFriendEvents([...merged, ...extra].sort(sortEvents));
+            
+            // Separate extra events by visibility too
+            const extraFriendCircle = extra.filter(e => e.visibility !== 'GLOBAL_BUBBLE');
+            const extraGlobal = extra.filter(e => e.visibility === 'GLOBAL_BUBBLE');
+            
+            setFriendEvents([...mergedFriendCircle, ...extraFriendCircle].sort(sortEvents));
+            setGlobalBubbleEvents([...mergedGlobal, ...extraGlobal].sort(sortEvents));
             setParticipatingIds(new Set(storedParticipating.map(e => e.event_id)));
         } catch {
             // keep state as-is
@@ -214,8 +227,14 @@ export default function FeedPage() {
         // On ATTEND: keep in feed — participatingIds update below flips the card to ATTENDING badge.
         if (response === 'DECLINE') {
             setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
+            setGlobalBubbleEvents(prev => prev.filter(e => e.event_id !== eventId));
         }
-        const targetEvent = friendEvents.find((event) => event.event_id === eventId);
+        
+        let targetEvent = friendEvents.find((event) => event.event_id === eventId);
+        if (!targetEvent) {
+            targetEvent = globalBubbleEvents.find((event) => event.event_id === eventId);
+        }
+        
         if (targetEvent) {
             if (response === 'ATTEND') {
                 addParticipatingEvent(userId, { ...targetEvent, viewer_rsvp: 'ATTEND' });
@@ -237,6 +256,7 @@ export default function FeedPage() {
         if (!userId || !user?.token) return;
         setSelectedEvent(null);
         setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
+        setGlobalBubbleEvents(prev => prev.filter(e => e.event_id !== eventId));
         removeParticipatingEvent(userId, eventId);
         setParticipatingIds(new Set(getParticipatingEvents(userId).map(e => e.event_id)));
         try {
@@ -251,10 +271,15 @@ export default function FeedPage() {
     async function confirmDelete() {
         if (!deleteConfirmId || !userId || !user?.token) return;
         const eventId = deleteConfirmId;
-        const deletedEvent = friendEvents.find((e) => e.event_id === eventId);
+        let deletedEvent = friendEvents.find((e) => e.event_id === eventId);
+        if (!deletedEvent) {
+            deletedEvent = globalBubbleEvents.find((e) => e.event_id === eventId);
+        }
         setDeleteConfirmId(null);
-        const previousEvents = friendEvents;
+        const previousFriendEvents = friendEvents;
+        const previousGlobalEvents = globalBubbleEvents;
         setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
+        setGlobalBubbleEvents(prev => prev.filter(e => e.event_id !== eventId));
         try {
             const res = await fetch(`${API_BASE_URL}/event/delete`, {
                 method: 'DELETE',
@@ -270,7 +295,8 @@ export default function FeedPage() {
             await loadAll();
         } catch {
             // Restore local state if backend delete fails
-            setFriendEvents(previousEvents);
+            setFriendEvents(previousFriendEvents);
+            setGlobalBubbleEvents(previousGlobalEvents);
         }
     }
 
@@ -340,9 +366,10 @@ export default function FeedPage() {
                 {innerSubView !== 'posts' && (eventsLoading ? (
                     <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
                 ) : (() => {
+                    const eventsToDisplay = activeView === 'feed' ? globalBubbleEvents : friendEvents;
                     const displayedEvents = eventTypeFilter === 'all'
-                        ? friendEvents
-                        : friendEvents.filter(ev =>
+                        ? eventsToDisplay
+                        : eventsToDisplay.filter(ev =>
                             eventTypeFilter === 'spontaneous'
                                 ? ev.event_type === 'SPONTANEOUS'
                                 : ev.event_type === 'LONG_PLAN'
