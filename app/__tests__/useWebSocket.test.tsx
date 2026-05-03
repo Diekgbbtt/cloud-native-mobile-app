@@ -16,7 +16,7 @@
  */
 
 import { renderHook, act } from '@testing-library/react-native';
-import { useWebSocket } from '../hooks/useWebSocket';
+import { useWebSocket } from '../_hooks/useWebSocket';
 
 // ---------------------------------------------------------------------------
 // Mock WebSocket global

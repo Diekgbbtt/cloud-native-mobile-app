@@ -8,8 +8,8 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { ThemedView } from '@/components/themed-view';
-import { useColorScheme } from '@/app/hooks/use-color-scheme';
-import { useThemeColor } from '@/app/hooks/use-theme-color';
+import { useColorScheme } from '@/app/_hooks/use-color-scheme';
+import { useThemeColor } from '@/app/_hooks/use-theme-color';
 
 const HEADER_HEIGHT = 250;
 
