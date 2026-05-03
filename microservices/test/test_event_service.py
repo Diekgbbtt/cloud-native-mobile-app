@@ -18,12 +18,7 @@ class TestHealth:
 # Shared Fixture for Valid Ping Payload
 # ============================================================================
 
-<<<<<<< HEAD
-@pytest.fixture
-def valid_ping_payload():
-    """Base valid payload for POST /event/ping matching PingCreateRequest schema."""
-    return {
-=======
+class TestEventCreate:
     def test_create_persists_creator_id_in_dynamodb(self, event_client):
         """creator_id must be stored in the DynamoDB item, not just returned."""
         event_client.post(
@@ -332,11 +327,10 @@ class TestEventDetails:
         assert "s3://" not in r.json()["cover_image_url"]
 
 
-class TestPingCreate:
-    """Tests for POST /event/ping — the active event creation endpoint."""
-
-    _VALID_PAYLOAD = {
->>>>>>> origin/dev
+@pytest.fixture
+def valid_ping_payload():
+    """Base valid payload for POST /event/ping matching PingCreateRequest schema."""
+    return {
         "user_id": "user-ping-1",
         "title": "Spontaneous BBQ",
         "description": "Come join us",
