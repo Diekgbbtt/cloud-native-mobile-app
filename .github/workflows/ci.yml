@@ -180,9 +180,16 @@ jobs:
         uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image
         run: |
-          docker build \
-            -t bubble-${{ matrix.service }}:${{ github.sha }} \
-            microservices/${{ matrix.service }}/
+          if [ "${{ matrix.service }}" = "event" ]; then
+            docker build \
+              -f microservices/event/Dockerfile \
+              -t bubble-event:${{ github.sha }} \
+              microservices/
+          else
+            docker build \
+              -t bubble-${{ matrix.service }}:${{ github.sha }} \
+              microservices/${{ matrix.service }}/
+          fi
 
   # ── 6. AUTO-ASSIGN REVIEWER ON PR ──────────────────────────────
   assign-reviewer:
