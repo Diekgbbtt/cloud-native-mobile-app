@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
-import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity } from 'react-native';
-
-// IMPORT DYNAMIC JSON PAYLOAD
-import discoverPayload from '@/data/discover.json';
+import React, { useCallback, useState } from 'react';
+import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from 'expo-router';
+import { useAuth } from '@/app/context/AuthContext';
 import { BubbleColors, DesignSystem } from '@/constants/theme';
+import { getApiBaseUrl } from '@/constants/apiUrl';
+import EventDetailModal, { EventData } from '@/components/EventDetailModal';
+import { addParticipatingEvent, getParticipatingEvents, removeParticipatingEvent } from '@/utils/participatingEventsStore';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -16,6 +19,18 @@ const COLORS = {
     greyText: BubbleColors.textSecondary,
     lightText: BubbleColors.textSecondary,
     borderColor: BubbleColors.border
+};
+
+const API_BASE_URL = getApiBaseUrl();
+const DEFAULT_EVENT_IMAGE = 'https://images.unsplash.com/photo-1511578314322-379afb476865?w=800&auto=format&fit=crop';
+
+type DiscoverEvent = EventData & {
+    distance_label?: string;
+    radius_km?: number;
+    radius_label?: string;
+    cover_image_url?: string | null;
+    created_by_username?: string;
+    place?: EventData['place'];
 };
 
 // ==========================================
@@ -44,7 +59,7 @@ const MapPlaceholderTemplate = ({ data }: { data: any }) => (
 
 const EventTemplate = ({ data }: { data: any }) => (
     <View style={styles.eventCard}>
-        <Image source={{ uri: data.image }} style={styles.eventImage} />
+        <Image source={{ uri: data.image || DEFAULT_EVENT_IMAGE }} style={styles.eventImage} />
         <View style={styles.eventContent}>
             <View style={styles.eventHeaderRow}>
                 <Text style={styles.eventTitle} numberOfLines={2}>{data.title}</Text>
@@ -68,16 +83,177 @@ const EventTemplate = ({ data }: { data: any }) => (
 );
 
 // ==========================================
+// EMPTY STATE COMPONENT
+// ==========================================
+
+const EmptyState = ({ title, message }: { title: string; message: string }) => (
+    <View style={styles.emptyStateContainer}>
+        <Ionicons name="map" size={64} color={COLORS.purple} />
+        <Text style={styles.emptyStateTitle}>{title}</Text>
+        <Text style={styles.emptyStateText}>{message}</Text>
+    </View>
+);
+
+// ==========================================
 // MAIN DISCOVER SCREEN
 // ==========================================
 export default function Discover() {
+    const { user } = useAuth();
     const [activeTab, setActiveTab] = useState<'aroundYou' | 'beyondYou'>('aroundYou');
-    const currentData = discoverPayload[activeTab];
+    const [aroundEvents, setAroundEvents] = useState<DiscoverEvent[]>([]);
+    const [beyondEvents, setBeyondEvents] = useState<DiscoverEvent[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [selectedEvent, setSelectedEvent] = useState<DiscoverEvent | null>(null);
+
+    const loadDiscoverEvents = useCallback(async () => {
+        const userId = user?.user_id;
+        const token = user?.token;
+
+        if (!userId || !token) {
+            setAroundEvents([]);
+            setBeyondEvents([]);
+            setLoading(false);
+            return;
+        }
+
+        setLoading(true);
+        try {
+            console.log('[DISCOVER] Fetching from:', `${API_BASE_URL}/event/discover?user_id=${userId}`);
+            const response = await fetch(`${API_BASE_URL}/event/discover?user_id=${encodeURIComponent(userId)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+
+            console.log('[DISCOVER] Response status:', response.status);
+            if (!response.ok) {
+                const errorText = await response.text();
+                console.error('[DISCOVER] Error response:', errorText);
+                throw new Error(`HTTP ${response.status}: ${errorText}`);
+            }
+
+            const data = await response.json();
+            console.log('[DISCOVER] Data received:', { around: data.around?.length, beyond: data.beyond?.length });
+            setAroundEvents((data.around ?? []) as DiscoverEvent[]);
+            setBeyondEvents((data.beyond ?? []) as DiscoverEvent[]);
+        } catch (error) {
+            console.error('[DISCOVER] Failed to load events:', error);
+            setAroundEvents([]);
+            setBeyondEvents([]);
+        } finally {
+            setLoading(false);
+        }
+    }, [user?.token, user?.user_id]);
+
+    const currentUserId = user?.user_id;
+
+    const isSelectedParticipating = !!selectedEvent && !!currentUserId
+        ? getParticipatingEvents(currentUserId).some((item) => item.event_id === selectedEvent.event_id)
+        : false;
+
+    const handleAttend = async (eventId: string) => {
+        if (!currentUserId || !user?.token) return;
+        const event = aroundEvents.find((item) => item.event_id === eventId) ?? beyondEvents.find((item) => item.event_id === eventId) ?? selectedEvent;
+        if (!event) return;
+        setSelectedEvent(null);
+        addParticipatingEvent(currentUserId, {
+            event_id: event.event_id,
+            title: event.title,
+            description: event.description ?? undefined,
+            location: event.place?.name ?? '',
+            start_time: event.start_time,
+            event_type: event.event_type,
+            created_by: event.created_by,
+            created_by_username: event.created_by_username,
+            created_at: event.created_at,
+            participant_limit: event.participant_limit,
+            radius: event.radius_km,
+            viewer_rsvp: 'ATTEND',
+        });
+        try {
+            await fetch(`${API_BASE_URL}/event/rsvp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+                body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'ATTEND' }),
+            });
+        } catch {}
+    };
+
+    const handleDecline = async (eventId: string) => {
+        if (!currentUserId || !user?.token) return;
+        setSelectedEvent(null);
+        setAroundEvents((prev) => prev.filter((item) => item.event_id !== eventId));
+        setBeyondEvents((prev) => prev.filter((item) => item.event_id !== eventId));
+        removeParticipatingEvent(currentUserId, eventId);
+        try {
+            await fetch(`${API_BASE_URL}/event/rsvp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+                body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'DECLINE' }),
+            });
+        } catch {}
+    };
+
+    useFocusEffect(
+        useCallback(() => {
+            void loadDiscoverEvents();
+        }, [loadDiscoverEvents])
+    );
+
+    const currentEvents = activeTab === 'aroundYou' ? aroundEvents : beyondEvents;
+    const currentBadge = activeTab === 'aroundYou'
+        ? `${aroundEvents.length} global events nearby`
+        : `${beyondEvents.length} global events farther out`;
+    const currentEmptyState = activeTab === 'aroundYou'
+        ? {
+            title: 'No events nearby yet',
+            message: 'Check back later for nearby Global Bubble events from people you do not follow.',
+        }
+        : {
+            title: 'No farther-out events yet',
+            message: 'There are no additional Global Bubble events outside your current discovery radius right now.',
+        };
+
+    const currentData = currentEvents.length === 0
+        ? []
+        : [
+            {
+                type: 'mapPlaceholder',
+                data: {
+                    badge: currentBadge,
+                    markers: Math.max(1, Math.min(currentEvents.length, 4)),
+                },
+            },
+            ...currentEvents.map((event, index) => ({
+                type: 'event',
+                data: {
+                    id: event.event_id,
+                    image: event.cover_image_url || DEFAULT_EVENT_IMAGE,
+                    title: event.title,
+                    distance: event.distance_label || '',
+                    time: new Date(event.start_time).toLocaleTimeString('en-US', {
+                        hour: 'numeric',
+                        minute: '2-digit',
+                    }),
+                    date: new Date(event.start_time).toLocaleDateString('en-US', {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric',
+                    }).toUpperCase(),
+                    description: event.description || `Hosted by ${event.created_by_username || 'a creator'}${event.place?.name ? ` at ${event.place.name}` : ''}`,
+                },
+                key: `${event.event_id}-${index}`,
+                event,
+            })),
+        ];
 
     const renderBlock = (block: any, index: number) => {
         switch (block.type) {
             case 'mapPlaceholder': return <MapPlaceholderTemplate key={index} data={block.data} />;
-            case 'event': return <EventTemplate key={index} data={block.data} />;
+            case 'event':
+                return (
+                    <TouchableOpacity key={index} activeOpacity={0.78} onPress={() => setSelectedEvent(block.event)}>
+                        <EventTemplate data={block.data} />
+                    </TouchableOpacity>
+                );
             default: return null;
         }
     };
@@ -89,7 +265,7 @@ export default function Discover() {
             <View style={styles.loudHeader}>
                 <TouchableOpacity onPress={() => setActiveTab('aroundYou')}>
                     <Text style={[styles.massiveTab, activeTab === 'aroundYou' && styles.massiveTabActive]}>
-                        LOCAL
+                        AROUND
                     </Text>
                 </TouchableOpacity>
 
@@ -97,7 +273,7 @@ export default function Discover() {
 
                 <TouchableOpacity onPress={() => setActiveTab('beyondYou')}>
                     <Text style={[styles.massiveTab, activeTab === 'beyondYou' && styles.massiveTabActive]}>
-                        GLOBAL
+                        BEYOND
                     </Text>
                 </TouchableOpacity>
             </View>
@@ -107,9 +283,31 @@ export default function Discover() {
                 <Text style={styles.tickerText}>Check out the events for you and your community</Text>
             </View>
 
-            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-                {currentData.map((block, index) => renderBlock(block, index))}
-            </ScrollView>
+            {loading ? (
+                <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="large" color={COLORS.purple} />
+                </View>
+            ) : (
+                <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+                    {currentData.length === 0 ? (
+                        <EmptyState title={currentEmptyState.title} message={currentEmptyState.message} />
+                    ) : (
+                        currentData.map((block, index) => renderBlock(block, index))
+                    )}
+                </ScrollView>
+            )}
+
+            <EventDetailModal
+                event={selectedEvent}
+                currentUserId={currentUserId}
+                currentUsername={user?.username}
+                token={user?.token}
+                isParticipating={isSelectedParticipating}
+                onClose={() => setSelectedEvent(null)}
+                onAttend={handleAttend}
+                onDecline={handleDecline}
+                onParticipantPress={() => setSelectedEvent(null)}
+            />
         </View>
     );
 }
@@ -125,6 +323,12 @@ const styles = StyleSheet.create({
     scrollContent: {
         paddingHorizontal: 16,
         paddingBottom: 120
+    },
+    loadingContainer: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 48,
     },
 
     // LOUD HEADER
@@ -293,5 +497,25 @@ const styles = StyleSheet.create({
         fontSize: 15,
         lineHeight: 24,
         fontWeight: '500'
+    },
+    emptyStateContainer: {
+        marginTop: 48,
+        alignItems: 'center',
+        paddingHorizontal: 24,
+        paddingVertical: 36,
+        backgroundColor: 'transparent'
+    },
+    emptyStateTitle: {
+        marginTop: 18,
+        fontSize: 20,
+        color: COLORS.white,
+        fontWeight: '800'
+    },
+    emptyStateText: {
+        marginTop: 8,
+        fontSize: 14,
+        color: COLORS.lightText,
+        textAlign: 'center',
+        lineHeight: 20
     }
 });

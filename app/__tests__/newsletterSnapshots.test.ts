@@ -4,7 +4,7 @@ import {
   fetchLatestNewsletterSnapshot,
   fetchNewsletterSnapshot,
   getCachedNewsletterSnapshot,
-} from '../hooks/useNewsletterSnapshots';
+} from '../_hooks/useNewsletterSnapshots';
 
 jest.mock('@/constants/apiUrl', () => ({
   getApiBaseUrl: () => 'http://test-api.example.com',

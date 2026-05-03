@@ -24,7 +24,7 @@ import {
   type EventData,
   type FriendNewsletterData,
   type MorningNewsletterPayload,
-} from '@/app/hooks/useNewsletterSnapshots';
+} from '@/app/_hooks/useNewsletterSnapshots';
 
 // ==========================================
 // COLORS & DESIGN SYSTEM

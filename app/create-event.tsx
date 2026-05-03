@@ -194,6 +194,7 @@ export default function CreateEventScreen() {
                 start_time: startTime,
                 event_type: eventType,
                 participant_limit: participantLimit,
+                radius_km: radius,
                 visibility: eventVisibility,
             };
 

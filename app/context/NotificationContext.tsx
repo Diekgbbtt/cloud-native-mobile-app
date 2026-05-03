@@ -2,8 +2,8 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { Platform } from 'react-native';
 import { Notifications, isNotificationsAvailable } from '@/app/utils/safeNotifications';
 import { useAuth } from '@/app/context/AuthContext';
-import { useWebSocket, WsMessage } from '@/app/hooks/useWebSocket';
-import { usePushNotifications } from '@/app/hooks/usePushNotifications';
+import { useWebSocket, WsMessage } from '@/app/_hooks/useWebSocket';
+import { usePushNotifications } from '@/app/_hooks/usePushNotifications';
 
 // ==========================================
 // Types

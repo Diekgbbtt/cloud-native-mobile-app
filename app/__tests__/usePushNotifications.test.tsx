@@ -17,7 +17,7 @@
  */
 
 import { renderHook, act } from '@testing-library/react-native';
-import { usePushNotifications } from '../hooks/usePushNotifications';
+import { usePushNotifications } from '../_hooks/usePushNotifications';
 
 // ---------------------------------------------------------------------------
 // Mock expo-notifications
