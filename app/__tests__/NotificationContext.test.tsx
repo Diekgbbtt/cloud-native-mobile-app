@@ -37,14 +37,14 @@ let mockReceivedNotificationListener: ((notification: any) => void) | null = nul
 let mockResponseNotificationListener: ((response: any) => void) | null = null;
 const mockGetLastNotificationResponseAsync = jest.fn();
 
-jest.mock('../hooks/useWebSocket', () => ({
+jest.mock('../_hooks/useWebSocket', () => ({
   useWebSocket: (wsUrl: string | null, sessionToken: string | null) => {
     capturedWsArgs = { wsUrl, sessionToken };
     return { latestMessage: mockLatestWsMessage };
   },
 }));
 
-jest.mock('../hooks/usePushNotifications', () => ({
+jest.mock('../_hooks/usePushNotifications', () => ({
   usePushNotifications: jest.fn(),
 }));
 

@@ -11,7 +11,7 @@ import formatNotificationMessage from '@/app/notifications/notificationTypes';
 import {
   clearNewsletterSnapshotCache,
   setPersistentNewsletterId,
-} from '@/app/hooks/useNewsletterSnapshots';
+} from '@/app/_hooks/useNewsletterSnapshots';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { useAuth } from '@/app/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
