@@ -190,14 +190,14 @@ resource "null_resource" "build_microservice_images" {
       set -e
       export DOCKER_BUILDKIT=0
 
-      docker build -t user:dev ${local.repo_root}/microservices/user
-      docker build -t feed:dev ${local.repo_root}/microservices/feed
-      docker build -t newsletter:dev ${local.repo_root}/microservices/newsletter
-      docker build -t event:dev -f ${local.repo_root}/microservices/event/Dockerfile ${local.repo_root}/microservices
-      docker build -t chat:dev ${local.repo_root}/microservices/chat
-      docker build -t dailypost:dev ${local.repo_root}/microservices/dailypost
-      docker build -t social:dev ${local.repo_root}/microservices/social
-      docker build -t location:dev ${local.repo_root}/microservices/location
+      docker build -f ${local.repo_root}/microservices/user/Dockerfile -t user:dev ${local.repo_root}
+      docker build -f ${local.repo_root}/microservices/feed/Dockerfile -t feed:dev ${local.repo_root}
+      docker build -f ${local.repo_root}/microservices/newsletter/Dockerfile -t newsletter:dev ${local.repo_root}
+      docker build -f ${local.repo_root}/microservices/event/Dockerfile -t event:dev ${local.repo_root}
+      docker build -f ${local.repo_root}/microservices/chat/Dockerfile -t chat:dev ${local.repo_root}
+      docker build -f ${local.repo_root}/microservices/dailypost/Dockerfile -t dailypost:dev ${local.repo_root}
+      docker build -f ${local.repo_root}/microservices/social/Dockerfile -t social:dev ${local.repo_root}
+      docker build -f ${local.repo_root}/microservices/location/Dockerfile -t location:dev ${local.repo_root}
     EOT
   }
 }
