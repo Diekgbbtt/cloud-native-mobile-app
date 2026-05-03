@@ -552,10 +552,10 @@ export default function FeedPage() {
                             <View style={styles.postContent}>
                                 <Text style={styles.newsletterCategory}>RECAP // MORNING DISPATCH</Text>
                                 <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 28 }]}>
-                                    YOUR CIRCLE'S DAILY POSTS ARRIVE AT 8:30 AM.
+                                    {"YOUR CIRCLE'S DAILY POSTS ARRIVE AT 8:30 AM."}
                                 </Text>
                                 <Text style={styles.articleBody}>
-                                    Post your daily update to unlock this morning's dispatches from your inner circle.
+                                    {"Post your daily update to unlock this morning's dispatches from your inner circle"}
                                 </Text>
                             </View>
                         </View>

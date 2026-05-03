@@ -288,8 +288,8 @@ export default function CreateEventScreen() {
                                 <Ionicons name="lock-closed" size={36} color={COLORS.danger} style={{ marginBottom: 12 }} />
                                 <Text style={styles.lockedTitle}>LIMIT REACHED</Text>
                                 <Text style={styles.lockedSubtitle}>
-                                    YOU'VE USED ALL {maxEvents} EVENT SLOTS FOR TODAY.{'\n'}
-                                    RESETS AT 8:30 AM UTC.
+                                    {"YOU'VE USED ALL "}{maxEvents}{" EVENT SLOTS FOR TODAY.\nRESETS AT 8:30 AM UTC."}
+
                                 </Text>
                             </View>
                         )}

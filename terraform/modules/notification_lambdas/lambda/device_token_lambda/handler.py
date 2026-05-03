@@ -17,6 +17,7 @@ import os
 import time
 
 import boto3
+from boto3.dynamodb.conditions import Attr
 
 _dynamodb = boto3.resource(
     "dynamodb",
@@ -31,7 +32,39 @@ _users = _dynamodb.Table(os.environ.get("USERS_TABLE", "Users"))
 
 
 def _resolve_app_user_id(claims: dict) -> str:
-    return claims.get("sub", "")
+    """Resolve canonical app user_id.
+
+    For Google-backed users, the Cognito `sub` may differ from the app profile id.
+    If an email claim is present, resolve against Users PROFILE items by email and
+    return that profile user id. Fallback to Cognito sub when no match is found.
+    """
+    cognito_sub = claims.get("sub", "")
+    email = (claims.get("email") or "").strip().lower()
+    if not email:
+        return cognito_sub
+
+    scan_kwargs = {
+        "FilterExpression": Attr("SK").eq("PROFILE") & Attr("email").eq(email),
+    }
+    while True:
+        resp = _users.scan(**scan_kwargs)
+        items = resp.get("Items", [])
+        if items:
+            profile = items[0]
+            profile_user_id = profile.get("user_id")
+            if profile_user_id:
+                return profile_user_id
+            pk = profile.get("PK", "")
+            if pk.startswith("USER#"):
+                return pk.replace("USER#", "", 1)
+            return cognito_sub
+
+        last_key = resp.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        scan_kwargs["ExclusiveStartKey"] = last_key
+
+    return cognito_sub
 
 
 def lambda_handler(event, context):

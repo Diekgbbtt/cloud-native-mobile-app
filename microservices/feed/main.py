@@ -59,10 +59,10 @@ def _get_close_friends(user_id: str) -> list[str]:
 
 
 def _get_all_friends(user_id: str) -> list[str]:
-    """Query SocialGraph for accepted non-close friends (close=False or unset)."""
+    """Query SocialGraph for all accepted friends, regardless of close flag."""
     resp = social_graph_table.query(
         KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
-        FilterExpression=Attr("status").eq("FRIENDS") & Attr("close").ne(True),
+        FilterExpression=Attr("status").eq("FRIENDS"),
     )
     return [item["SK"].replace("FRIEND#", "") for item in resp.get("Items", [])]
 

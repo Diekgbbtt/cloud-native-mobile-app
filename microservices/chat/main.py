@@ -536,10 +536,20 @@ def get_affinity(user_a: str, user_b: str) -> dict:
         }
 
     item = resp["Item"]
+    raw_score = item.get("interaction_score", 0)
+    try:
+        # DynamoDB may surface this as Decimal or str depending on serialization path.
+        interaction_score = int(raw_score)
+    except (TypeError, ValueError):
+        try:
+            interaction_score = float(raw_score)
+        except (TypeError, ValueError):
+            interaction_score = 0
+
     return {
         "user_a": item["user_a"],
         "user_b": item["user_b"],
-        "interaction_score": item.get("interaction_score", 0),
+        "interaction_score": interaction_score,
         "last_interaction": item.get("last_interaction"),
     }
 

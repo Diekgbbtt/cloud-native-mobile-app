@@ -79,7 +79,7 @@ def _fetch_google_jwks():
         return _jwks_cache["keys"]
 
     req = urllib.request.Request(GOOGLE_JWKS_URL)
-    with urllib.request.urlopen(req, timeout=5) as resp:
+    with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310
         data = json.loads(resp.read())
 
     _jwks_cache["keys"] = data["keys"]

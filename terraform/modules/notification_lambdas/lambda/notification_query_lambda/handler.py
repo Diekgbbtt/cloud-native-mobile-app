@@ -17,6 +17,7 @@ import uuid
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr
 
 # ---------------------------------------------------------------------------
 # Module-level configuration (read once at cold-start)
@@ -24,6 +25,7 @@ from boto3.dynamodb.conditions import Key
 
 _CONNECTIONS_TABLE = os.environ.get("CONNECTIONS_TABLE", "Connections")
 _NOTIFICATIONS_TABLE = os.environ.get("NOTIFICATIONS_TABLE", "Notifications")
+_USERS_TABLE = os.environ.get("USERS_TABLE", "Users")
 _DYNAMODB_ENDPOINT = os.environ.get("DYNAMODB_ENDPOINT") or None
 _AWS_REGION = os.environ.get("AWS_REGION", "eu-west-3")
 _WS_URL = os.environ.get("WS_URL", "")
@@ -35,10 +37,43 @@ _dynamodb = boto3.resource(
 )
 _connections = _dynamodb.Table(_CONNECTIONS_TABLE)
 _notifications = _dynamodb.Table(_NOTIFICATIONS_TABLE)
+_users = _dynamodb.Table(_USERS_TABLE)
 
 
 def _resolve_app_user_id(claims: dict) -> str:
-    return claims.get("sub", "")
+    """Resolve canonical app user_id.
+
+    For Google-backed users, Cognito `sub` may differ from the profile id. If
+    email is present in claims, resolve against Users PROFILE items by email.
+    Fallback to Cognito sub when not found.
+    """
+    cognito_sub = claims.get("sub", "")
+    email = (claims.get("email") or "").strip().lower()
+    if not email:
+        return cognito_sub
+
+    scan_kwargs = {
+        "FilterExpression": Attr("SK").eq("PROFILE") & Attr("email").eq(email),
+    }
+    while True:
+        resp = _users.scan(**scan_kwargs)
+        items = resp.get("Items", [])
+        if items:
+            profile = items[0]
+            profile_user_id = profile.get("user_id")
+            if profile_user_id:
+                return profile_user_id
+            pk = profile.get("PK", "")
+            if pk.startswith("USER#"):
+                return pk.replace("USER#", "", 1)
+            return cognito_sub
+
+        last_key = resp.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        scan_kwargs["ExclusiveStartKey"] = last_key
+
+    return cognito_sub
 
 
 # ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
 # ---------------------------------------------------------------------------
 # Environment – must be set BEFORE any service module is imported
@@ -46,6 +47,9 @@ os.environ.update(
         "EVENTS_NOTIFICATION_QUEUE_URL": "",
         "NEWSLETTER_QUEUE_URL": "",
         "EVENTS_QUEUE_URL": "",
+        "CHATS_TABLE": "Chats",
+        "MESSAGES_TABLE": "Messages",
+        "AFFINITY_TRACKER_TABLE": "AffinityTracker",
     }
 )
 
@@ -85,7 +89,45 @@ def aws_mocks():
         # Simple PK/SK tables (no GSIs needed)
         for table_name in ("SocialGraph", "Chat", "Content", "DailyPosts"):
             _create_table(dynamodb, table_name)
+        # Chats table: partition key = chat_id
+        dynamodb.create_table(
+            TableName="Chats",
+            KeySchema=[
+                {"AttributeName": "chat_id", "KeyType": "HASH"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "chat_id", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
 
+        # Messages table: partition key = chat_id, sort key = message_id
+        dynamodb.create_table(
+            TableName="Messages",
+            KeySchema=[
+                {"AttributeName": "chat_id", "KeyType": "HASH"},
+                {"AttributeName": "message_id", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "chat_id", "AttributeType": "S"},
+                {"AttributeName": "message_id", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+
+        # AffinityTracker table: partition key = user_a, sort key = user_b
+        dynamodb.create_table(
+            TableName="AffinityTracker",
+            KeySchema=[
+                {"AttributeName": "user_a", "KeyType": "HASH"},
+                {"AttributeName": "user_b", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "user_a", "AttributeType": "S"},
+                {"AttributeName": "user_b", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
         # Users table with SKIndex GSI
         dynamodb.create_table(
             TableName="Users",
@@ -203,8 +245,9 @@ def _make_client(service_dir, app_attr="app"):
     svc_path = os.path.join(os.path.dirname(__file__), "..", service_dir)
     svc_path = os.path.abspath(svc_path)
 
-    if svc_path not in sys.path:
-        sys.path.insert(0, svc_path)
+    if svc_path in sys.path:
+        sys.path.remove(svc_path)
+    sys.path.insert(0, svc_path)
 
     # Force re-import so moto-patched boto3 is used
     for mod_name in list(sys.modules):
@@ -212,8 +255,12 @@ def _make_client(service_dir, app_attr="app"):
             del sys.modules[mod_name]
 
     import importlib
-    dynamo_mod = importlib.import_module("dynamo")
-    importlib.reload(dynamo_mod)
+    try:
+        dynamo_mod = importlib.import_module("dynamo")
+        importlib.reload(dynamo_mod)
+    except ModuleNotFoundError:
+        # Some services (for example location) have no dynamo module.
+        pass
     main_mod = importlib.import_module("main")
     importlib.reload(main_mod)
 
@@ -249,3 +296,8 @@ def newsletter_client():
 @pytest.fixture()
 def social_client():
     return _make_client("social")
+
+
+@pytest.fixture()
+def location_client():
+    return _make_client("location")

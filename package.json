@@ -12,7 +12,8 @@
     "ios": "npm run sync-env && expo run:ios",
     "web": "npm run sync-env && expo start --web",
     "lint": "expo lint",
-    "test:notification": "python3 scripts/e2e_notification_foreground.py"
+    "test:notification": "python3 scripts/e2e_notification_foreground.py",
+    "test": "jest --coverage"
   },
   "dependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.1014.0",
@@ -64,7 +65,7 @@
     "eslint-config-expo": "~10.0.0",
     "jest": "^29.7.0",
     "jest-environment-node": "^29.7.0",
-    "jest-expo": "~55.0.0",
+    "jest-expo": "^54.0.17",
     "react-test-renderer": "19.1.0",
     "typescript": "~5.9.2"
   },

@@ -17,6 +17,15 @@ import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 // ---------------------------------------------------------------------------
+// Imports — after mocks
+// ---------------------------------------------------------------------------
+
+import { AuthContext } from '../context/AuthContext';
+import CompleteProfileScreen from '../complete-profile';
+import * as Location from 'expo-location';
+import { authenticatedFetch } from '@/utils/apiClient';
+
+// ---------------------------------------------------------------------------
 // Module mocks — must be declared before imports
 // ---------------------------------------------------------------------------
 
@@ -62,15 +71,6 @@ jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
   SignUpCommand: jest.fn(),
   AdminConfirmSignUpCommand: jest.fn(),
 }));
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
-import { AuthContext } from '../context/AuthContext';
-import CompleteProfileScreen from '../complete-profile';
-import * as Location from 'expo-location';
-import { authenticatedFetch } from '@/utils/apiClient';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -186,22 +186,28 @@ describe('CompleteProfileScreen — username validation invalid chars', () => {
   });
 });
 
-describe('CompleteProfileScreen — location denied cancels flow', () => {
-  it('shows Alert and calls router.replace("/welcome") when location is denied', async () => {
+describe('CompleteProfileScreen — normal flow ignores denied location', () => {
+  it('still completes NORMAL registration when location is denied', async () => {
     deniedLocation();
-    const alertSpy = jest.spyOn(Alert, 'alert');
+    (authenticatedFetch as jest.Mock).mockResolvedValue({});
 
     const { getByPlaceholderText, getByText } = renderScreen();
     fireEvent.changeText(getByPlaceholderText('Enter your username'), 'alicesmith');
     fireEvent.press(getByText('Continue to Bubble'));
 
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledWith(
-        'Location Required',
-        expect.stringContaining('Location access is required'),
+      expect(authenticatedFetch).toHaveBeenCalledWith(
+        '/user/complete-registration',
+        'tok',
+        expect.objectContaining({ method: 'POST' }),
       );
     });
-    expect(mockRouterReplace).toHaveBeenCalledWith('/welcome');
+    expect(mockUpdateUser).toHaveBeenCalledWith({
+      is_new_user: false,
+      account_type: 'NORMAL',
+      is_public: true,
+    });
+    expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)');
   });
 });
 
@@ -221,9 +227,9 @@ describe('CompleteProfileScreen — INFLUENCER routes to subscription', () => {
           params: expect.objectContaining({
             username: 'alicesmith',
             account_type: 'INFLUENCER',
-            visibility: 'PUBLIC',
-            location_lat: '47.3769',
-            location_lon: '8.5417',
+            visibility: 'public',
+            location_lat: null,
+            location_lon: null,
           }),
         }),
       );
@@ -259,7 +265,11 @@ describe('CompleteProfileScreen — NORMAL calls complete-registration', () => {
     fireEvent.press(getByText('Continue to Bubble'));
 
     await waitFor(() => {
-      expect(mockUpdateUser).toHaveBeenCalledWith({ is_new_user: false });
+      expect(mockUpdateUser).toHaveBeenCalledWith({
+        is_new_user: false,
+        account_type: 'NORMAL',
+        is_public: true,
+      });
     });
     expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)');
   });

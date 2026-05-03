@@ -17,7 +17,7 @@ def _api_key() -> str:
 
 def _http_get(url: str) -> dict:
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as r:
+    with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as r:  # nosec B310
         return json.loads(r.read().decode())
 
 

@@ -94,7 +94,7 @@ def _send_push(expo_token, data):
         data=payload,
         headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=10) as r:  # nosec B310
         return json.loads(r.read()).get("data", {}).get("id")
 
 

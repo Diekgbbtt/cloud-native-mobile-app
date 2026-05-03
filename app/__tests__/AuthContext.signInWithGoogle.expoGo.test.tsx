@@ -17,6 +17,13 @@ import { renderHook, act } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 // ---------------------------------------------------------------------------
+// Imports — after mocks
+// ---------------------------------------------------------------------------
+
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
+import { AuthProvider, useAuth } from '../context/AuthContext';
+
+// ---------------------------------------------------------------------------
 // Module mocks — appOwnership set to 'expo' (Expo Go, isExpoGo = true)
 // ---------------------------------------------------------------------------
 
@@ -56,13 +63,6 @@ jest.mock('expo-location', () => ({
 }));
 
 process.env.EXPO_PUBLIC_API_BASE_URL = 'http://test-api.example.com';
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
-import { GoogleSignin } from '@react-native-google-signin/google-signin';
-import { AuthProvider, useAuth } from '../context/AuthContext';
 
 function wrapper({ children }: { children: React.ReactNode }) {
   return <AuthProvider>{children}</AuthProvider>;

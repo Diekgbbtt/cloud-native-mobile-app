@@ -66,7 +66,7 @@ class EventPlace(BaseModel):
 
 class PingCreateRequest(BaseModel):
     user_id: str
-    title: str                       # max 50 chars
+    title: str                     # max 50 chars
     description: str | None = None  # max 50 words
     place: EventPlace
     location_lat: float
@@ -315,6 +315,7 @@ def create_ping(req: PingCreateRequest):
         "created_at": created_at,
         "participant_limit": req.participant_limit,
         "visibility": req.visibility,
+        "invited_friend_ids": req.invited_friend_ids, 
     }
     events_table.put_item(Item=item)
 
@@ -1043,7 +1044,8 @@ def event_details(event_id: str):
     )
     item = resp.get("Item")
     if not item:
-        raise HTTPException(status_code=404, detail="Event not found")
+        #raise HTTPException(status_code=404, detail="Event not found")
+        return None
     if "cover_image_url" in item:
         item["cover_image_url"] = _normalize_media_url(item["cover_image_url"])
     return item

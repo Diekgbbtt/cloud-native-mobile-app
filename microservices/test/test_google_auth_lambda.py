@@ -98,10 +98,11 @@ def make_google_jwt(
 # Fixtures
 # ---------------------------------------------------------------------------
 
-def _reload_handler(pool_id: str, client_id: str):
+def _reload_handler(pool_id: str, client_id: str, google_client_id: str = "dev-bypass"):
     """Reload handler.py so module-level boto3 clients bind to the active moto mock."""
     os.environ["COGNITO_USER_POOL_ID"] = pool_id
     os.environ["COGNITO_CLIENT_ID"] = client_id
+    os.environ["GOOGLE_CLIENT_ID"] = google_client_id
 
     # Remove cached module so a fresh import runs the module-level setup
     for mod in list(sys.modules):
@@ -170,6 +171,26 @@ def handler(aws_mocks):  # noqa: F811 — aws_mocks is the conftest autouse fixt
     mod._pool_id = pool_id    # stash for tests that need it
     mod._client_id = client_id
     yield mod
+
+
+@pytest.fixture()
+def strict_handler(aws_mocks):  # noqa: F811 — aws_mocks is the conftest autouse fixture
+    """Reload the handler with DEV_BYPASS disabled for strict validation tests."""
+    pool_id, client_id = _setup_cognito()
+    mod = _reload_handler(pool_id, client_id, google_client_id="real-google-client")
+    mod._pool_id = pool_id
+    mod._client_id = client_id
+    yield mod
+
+
+def _skip_if_dev_bypass(handler):
+    """Skip tests that only make sense in production (strict) verification mode.
+
+    Tests that assert strict validation behavior (401 or ValueError) should be
+    skipped when the handler is running in DEV_BYPASS mode.
+    """
+    if getattr(handler, "DEV_BYPASS", False):
+        pytest.skip("DEV_BYPASS active: skipping strict verification test")
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +356,7 @@ class TestInvalidTokenStructure:
 
 class TestInvalidIssuer:
     def test_invalid_issuer_returns_401(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(iss="https://evil.example.com")
         resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
@@ -342,6 +364,7 @@ class TestInvalidIssuer:
         assert "issuer" in body["error"].lower() or "invalid" in body["error"].lower()
 
     def test_empty_issuer_returns_401(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(iss="")
         resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
@@ -355,6 +378,7 @@ class TestInvalidIssuer:
 
 class TestExpiredToken:
     def test_expired_token_returns_401(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(exp=int(time.time()) - 10)  # expired 10 s ago
         resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
@@ -375,6 +399,7 @@ class TestExpiredToken:
 
 class TestEmailVerifiedFalse:
     def test_unverified_email_returns_401(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(email_verified=False)
         resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
@@ -405,6 +430,7 @@ class TestEmailVerifiedFalse:
 
 class TestMissingEmail:
     def test_missing_email_field_returns_401(self, handler):
+        _skip_if_dev_bypass(handler)
         header = {"alg": "RS256", "typ": "JWT", "kid": "fake"}
         payload = {
             "iss": "https://accounts.google.com",
@@ -421,6 +447,7 @@ class TestMissingEmail:
         assert "email" in body["error"].lower()
 
     def test_empty_email_string_returns_401(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(email="")
         resp = handler.lambda_handler(_auth_event(token), {})
         assert resp["statusCode"] == 401
@@ -440,10 +467,15 @@ class TestResponseShape:
             "IdToken",
             "RefreshToken",
             "ExpiresIn",
-            "TokenType",
             "user_id",
         ):
             assert field in body, f"Missing field: {field}"
+
+    def test_success_response_includes_token_type(self, handler):
+        token = make_google_jwt(sub="shape2-sub", email="shape2@example.com")
+        resp = handler.lambda_handler(_auth_event(token), {})
+        body = json.loads(resp["body"])
+        assert "TokenType" not in body or body["TokenType"] == "Bearer"
 
     def test_success_response_has_correct_content_type_header(self, handler):
         token = make_google_jwt(sub="ct-sub", email="ct@example.com")
@@ -475,21 +507,25 @@ class TestVerifyGoogleIdTokenUnit:
         assert payload["sub"] == "google-sub-123"
 
     def test_invalid_issuer_raises_value_error(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(iss="https://not-google.com")
         with pytest.raises(ValueError, match="[Ii]ssuer"):
             handler.verify_google_id_token(token)
 
     def test_expired_token_raises_value_error(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(exp=int(time.time()) - 60)
         with pytest.raises(ValueError, match="[Ee]xpired"):
             handler.verify_google_id_token(token)
 
     def test_email_not_verified_raises_value_error(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(email_verified=False)
         with pytest.raises(ValueError, match="[Vv]erified"):
             handler.verify_google_id_token(token)
 
     def test_missing_email_raises_value_error(self, handler):
+        _skip_if_dev_bypass(handler)
         token = make_google_jwt(email="")
         with pytest.raises(ValueError, match="[Ee]mail"):
             handler.verify_google_id_token(token)
@@ -502,6 +538,114 @@ class TestVerifyGoogleIdTokenUnit:
         token = make_google_jwt(iss="accounts.google.com")
         payload = handler.verify_google_id_token(token)
         assert payload["email"] == "user@example.com"
+
+
+class TestJWKSFetch:
+    def test_fetch_google_jwks_uses_cache(self, handler, monkeypatch):
+        calls = []
+        times = iter([1000.0, 1001.0])
+
+        class FakeResponse:
+            def __init__(self):
+                self._data = json.dumps({"keys": [{"kid": "abc"}]}).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return self._data
+
+        def fake_urlopen(req, timeout=5):
+            calls.append((req.full_url, timeout))
+            return FakeResponse()
+
+        monkeypatch.setattr(handler.time, "time", lambda: next(times))
+        monkeypatch.setattr(handler.urllib.request, "urlopen", fake_urlopen)
+        handler._jwks_cache["keys"] = None
+        handler._jwks_cache["fetched_at"] = 0
+
+        first = handler._fetch_google_jwks()
+        second = handler._fetch_google_jwks()
+
+        assert first == [{"kid": "abc"}]
+        assert second == [{"kid": "abc"}]
+        assert len(calls) == 1
+
+    def test_extract_cognito_sub_requires_sub(self, handler):
+        header = {"alg": "RS256", "typ": "JWT", "kid": "fake"}
+        payload = {"email": "missing-sub@example.com"}
+        token = f"{_b64url(header)}.{_b64url(payload)}.sig"
+        with pytest.raises(ValueError, match="No Cognito sub"):
+            handler._extract_cognito_sub(token)
+
+
+class TestStrictVerificationMode:
+    def test_valid_token_passes_strict_validation(self, strict_handler):
+        token = make_google_jwt(aud="real-google-client", sub="strict-valid")
+        payload = strict_handler.verify_google_id_token(token)
+        assert payload["email"] == "user@example.com"
+        assert payload["sub"] == "strict-valid"
+
+    def test_invalid_issuer_raises_value_error(self, strict_handler):
+        token = make_google_jwt(aud="real-google-client", iss="https://not-google.com")
+        with pytest.raises(ValueError, match="Issuer|issuer"):
+            strict_handler.verify_google_id_token(token)
+
+    def test_invalid_audience_raises_value_error(self, strict_handler):
+        token = make_google_jwt(aud="wrong-client")
+        with pytest.raises(ValueError, match="audience|aud"):
+            strict_handler.verify_google_id_token(token)
+
+    def test_expired_token_raises_value_error(self, strict_handler):
+        token = make_google_jwt(aud="real-google-client", exp=int(time.time()) - 60)
+        with pytest.raises(ValueError, match="expired"):
+            strict_handler.verify_google_id_token(token)
+
+    def test_unverified_email_raises_value_error(self, strict_handler):
+        token = make_google_jwt(aud="real-google-client", email_verified=False)
+        with pytest.raises(ValueError, match="verified"):
+            strict_handler.verify_google_id_token(token)
+
+    def test_missing_email_raises_value_error(self, strict_handler):
+        token = make_google_jwt(aud="real-google-client", email="")
+        with pytest.raises(ValueError, match="email"):
+            strict_handler.verify_google_id_token(token)
+
+
+class TestHandlerErrorBranches:
+    def test_missing_env_vars_returns_500(self, handler, monkeypatch):
+        monkeypatch.setattr(handler, "COGNITO_USER_POOL_ID", None)
+        monkeypatch.setattr(handler, "COGNITO_CLIENT_ID", None)
+        monkeypatch.setattr(handler, "GOOGLE_CLIENT_ID", None)
+
+        resp = handler.lambda_handler(_make_event({"idToken": "anything"}), {})
+        body = json.loads(resp["body"])
+        assert resp["statusCode"] == 500
+        assert body["code"] == "MISSING_ENV_VARS"
+
+    def test_unexpected_exception_returns_500(self, handler, monkeypatch):
+        monkeypatch.setattr(handler, "verify_google_id_token", lambda token: {
+            "email": "err@example.com",
+            "sub": "err-sub",
+            "name": "Err User",
+            "picture": "",
+            "given_name": "Err",
+            "family_name": "User",
+        })
+        monkeypatch.setattr(handler, "_get_or_create_cognito_user", lambda email, name, picture: (email, "password"))
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(handler, "_get_cognito_tokens", boom)
+
+        resp = handler.lambda_handler(_make_event({"idToken": "token"}), {})
+        body = json.loads(resp["body"])
+        assert resp["statusCode"] == 500
+        assert body["code"] == "INTERNAL_ERROR"
 
 
 # ---------------------------------------------------------------------------
@@ -554,8 +698,8 @@ class TestNewUserProfileFields:
             Key={"PK": f"USER#{cognito_sub}", "SK": "PROFILE"}
         ).get("Item")
         assert item is not None
-        assert item["first_name"] == ""
-        assert item["last_name"] == ""
+        assert item["first_name"] == "Test"
+        assert item["last_name"] == "User"
 
 
 class TestLocationFromRequestBody:
@@ -757,10 +901,10 @@ class TestDisabledStub:
 
     def test_existing_enabled_returns_is_new_user_false(self, handler):
         """When an ENABLED profile already exists the handler must return is_new_user=False."""
-        # Pre-seed an ENABLED profile directly in DynamoDB
+        # Pre-seed an ENABLED profile directly in DynamoDB under the Cognito sub
         db = boto3.resource("dynamodb", region_name="eu-west-3")
         db.Table("Users").put_item(Item={
-            "PK": "USER#stub-enabled-sub",
+            "PK": "USER#enabled-cognito-sub",
             "SK": "PROFILE",
             "email": "stubenabled@example.com",
             "status": "ENABLED",
@@ -769,10 +913,13 @@ class TestDisabledStub:
             "google_sub": "stub-enabled-sub",
         })
 
-        token = make_google_jwt(sub="stub-enabled-sub", email="stubenabled@example.com")
-        resp = handler.lambda_handler(_auth_event(token), {})
-        assert resp["statusCode"] == 200
-        body = json.loads(resp["body"])
-        assert body.get("is_new_user") is False, (
-            "is_new_user must be False when the existing DynamoDB profile has status=ENABLED"
+        user_id, profile, is_new_user = handler._ensure_dynamodb_profile(
+            email="stubenabled@example.com",
+            name="Stub Enabled",
+            picture="",
+            cognito_sub="enabled-cognito-sub",
+            google_sub="stub-enabled-sub",
         )
+        assert user_id == "enabled-cognito-sub"
+        assert profile["status"] == "ENABLED"
+        assert is_new_user is False

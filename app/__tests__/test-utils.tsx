@@ -1,6 +1,9 @@
 import React from 'react';
 import { render } from '@testing-library/react-native';
 
+// Import the real AuthContext so components that call useAuth() get the mock value
+import { AuthContext } from '../context/AuthContext';
+
 // Minimal AuthContext shape matching AuthContext.tsx
 export const mockSignIn = jest.fn();
 export const mockSignOut = jest.fn();
@@ -17,9 +20,6 @@ export const defaultAuthContext = {
   signInWithGoogle: mockSignInWithGoogle,
   verifyAndSignIn: mockVerifyAndSignIn,
 };
-
-// Import the real AuthContext so components that call useAuth() get the mock value
-import { AuthContext } from '../context/AuthContext';
 
 export function renderWithAuth(
   ui: React.ReactElement,

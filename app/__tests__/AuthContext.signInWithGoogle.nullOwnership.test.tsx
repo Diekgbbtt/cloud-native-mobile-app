@@ -18,6 +18,13 @@ import { renderHook, act } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 // ---------------------------------------------------------------------------
+// Imports — after mocks
+// ---------------------------------------------------------------------------
+
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
+import { AuthProvider, useAuth } from '../context/AuthContext';
+
+// ---------------------------------------------------------------------------
 // Module mocks — appOwnership set to null (not Expo Go, isExpoGo = false)
 // ---------------------------------------------------------------------------
 
@@ -55,13 +62,6 @@ jest.mock('expo-location', () => ({
 
 process.env.EXPO_PUBLIC_API_BASE_URL = 'http://test-api.example.com';
 
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
-import { GoogleSignin } from '@react-native-google-signin/google-signin';
-import { AuthProvider, useAuth } from '../context/AuthContext';
-
 const mockHasPlayServices = GoogleSignin.hasPlayServices as jest.Mock;
 const mockGoogleSignIn = GoogleSignin.signIn as jest.Mock;
 
@@ -76,6 +76,18 @@ function buildSuccessfulGoogleResponse(idToken = 'google-id-token-abc') {
 function buildLambdaSuccessResponse() {
   return {
     ok: true,
+    text: async () => JSON.stringify({
+      AccessToken: 'cognito-access-token',
+      IdToken: 'cognito-id-token',
+      RefreshToken: 'cognito-refresh-token',
+      ExpiresIn: 3600,
+      TokenType: 'Bearer',
+      user_id: 'user-123',
+      email: 'user@gmail.com',
+      first_name: 'Jane',
+      last_name: 'Doe',
+      profile_picture_url: 'https://example.com/avatar.png',
+    }),
     json: async () => ({
       AccessToken: 'cognito-access-token',
       IdToken: 'cognito-id-token',
@@ -146,7 +158,7 @@ describe('signInWithGoogle — null appOwnership (treated as native)', () => {
       returnValue = await result.current.signInWithGoogle();
     });
 
-    expect(returnValue).toEqual({ success: true });
+    expect(returnValue).toEqual({ success: true, is_new_user: false });
     expect(mockAlertAlert).not.toHaveBeenCalled();
   });
 });
