@@ -1,7 +1,7 @@
 pytest==9.0.3
 httpx==0.28.1
 moto[dynamodb,s3,cognitoidp]==5.1.2
-fastapi==0.115.12
+fastapi==0.136.1
 uvicorn[standard]==0.30.6
 boto3==1.37.11
 pydantic==2.11.1
