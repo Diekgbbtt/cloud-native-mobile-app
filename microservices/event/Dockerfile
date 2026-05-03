@@ -2,11 +2,11 @@ FROM python:3.11
 
 WORKDIR /app
 
-COPY event/requirements.txt /tmp/requirements.txt
+COPY microservices/event/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
-COPY _shared /app/_shared
-COPY event /app
+COPY microservices/_shared /app/_shared
+COPY microservices/event /app
 
 RUN useradd -r -s /bin/false localUser && chown -R localUser /app
 USER localUser
