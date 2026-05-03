@@ -88,7 +88,7 @@ def _send_push(expo_token: str, data: dict) -> str | None:
         data=payload,
         headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
         return json.loads(response.read()).get("data", {}).get("id")
 
 

@@ -15,6 +15,13 @@ import React from 'react';
 import { render } from '@testing-library/react-native';
 
 // ---------------------------------------------------------------------------
+// Imports — after mocks
+// ---------------------------------------------------------------------------
+
+import { AuthContext } from '../context/AuthContext';
+import LoginScreen from '../login';
+
+// ---------------------------------------------------------------------------
 // Module mocks — null appOwnership (not Expo Go, isNativeBuild = true)
 // ---------------------------------------------------------------------------
 
@@ -52,13 +59,6 @@ jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
 jest.mock('@react-native-google-signin/google-signin', () => ({
   GoogleSignin: { configure: jest.fn(), hasPlayServices: jest.fn(), signIn: jest.fn() },
 }));
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
-import { AuthContext } from '../context/AuthContext';
-import LoginScreen from '../login';
 
 // ---------------------------------------------------------------------------
 // Render helper

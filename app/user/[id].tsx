@@ -79,7 +79,7 @@ function FriendPostCard({ post }: { post: DailyPost }) {
         <View style={styles.postCard}>
             <View style={styles.postCardHeader}>
                 <Ionicons name="flash" size={14} color={COLORS.purple} />
-                <Text style={styles.postCardLabel}>TODAY'S DISPATCH</Text>
+                <Text style={styles.postCardLabel}>{"TODAY'S DISPATCH"}</Text>
                 <Text style={styles.postCardTime}>
                     {new Date(post.created_at).toLocaleTimeString('en-US', {
                         hour: '2-digit',

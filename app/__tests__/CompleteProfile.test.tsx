@@ -17,6 +17,15 @@ import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 // ---------------------------------------------------------------------------
+// Imports — after mocks
+// ---------------------------------------------------------------------------
+
+import { AuthContext } from '../context/AuthContext';
+import CompleteProfileScreen from '../complete-profile';
+import * as Location from 'expo-location';
+import { authenticatedFetch } from '@/utils/apiClient';
+
+// ---------------------------------------------------------------------------
 // Module mocks — must be declared before imports
 // ---------------------------------------------------------------------------
 
@@ -62,15 +71,6 @@ jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
   SignUpCommand: jest.fn(),
   AdminConfirmSignUpCommand: jest.fn(),
 }));
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
-import { AuthContext } from '../context/AuthContext';
-import CompleteProfileScreen from '../complete-profile';
-import * as Location from 'expo-location';
-import { authenticatedFetch } from '@/utils/apiClient';
 
 // ---------------------------------------------------------------------------
 // Helpers

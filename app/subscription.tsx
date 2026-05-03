@@ -247,7 +247,7 @@ export default function SubscriptionScreen() {
                     <Text style={styles.title}>UNLOCK /</Text>
                     <Text style={styles.titleHighlight}>{accountType}</Text>
                     <Text style={styles.subtitle}>
-                        HERE'S EVERYTHING INCLUDED WITH YOUR $10.00/MONTH PLAN.
+                        {"HERE'S EVERYTHING INCLUDED WITH YOUR $10.00/MONTH PLAN."}
                     </Text>
 
                     {/* PRICE CARD */}
@@ -286,7 +286,7 @@ export default function SubscriptionScreen() {
                         onPress={() => router.replace('/complete-profile')}
                         style={{ marginTop: 20 }}
                     >
-                        <Text style={styles.cancelText}>NOT NOW — GO BACK</Text>
+                        <Text style={styles.cancelText}>{"NOT NOW — GO BACK"}</Text>
                     </TouchableOpacity>
                 </ScrollView>
             </SafeAreaView>

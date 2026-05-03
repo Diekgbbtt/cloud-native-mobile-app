@@ -14,6 +14,15 @@ import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 // ---------------------------------------------------------------------------
+// Imports — after mocks
+// ---------------------------------------------------------------------------
+
+import { AuthContext } from '../context/AuthContext';
+import SubscriptionScreen from '../subscription';
+import { useLocalSearchParams } from 'expo-router';
+import { authenticatedFetch } from '@/utils/apiClient';
+
+// ---------------------------------------------------------------------------
 // Module mocks
 // ---------------------------------------------------------------------------
 
@@ -44,15 +53,6 @@ jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
   SignUpCommand: jest.fn(),
   AdminConfirmSignUpCommand: jest.fn(),
 }));
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
-import { AuthContext } from '../context/AuthContext';
-import SubscriptionScreen from '../subscription';
-import { useLocalSearchParams } from 'expo-router';
-import { authenticatedFetch } from '@/utils/apiClient';
 
 // ---------------------------------------------------------------------------
 // Helpers

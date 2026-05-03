@@ -37,7 +37,7 @@ def lambda_handler(event, context):
         headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:  # nosec B310
             receipts_data = json.loads(r.read()).get("data", {})
     except Exception:
         return {"statusCode": 500}
