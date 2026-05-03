@@ -74,6 +74,7 @@ class PingCreateRequest(BaseModel):
     start_time: str                  # ISO 8601
     event_type: str                  # "SPONTANEOUS" | "LONG_PLAN"
     participant_limit: int | None = None
+    radius_km: float | None = None
     invited_friend_ids: list[str] = []
     visibility: str = 'FRIEND_CIRCLE'
 
@@ -127,6 +128,34 @@ def _get_daily_event_limit(user_id: str) -> int:
     if account_type in {"BUSINESS", "INFLUENCER"}:
         return PREMIUM_MAX_EVENTS_PER_DAY
     return DEFAULT_MAX_EVENTS_PER_DAY
+
+
+def _get_friend_ids(user_id: str) -> list[str]:
+    """Return accepted friend ids for the user, including mirrored reverse edges."""
+    graph_resp = social_graph_table.query(
+        KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+        FilterExpression=Attr("status").eq("FRIENDS"),
+    )
+    friend_ids = [
+        item["SK"].removeprefix("FRIEND#")
+        for item in graph_resp.get("Items", [])
+        if item.get("SK", "").startswith("FRIEND#")
+    ]
+
+    try:
+        reverse_resp = social_graph_table.scan(
+            FilterExpression=(Attr("SK").eq(f"FRIEND#{user_id}") & Attr("status").eq("FRIENDS"))
+        )
+        for item in reverse_resp.get("Items", []):
+            pk = item.get("PK", "")
+            if pk.startswith("USER#"):
+                reverse_owner = pk.removeprefix("USER#")
+                if reverse_owner and reverse_owner not in friend_ids:
+                    friend_ids.append(reverse_owner)
+    except Exception:
+        pass
+
+    return friend_ids
 
 
 # ---------------------------------------------------------
@@ -390,6 +419,7 @@ def create_global_event(req: PingCreateRequest):
         "is_global": True,  # Mark as global for filtering in discovery
         "visibility": "GLOBAL_BUBBLE",
         "participant_limit": req.participant_limit,
+        "radius_km": Decimal(str(req.radius_km)) if req.radius_km is not None else None,
     }
     events_table.put_item(Item=item)
 
@@ -409,6 +439,7 @@ def create_global_event(req: PingCreateRequest):
                         "creator_user_id": req.user_id,
                         "is_global": True,
                         "event_type": req.event_type,
+                        "radius_km": req.radius_km,
                         "location_lat": float(req.location_lat),
                         "location_lon": float(req.location_lon),
                     }
@@ -685,6 +716,140 @@ def update_event(req: EventUpdateRequest):
         logger.exception("Failed to notify participants of event update")
 
     return {"status": "updated", "event_id": req.event_id}
+
+
+@router.get("/discover")
+async def discover_events(user_id: str):
+    """
+    Returns upcoming GLOBAL_BUBBLE events from BUSINESS and INFLUENCER accounts,
+    split into AROUND (within discovery radius) and BEYOND (outside radius).
+    
+    Excludes:
+    - Events from the viewer's own account
+    - Events from friends (they appear in friends-events instead)
+    - Events from NORMAL/non-premium accounts
+    """
+    try:
+        logger.info(f"[DISCOVER] Request for user_id: {user_id}")
+        
+        # Get viewer's profile (location and discovery radius)
+        profile_resp = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PROFILE"})
+        profile = profile_resp.get("Item") or {}
+
+        # Get viewer's friends to exclude
+        friend_ids = set(_get_friend_ids(user_id))
+        
+        # Parse viewer location
+        viewer_lat_raw = profile.get("location_lat")
+        viewer_lon_raw = profile.get("location_lon")
+        radius_raw = profile.get("event_discovery_radius_km") or 20
+
+        viewer_has_location = False
+        viewer_lat = 0.0
+        viewer_lon = 0.0
+        try:
+            viewer_lat = float(viewer_lat_raw)
+            viewer_lon = float(viewer_lon_raw)
+            viewer_has_location = True
+        except (TypeError, ValueError):
+            viewer_has_location = False
+
+        try:
+            discovery_radius = float(radius_raw)
+        except (TypeError, ValueError):
+            discovery_radius = 20.0
+
+        # Get all upcoming GLOBAL_BUBBLE events
+        now_iso = datetime.now(timezone.utc).isoformat()
+        scan_resp = events_table.scan(
+            FilterExpression=(
+                Attr("SK").eq("METADATA") &
+                Attr("visibility").eq("GLOBAL_BUBBLE") &
+                Attr("start_time").gt(now_iso)
+            )
+        )
+
+        around_events: list[dict] = []
+        beyond_events: list[dict] = []
+        creator_profile_cache: dict[str, dict] = {}
+
+        for item in scan_resp.get("Items", []):
+            creator_id = item.get("created_by")
+            
+            # Skip own events and friends' events
+            if not creator_id or creator_id == user_id or creator_id in friend_ids:
+                continue
+
+            # Parse event location
+            location_lat_raw = item.get("location_lat")
+            location_lon_raw = item.get("location_lon")
+            try:
+                event_lat = float(location_lat_raw)
+                event_lon = float(location_lon_raw)
+            except (TypeError, ValueError):
+                continue
+
+            # Calculate distance
+            distance_km = None
+            event_radius_raw = item.get("radius_km")
+            try:
+                event_radius_km = float(event_radius_raw) if event_radius_raw is not None else 20.0
+            except (TypeError, ValueError):
+                event_radius_km = 20.0
+
+            is_around = event_radius_km <= discovery_radius
+            if viewer_has_location:
+                distance_km = haversine_km(viewer_lat, viewer_lon, event_lat, event_lon)
+
+            # Filter by creator account type (only BUSINESS and INFLUENCER)
+            if creator_id not in creator_profile_cache:
+                creator_profile_cache[creator_id] = users_table.get_item(
+                    Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"}
+                ).get("Item") or {}
+            creator_profile = creator_profile_cache[creator_id]
+
+            creator_account_type = str(creator_profile.get("account_type") or "NORMAL").upper()
+            if creator_account_type not in {"BUSINESS", "INFLUENCER"}:
+                continue  # Skip events from non-premium accounts
+
+            # Build event item with metadata
+            event_item = dict(item)
+            event_item["created_by_username"] = creator_profile.get("username", creator_id)
+            event_item["created_by_profile_picture_url"] = creator_profile.get("profile_picture_url")
+            event_item["distance_km"] = distance_km
+            event_item["distance_label"] = f"{distance_km:.1f} km" if distance_km is not None else ""
+            event_item["radius_km"] = event_radius_km
+            event_item["radius_label"] = f"{event_radius_km:.0f} km radius"
+
+            if is_around:
+                around_events.append(event_item)
+            else:
+                beyond_events.append(event_item)
+
+        # Sort by distance, then by start_time
+        around_events.sort(
+            key=lambda x: (
+                x.get("distance_km") if x.get("distance_km") is not None else float("inf"),
+                x.get("start_time", ""),
+            )
+        )
+        beyond_events.sort(
+            key=lambda x: (
+                x.get("distance_km") if x.get("distance_km") is not None else float("inf"),
+                x.get("start_time", ""),
+            )
+        )
+
+        logger.info(f"[DISCOVER] Returning {len(around_events)} around + {len(beyond_events)} beyond for {user_id}")
+        return {
+            "around_count": len(around_events),
+            "beyond_count": len(beyond_events),
+            "around": around_events,
+            "beyond": beyond_events,
+        }
+    except Exception as e:
+        logger.error(f"[DISCOVER] Error: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Discovery service error: {str(e)}")
 
 
 @router.get("/my-events")

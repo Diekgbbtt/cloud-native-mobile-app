@@ -118,6 +118,10 @@ locals {
           path    = "global"
           methods = ["POST"]
         }
+        discover = {
+          path    = "discover"
+          methods = ["GET"]
+        }
         update = {
           path    = "update"
           methods = ["PUT"]
