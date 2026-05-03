@@ -178,13 +178,11 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
       - name: Build ${{ matrix.service }} image
         run: |
           docker build \
-            -f microservices/${{ matrix.service }}/Dockerfile \
             -t bubble-${{ matrix.service }}:${{ github.sha }} \
-            .
+            microservices/${{ matrix.service }}/
 
   # ── 6. AUTO-ASSIGN REVIEWER ON PR ──────────────────────────────
   assign-reviewer:
