@@ -69,3 +69,4 @@ terraform.tfstate.backup.*
 
 .zip
 coverage/
+package-lock 2.json

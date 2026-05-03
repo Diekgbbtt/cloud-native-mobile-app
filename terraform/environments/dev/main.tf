@@ -45,7 +45,9 @@ resource "null_resource" "serialization_barrier" {}
 # =====================================================
 # MODULE ORCHESTRATION
 # =====================================================
-
+variable "repo_root" {
+  default = ""
+}
 locals {
   # Simple dev defaults to keep all service wiring consistent in one place.
   microservice_network = {
@@ -96,6 +98,8 @@ locals {
       port         = 3008
     }
   }
+  repo_root = var.repo_root != "" ? var.repo_root : "${path.root}/../../.."
+
 }
 
 # Detects whether the microservice Docker images are present on the host daemon.
@@ -180,19 +184,20 @@ resource "null_resource" "build_microservice_images" {
     # state that skips the build, causing ECS tasks to fail with CannotPullContainerError.
 
     interpreter = ["bash", "-c"]
+    
 
     command = <<-EOT
       set -e
       export DOCKER_BUILDKIT=0
 
-      docker build -t user:dev ${path.root}/../../../microservices/user
-      docker build -t feed:dev ${path.root}/../../../microservices/feed
-      docker build -t newsletter:dev ${path.root}/../../../microservices/newsletter
-      docker build -t event:dev -f ${path.root}/../../../microservices/event/Dockerfile ${path.root}/../../../microservices
-      docker build -t chat:dev ${path.root}/../../../microservices/chat
-      docker build -t dailypost:dev ${path.root}/../../../microservices/dailypost
-      docker build -t social:dev ${path.root}/../../../microservices/social
-      docker build -t location:dev ${path.root}/../../../microservices/location
+      docker build -t user:dev ${local.repo_root}/microservices/user
+      docker build -t feed:dev ${local.repo_root}/microservices/feed
+      docker build -t newsletter:dev ${local.repo_root}/microservices/newsletter
+      docker build -t event:dev -f ${local.repo_root}/microservices/event/Dockerfile ${local.repo_root}/microservices
+      docker build -t chat:dev ${local.repo_root}/microservices/chat
+      docker build -t dailypost:dev ${local.repo_root}/microservices/dailypost
+      docker build -t social:dev ${local.repo_root}/microservices/social
+      docker build -t location:dev ${local.repo_root}/microservices/location
     EOT
   }
 }

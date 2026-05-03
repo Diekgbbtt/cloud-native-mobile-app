@@ -96,9 +96,11 @@ jobs:
 
       - name: Terraform Apply
         working-directory: terraform/environments/dev
-        run: terraform apply -auto-approve
-        # Note: -auto-approve is safe here because this is a
-        # fresh ephemeral LocalStack instance, not real AWS
+        run: terraform apply -auto-approve -var="repo_root=${{ github.workspace }}"
+        env:
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: test
+          AWS_DEFAULT_REGION: eu-west-3
 
       # ── Wait for microservices ────────────────────────────────
       - name: Wait for microservices to be ready

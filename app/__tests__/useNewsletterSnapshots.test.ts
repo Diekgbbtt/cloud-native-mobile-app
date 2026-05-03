@@ -1,4 +1,4 @@
-import * as NewsletterModule from '@/app/hooks/useNewsletterSnapshots';
+import * as NewsletterModule from '@/app/_hooks/useNewsletterSnapshots';
 import storage from '@/app/utils/safeAsyncStorage';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 
