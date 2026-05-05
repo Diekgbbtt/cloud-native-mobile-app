@@ -180,7 +180,7 @@ This primitive is sufficient for the approved scope and avoids introducing synth
 - cache normalized footprints
 - expose footprint retrieval to the event search path
 
-`feed` service or a dedicated global-search endpoint:
+`event` service:
 - query candidate global events
 - prune candidates using footprint bbox or point bucket
 - run final geometry containment
@@ -189,16 +189,15 @@ This primitive is sufficient for the approved scope and avoids introducing synth
 ### 6.3 Endpoint placement
 
 Recommended first version:
-- add a dedicated endpoint under the location service or feed service, for example:
-  - `GET /location/global-events-search?place_id=...`
-  - or `GET /feed/global-search?place_id=...`
+- add a dedicated endpoint under the event service:
+  - `GET /event/global-search?place_id=...`
 
-Recommendation: place the endpoint in the `feed` service because:
-- it already owns global-event retrieval
-- it already reads the `Events` table
-- it avoids cross-service coupling where location service would need direct event-read responsibilities
+Recommendation: place the endpoint in the `event` service because:
+- event search over global events is event-domain ownership
+- it already owns the event schema and event-store query logic
+- it preserves clean separation where the location service only proxies Geoapify requests and normalizes provider responses
 
-The location service remains a geometry-resolution dependency, not the owner of event retrieval.
+The location service remains a geometry-resolution dependency and provider-boundary adapter, not the owner of event retrieval.
 
 ---
 
@@ -217,7 +216,7 @@ The location service remains a geometry-resolution dependency, not the owner of 
 
 ### 7.2 Event candidate phase
 
-The current implementation in [microservices/feed/main.py](/Users/diekgbbtt/ase_social_media/microservices/feed/main.py) already queries future global events from `GlobalEventsTimeIndex`. Reuse that as the base candidate source for version 1.
+The current implementation in [microservices/feed/main.py](/Users/diekgbbtt/ase_social_media/microservices/feed/main.py) already demonstrates one way to query future global events from `GlobalEventsTimeIndex`. Reuse the same base index strategy inside the event service for version 1, rather than routing this search through feed.
 
 Candidate query:
 - `IndexName="GlobalEventsTimeIndex"`
@@ -289,7 +288,7 @@ Algorithm:
 7. Return normalized footprint.
 
 Recommended TTL:
-- `168h` default
+- `26820h` default, approximately one year
 
 Rationale:
 - footprints change rarely
@@ -433,12 +432,12 @@ Behavior:
 ### 11.1 Expected happy path
 
 1. Client sends `place_id`.
-2. Feed service requests footprint.
+2. Event service requests footprint from location service.
 3. Location service returns LRU-cached normalized footprint.
-4. Feed service queries future global events from `GlobalEventsTimeIndex`.
-5. Feed service prunes by bbox or point bucket.
-6. Feed service runs final containment.
-7. Feed service returns matches.
+4. Event service queries future global events from `GlobalEventsTimeIndex`.
+5. Event service prunes by bbox or point bucket.
+6. Event service runs final containment.
+7. Event service returns matches.
 
 Only step 4 scales with global event volume in version 1.
 
@@ -523,18 +522,18 @@ Search fails explicitly when:
 - add footprint cache semantics
 
 [microservices/location/main.py](/Users/diekgbbtt/ase_social_media/microservices/location/main.py)
-- expose a footprint-oriented response or internal helper surface
+- expose a footprint-oriented provider-normalization response or internal helper surface
 - normalize new error contracts
 
-[microservices/feed/main.py](/Users/diekgbbtt/ase_social_media/microservices/feed/main.py)
+[microservices/event/main.py](/Users/diekgbbtt/ase_social_media/microservices/event/main.py)
 - add global search endpoint by `place_id`
-- replace point-radius filtering with footprint-driven matching for this path
-- keep existing around/beyond behavior untouched unless intentionally consolidated later
+- add candidate query plus footprint-driven matching for this path
+- keep existing event create and read behavior untouched
 
 ### 14.2 Infra impact
 
 [terraform/modules/apigateway/apigateway.tf](/Users/diekgbbtt/ase_social_media/terraform/modules/apigateway/apigateway.tf)
-- add route wiring for `GET /feed/global-search`
+- add route wiring for `GET /event/global-search`
 
 Environment config:
 - no new mandatory infrastructure for version 1
@@ -544,7 +543,7 @@ Environment config:
 
 New tests required:
 - location-service normalization tests for polygon, multipolygon, point, unsupported geometry, empty geometry
-- feed-service search tests for polygon containment and point fallback
+- event-service search tests for polygon containment and point fallback
 - failure-mode tests for stale-cache-on-provider-failure behavior
 
 ### 14.4 No-op areas
@@ -604,7 +603,7 @@ Mitigation:
 ## 17. Recommended Rollout
 
 1. Implement provider-geometry footprint resolution in location service.
-2. Implement a single backend global-search endpoint using `place_id`.
+2. Implement a single backend event-service global-search endpoint using `place_id`.
 3. Keep current `around` and `beyond` endpoints unchanged.
 4. Add structured metrics:
    - provider fetch count
