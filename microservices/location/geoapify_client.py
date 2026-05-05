@@ -180,8 +180,7 @@ def reset_footprint_cache() -> None:
 def _fetch_footprint(place_id: str) -> dict:
     params = {
         "id": place_id,
-        "features": "details",
-        "details": "full_geometry",
+        "features": "details.full_geometry",
         "apiKey": _api_key(),
     }
     url = f"{GEOAPIFY_BASE}/v2/place-details?{urllib.parse.urlencode(params)}"

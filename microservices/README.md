@@ -240,6 +240,12 @@ pytest test_google_auth_lambda.py -v
 - After a successful PutItem, a JSON message `{"event_id": ..., "creator_user_id": ...}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`.
 - SQS publish failures are caught and logged; the HTTP response is always 200 when DynamoDB write succeeds.
 
+**Event service environment variables (relevant to global search):**
+
+| Variable | Required | Notes |
+|---|---|---|
+| `LOCATION_SERVICE_URL` | yes | Base URL of the location service. Must be set to `http://host.docker.internal:<port>` in ECS — the default `http://location:3006` is wrong (Docker DNS does not resolve service names in LocalStack ECS, and port 3006 is dailypost). |
+
 **conftest.py additions:**
 - `SQS_ENDPOINT` is cleared from environment (same pattern as `DYNAMODB_ENDPOINT`).
 - `aws_mocks` fixture now creates: `Newsletters` plain table; `Events` table with `CreatedByTimeIndex` GSI (hash=`created_by`, range=`start_time`) and `EventScopeStartIndex` GSI; `Users` table with `SKIndex` GSI; `Connections` table with `UserConnectionsIndex` GSI; `Notifications` plain table; SQS queues `newsletter-queue` and `events-notification-queue` with their URLs injected into `EVENTS_NOTIFICATION_QUEUE_URL` and `NEWSLETTER_QUEUE_URL`.

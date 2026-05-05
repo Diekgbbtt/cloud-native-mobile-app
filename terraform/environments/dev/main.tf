@@ -445,6 +445,7 @@ module "microservice_event" {
     MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
     EVENTS_NOTIFICATION_QUEUE_URL = module.notification_lambdas.events_notification_queue_url
     SQS_ENDPOINT                  = "http://host.docker.internal:4566"
+    LOCATION_SERVICE_URL          = "http://host.docker.internal:${local.microservices.location.port}"
   }
 }
 

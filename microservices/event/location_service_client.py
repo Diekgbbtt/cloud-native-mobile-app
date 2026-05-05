@@ -16,7 +16,7 @@ def fetch_location_footprint(place_id: str) -> dict:
                 timeout=TIMEOUT_SECONDS,
             )
     except Exception:
-        raise HTTPException(status_code=502, detail="geoapify_unavailable")
+        raise HTTPException(status_code=502, detail="location_service_unavailable")
 
     if response.status_code in (404, 422):
         try:
