@@ -162,6 +162,7 @@ def aws_mocks():
                 {"AttributeName": "created_by", "AttributeType": "S"},
                 {"AttributeName": "start_time", "AttributeType": "S"},
                 {"AttributeName": "event_scope", "AttributeType": "S"},
+                {"AttributeName": "is_global", "AttributeType": "S"},
             ],
             GlobalSecondaryIndexes=[
                 {
@@ -176,6 +177,14 @@ def aws_mocks():
                     "IndexName": "EventScopeStartIndex",
                     "KeySchema": [
                         {"AttributeName": "event_scope", "KeyType": "HASH"},
+                        {"AttributeName": "start_time", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                },
+                {
+                    "IndexName": "GlobalEventsTimeIndex",
+                    "KeySchema": [
+                        {"AttributeName": "is_global", "KeyType": "HASH"},
                         {"AttributeName": "start_time", "KeyType": "RANGE"},
                     ],
                     "Projection": {"ProjectionType": "ALL"},

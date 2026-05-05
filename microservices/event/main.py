@@ -16,6 +16,8 @@ import httpx
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from _shared.geohash_utils import encode5, haversine_km  # noqa: E402
+from geo_search import point_in_geometry, point_within_bbox, point_within_tolerance  # noqa: E402
+from location_service_client import fetch_location_footprint  # noqa: E402
 
 from dynamo import (
     events_table,
@@ -183,6 +185,38 @@ def _normalize_media_url(value: str | None) -> str | None:
         bucket_name, object_key = bucket_and_key.split("/", 1)
         return _public_media_url(bucket_name, object_key)
     return value
+
+
+def _get_location_footprint(place_id: str) -> dict:
+    return fetch_location_footprint(place_id)
+
+
+def _query_future_global_events() -> list[dict]:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        resp = events_table.query(
+            IndexName="GlobalEventsTimeIndex",
+            KeyConditionExpression=Key("is_global").eq("true") & Key("start_time").gt(now_iso),
+        )
+    except Exception:
+        return []
+    return resp.get("Items", [])
+
+
+def _matches_footprint(event: dict, footprint: dict) -> bool:
+    try:
+        lat = float(event["location_lat"])
+        lon = float(event["location_lon"])
+    except (KeyError, TypeError, ValueError):
+        logger.warning("Skipping event with invalid coordinates: %s", event.get("event_id"))
+        return False
+
+    if footprint["mode"] == "polygon":
+        if not point_within_bbox(lat, lon, footprint["bbox"]):
+            return False
+        return point_in_geometry(lat, lon, footprint["geometry"])
+
+    return point_within_tolerance(lat, lon, footprint["point"], float(footprint["tolerance_deg"]))
 
 
 def _count_user_events_in_window(user_id: str, window_start: datetime) -> int:
@@ -652,6 +686,21 @@ async def friends_events(user_id: str):
 
     all_events.sort(key=lambda x: x.get("start_time", ""))
     return {"count": len(all_events), "items": all_events}
+
+
+@router.get("/global-search")
+def global_search(place_id: str, offset: int = 0, limit: int = 50):
+    if not place_id.strip():
+        raise HTTPException(status_code=400, detail="place_id is required")
+    if offset < 0 or limit < 0:
+        raise HTTPException(status_code=400, detail="offset and limit must be >= 0")
+
+    footprint = _get_location_footprint(place_id)
+    candidates = _query_future_global_events()
+    matched = [event for event in candidates if _matches_footprint(event, footprint)]
+    matched.sort(key=lambda item: item.get("start_time", ""))
+    page = matched[offset:offset + limit]
+    return {"count": len(page), "total": len(matched), "items": page}
 
 
 @router.delete("/delete")
