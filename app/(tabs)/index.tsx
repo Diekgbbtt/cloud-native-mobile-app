@@ -220,6 +220,17 @@ export default function FeedPage() {
 
     const displayedPosts = activeView === 'inner-circle' ? innerCirclePosts : friendsPosts;
 
+    const eventsForCurrentView = (() => {
+        const base = activeView === 'feed' ? globalBubbleEvents : friendEvents;
+        return eventTypeFilter === 'all'
+            ? base
+            : base.filter(ev =>
+                eventTypeFilter === 'spontaneous'
+                    ? ev.event_type === 'SPONTANEOUS'
+                    : ev.event_type === 'LONG_PLAN'
+            );
+    })();
+
     async function handleRsvp(eventId: string, response: 'ATTEND' | 'DECLINE') {
         if (!userId || !user?.token) return;
         setSelectedEvent(null);
@@ -366,14 +377,7 @@ export default function FeedPage() {
                 {innerSubView !== 'posts' && (eventsLoading ? (
                     <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
                 ) : (() => {
-                    const eventsToDisplay = activeView === 'feed' ? globalBubbleEvents : friendEvents;
-                    const displayedEvents = eventTypeFilter === 'all'
-                        ? eventsToDisplay
-                        : eventsToDisplay.filter(ev =>
-                            eventTypeFilter === 'spontaneous'
-                                ? ev.event_type === 'SPONTANEOUS'
-                                : ev.event_type === 'LONG_PLAN'
-                        );
+                    const displayedEvents = eventsForCurrentView;
                     return displayedEvents.length > 0 ? (
                     displayedEvents.map((ev) => (
                         <TouchableOpacity 
@@ -492,30 +496,24 @@ export default function FeedPage() {
                                     </View>
                                     {ev.created_by === userId ? null : participatingIds.has(ev.event_id) ? (
                                         <View style={styles.attendingBadge}>
-                                            <Ionicons name="checkmark-circle" size={14} color={ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.green} />
-                                            <Text style={[styles.attendingBadgeText, { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.green }]}>
+                                            <Ionicons name="checkmark-circle" size={14} color={ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.purple} />
+                                            <Text style={[styles.attendingBadgeText, { color: ev.event_type === 'SPONTANEOUS' ? COLORS.background : COLORS.purple }]}>
                                                 ATTENDING
                                             </Text>
                                         </View>
                                     ) : (
                                         <View style={styles.actionRow}>
                                             <TouchableOpacity
-                                                style={[styles.rsvpButton, {
-                                                    backgroundColor: ev.event_type === 'SPONTANEOUS' ? '#000000' : COLORS.purple,
-                                                }]}
+                                                style={styles.rsvpButton}
                                                 onPress={() => handleRsvp(ev.event_id, 'ATTEND')}
                                             >
-                                                <Text style={[styles.rsvpButtonText, { color: COLORS.white }]}>ATTEND</Text>
+                                                <Text style={styles.rsvpButtonText}>ATTEND</Text>
                                             </TouchableOpacity>
                                             <TouchableOpacity
-                                                style={[styles.rsvpButtonOutline, {
-                                                    borderColor: ev.event_type === 'SPONTANEOUS' ? 'rgba(0,0,0,0.45)' : COLORS.borderColor,
-                                                }]}
+                                                style={styles.rsvpButtonOutline}
                                                 onPress={() => handleRsvp(ev.event_id, 'DECLINE')}
                                             >
-                                                <Text style={[styles.rsvpButtonTextOutline, {
-                                                    color: ev.event_type === 'SPONTANEOUS' ? 'rgba(0,0,0,0.65)' : COLORS.lightText,
-                                                }]}>DECLINE</Text>
+                                                <Text style={styles.rsvpButtonTextOutline}>DECLINE</Text>
                                             </TouchableOpacity>
                                         </View>
                                     )}
@@ -523,23 +521,17 @@ export default function FeedPage() {
                             </View>
                         </TouchableOpacity>
                     ))
-                ) : (
+                ) : innerSubView === 'events' ? (
                     <View style={styles.blockWrapper}>
                         <View style={[styles.darkCard, { padding: 28, alignItems: 'center' }]}>
                             <Ionicons name="calendar-outline" size={36} color={COLORS.purple} style={{ marginBottom: 12 }} />
-                            <Text style={styles.inlineLockTitle}>NO EVENTS YET</Text>
-                            <Text style={[styles.inlineLockSubtitle, { marginBottom: 20 }]}>
-                                YOUR CIRCLE HAS NOT CREATED ANY EVENTS.
+                            <Text style={styles.inlineLockTitle}>NO EVENTS</Text>
+                            <Text style={styles.inlineLockSubtitle}>
+                                YOUR CIRCLE HAS NOT POSTED ANY EVENTS YET.
                             </Text>
-                            <TouchableOpacity
-                                style={styles.inlineUnlockButton}
-                                onPress={() => router.push('/create-event')}
-                            >
-                                <Text style={styles.inlineUnlockText}>CREATE EVENT</Text>
-                            </TouchableOpacity>
                         </View>
                     </View>
-                );
+                ) : null;
                 })())}
 
                 {/* DAILY POSTS */}
@@ -621,6 +613,19 @@ export default function FeedPage() {
                     </PostLockOverlay>
                 ))}
 
+
+                {/* No-events note at bottom of ALL tab when circle has no events */}
+                {innerSubView === 'all' && !eventsLoading && eventsForCurrentView.length === 0 && (
+                    <View style={styles.blockWrapper}>
+                        <View style={[styles.darkCard, { padding: 20, alignItems: 'center' }]}>
+                            <Ionicons name="calendar-outline" size={28} color={COLORS.purple} style={{ marginBottom: 8 }} />
+                            <Text style={styles.inlineLockTitle}>NO EVENTS</Text>
+                            <Text style={styles.inlineLockSubtitle}>
+                                YOUR CIRCLE HAS NOT POSTED ANY EVENTS YET.
+                            </Text>
+                        </View>
+                    </View>
+                )}
 
             </ScrollView>
 
@@ -782,13 +787,14 @@ const styles = StyleSheet.create({
     },
     rsvpButton: {
         flex: 1, paddingVertical: 14, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
+        backgroundColor: COLORS.purple,
     },
-    rsvpButtonText: { fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
+    rsvpButtonText: { fontSize: 12, fontWeight: '900', letterSpacing: 1.5, color: COLORS.white },
     rsvpButtonOutline: {
         flex: 1, paddingVertical: 14, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
-        borderWidth: 2,
+        borderWidth: 2, backgroundColor: COLORS.cardDark, borderColor: COLORS.borderColor,
     },
-    rsvpButtonTextOutline: { fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
+    rsvpButtonTextOutline: { fontSize: 12, fontWeight: '900', letterSpacing: 1.5, color: COLORS.lightText },
 
     // Inline lock
     inlineLockOverlay: {

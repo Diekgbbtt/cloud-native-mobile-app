@@ -9,7 +9,7 @@ import { useAuth } from '@/app/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import LocationGate from '@/components/LocationGate';
 import { PlaceAutocomplete } from '@/app/components/PlaceAutocomplete';
-import { formatPlace } from '@/app/utils/formatPlace';
+
 
 const COLORS = {
     background: '#000000',
@@ -34,21 +34,6 @@ const MIN_RADIUS = 1;
 const MAX_RADIUS = 100;
 const DEFAULT_PARTICIPANT_LIMIT = 5;
 const DEFAULT_RADIUS = 20;
-
-const PLACE_SUGGESTIONS = [
-    'Central Park',
-    'City Mall',
-    'Downtown Cafe',
-    'Riverside Walk',
-    'Main Library',
-    'Community Center',
-    'Sports Complex',
-    'Harbor Point',
-    'Sunset Beach',
-    'Old Town Square',
-    'Metro Station',
-    'University Campus',
-];
 
 type EventType = 'SPONTANEOUS' | 'LONG_PLAN';
 
@@ -81,13 +66,11 @@ export default function CreateEventScreen() {
     const [globalTapped, setGlobalTapped] = useState(false);
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
-    const [location, setLocation] = useState('');
     const [selectedPlace, setSelectedPlace] = useState<import('./components/PlaceAutocomplete').SelectedPlace | null>(null);
     const [date, setDate] = useState('');
     const [time, setTime] = useState('');
     const [participantLimit, setParticipantLimit] = useState(DEFAULT_PARTICIPANT_LIMIT);
     const [radius, setRadius] = useState(DEFAULT_RADIUS);
-    const [showLocationSuggestions, setShowLocationSuggestions] = useState(false);
     const [submitting, setSubmitting] = useState(false);
 
     const [dailyUsed, setDailyUsed] = useState<number | null>(null);
@@ -151,9 +134,6 @@ export default function CreateEventScreen() {
     }, [user?.user_id]);
 
     const descWords = wordCount(description);
-    const filteredPlaces = PLACE_SUGGESTIONS.filter((place) =>
-        place.toLowerCase().includes(location.trim().toLowerCase())
-    );
     const titleOk = title.trim().length > 0 && title.length <= MAX_TITLE_CHARS;
     const descOk = descWords <= MAX_DESC_WORDS;
     const dateOk = eventType === 'SPONTANEOUS' || (date.trim().length === 10);
@@ -208,6 +188,13 @@ export default function CreateEventScreen() {
             });
 
             if (!res.ok) {
+                if (res.status === 403) {
+                    Alert.alert(
+                        'Access Restricted',
+                        'Global Bubble events are only available for Business and Influencer accounts.',
+                    );
+                    return;
+                }
                 let detail = `HTTP ${res.status}`;
                 try {
                     const raw = await res.text();
@@ -509,7 +496,7 @@ export default function CreateEventScreen() {
                                         {/* Location */}
                                         <View style={styles.fieldGroup}>
                                             <Text style={styles.label}>LOCATION</Text>
-                                            <PlaceAutocomplete onSelect={(p) => { setSelectedPlace(p); setLocation(p.formatted_address); }} />
+                                            <PlaceAutocomplete onSelect={(p) => setSelectedPlace(p)} />
                                         </View>
 
                                         {/* Date — long-plan only */}

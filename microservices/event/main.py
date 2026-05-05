@@ -285,6 +285,26 @@ def create_ping(req: PingCreateRequest):
         if len(req.description.strip().split()) > 50:
             raise HTTPException(status_code=400, detail="Description must be 50 words or less.")
 
+    # GLOBAL_BUBBLE visibility requires a premium account type
+    if req.visibility == "GLOBAL_BUBBLE":
+        try:
+            _profile = users_table.get_item(
+                Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
+            ).get("Item")
+            if not _profile:
+                raise HTTPException(status_code=404, detail="User profile not found")
+            _account_type = str(_profile.get("account_type", "NORMAL")).upper()
+            if _account_type not in ("BUSINESS", "INFLUENCER"):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Only Business and Influencer accounts can post Global Bubble events.",
+                )
+        except HTTPException:
+            raise
+        except Exception as _e:
+            logger.exception(f"Failed to verify account type for /ping: {_e}")
+            raise HTTPException(status_code=500, detail="Failed to verify account authorization")
+
     window_start = _get_window_start()
     used = _count_user_events_in_window(req.user_id, window_start)
     max_events_per_day = _get_daily_event_limit(req.user_id)
@@ -720,11 +740,18 @@ def update_event(req: EventUpdateRequest):
 
 
 @router.get("/discover")
-async def discover_events(user_id: str):
+async def discover_events(
+    user_id: str,
+    override_lat: float | None = None,
+    override_lon: float | None = None,
+):
     """
     Returns upcoming GLOBAL_BUBBLE events from BUSINESS and INFLUENCER accounts,
     split into AROUND (within discovery radius) and BEYOND (outside radius).
-    
+
+    Optional override_lat/override_lon: treat this coordinate as the viewer's
+    position instead of their stored profile location (used for place search).
+
     Excludes:
     - Events from the viewer's own account
     - Events from friends (they appear in friends-events instead)
@@ -732,28 +759,33 @@ async def discover_events(user_id: str):
     """
     try:
         logger.info(f"[DISCOVER] Request for user_id: {user_id}")
-        
+
         # Get viewer's profile (location and discovery radius)
         profile_resp = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PROFILE"})
         profile = profile_resp.get("Item") or {}
 
         # Get viewer's friends to exclude
         friend_ids = set(_get_friend_ids(user_id))
-        
-        # Parse viewer location
-        viewer_lat_raw = profile.get("location_lat")
-        viewer_lon_raw = profile.get("location_lon")
+
         radius_raw = profile.get("event_discovery_radius_km") or 20
 
         viewer_has_location = False
         viewer_lat = 0.0
         viewer_lon = 0.0
-        try:
-            viewer_lat = float(viewer_lat_raw)
-            viewer_lon = float(viewer_lon_raw)
+
+        if override_lat is not None and override_lon is not None:
+            viewer_lat = override_lat
+            viewer_lon = override_lon
             viewer_has_location = True
-        except (TypeError, ValueError):
-            viewer_has_location = False
+        else:
+            viewer_lat_raw = profile.get("location_lat")
+            viewer_lon_raw = profile.get("location_lon")
+            try:
+                viewer_lat = float(viewer_lat_raw)
+                viewer_lon = float(viewer_lon_raw)
+                viewer_has_location = True
+            except (TypeError, ValueError):
+                viewer_has_location = False
 
         try:
             discovery_radius = float(radius_raw)
@@ -790,7 +822,7 @@ async def discover_events(user_id: str):
             except (TypeError, ValueError):
                 continue
 
-            # Calculate distance
+            # Calculate distance from viewer to event
             distance_km = None
             event_radius_raw = item.get("radius_km")
             try:
@@ -798,9 +830,12 @@ async def discover_events(user_id: str):
             except (TypeError, ValueError):
                 event_radius_km = 20.0
 
-            is_around = event_radius_km <= discovery_radius
             if viewer_has_location:
                 distance_km = haversine_km(viewer_lat, viewer_lon, event_lat, event_lon)
+                is_around = distance_km <= discovery_radius
+            else:
+                # No stored location — cannot categorize; default to local
+                is_around = True
 
             # Filter by creator account type (only BUSINESS and INFLUENCER)
             if creator_id not in creator_profile_cache:

@@ -1,16 +1,19 @@
-import React, { useCallback, useState } from 'react';
-import { View, Text, ScrollView, Image, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+    View, Text, ScrollView, Image, StyleSheet,
+    TouchableOpacity, ActivityIndicator,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import * as Location from 'expo-location';
 import { useAuth } from '@/app/context/AuthContext';
+import { useLocation } from '@/app/context/LocationContext';
 import { BubbleColors, DesignSystem } from '@/constants/theme';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { addParticipatingEvent, getParticipatingEvents, removeParticipatingEvent } from '@/utils/participatingEventsStore';
+import { PlaceAutocomplete, SelectedPlace } from '@/app/components/PlaceAutocomplete';
 
-// ==========================================
-// BUBBLE ELECTRIC BRAND PALETTE
-// ==========================================
 const COLORS = {
     background: BubbleColors.background,
     cardDark: BubbleColors.surface,
@@ -18,11 +21,21 @@ const COLORS = {
     white: BubbleColors.text,
     greyText: BubbleColors.textSecondary,
     lightText: BubbleColors.textSecondary,
-    borderColor: BubbleColors.border
+    borderColor: BubbleColors.border,
 };
 
 const API_BASE_URL = getApiBaseUrl();
 const DEFAULT_EVENT_IMAGE = 'https://images.unsplash.com/photo-1511578314322-379afb476865?w=800&auto=format&fit=crop';
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+    const R = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 type DiscoverEvent = EventData & {
     distance_label?: string;
@@ -34,124 +47,155 @@ type DiscoverEvent = EventData & {
 };
 
 // ==========================================
-// TEMPLATE PLACEHOLDERS
+// EVENT CARD
 // ==========================================
-const MapPlaceholderTemplate = ({ data }: { data: any }) => (
-    <View style={styles.mapContainer}>
-        <View style={styles.mapBackground}>
-            <View style={styles.mapBadge}>
-                <Text style={styles.mapBadgeText}>{data.badge}</Text>
-            </View>
-            {Array.from({ length: data.markers }).map((_, i) => (
-                <View
-                    key={i}
-                    style={[
-                        styles.mapMarker,
-                        { top: 80 + (i * 30), left: 100 + (i * 60) }
-                    ]}
-                >
-                    <View style={styles.markerInner} />
+const EventCard = ({
+    event,
+    onPress,
+}: {
+    event: DiscoverEvent;
+    onPress: () => void;
+}) => (
+    <TouchableOpacity activeOpacity={0.78} onPress={onPress} style={styles.eventCardWrapper}>
+        <View style={styles.eventCard}>
+            <Image
+                source={{ uri: event.cover_image_url || DEFAULT_EVENT_IMAGE }}
+                style={styles.eventImage}
+            />
+            <View style={styles.eventContent}>
+                <View style={styles.eventHeaderRow}>
+                    <Text style={styles.eventTitle} numberOfLines={2}>{event.title}</Text>
+                    {!!event.distance_label && (
+                        <View style={styles.distanceBadge}>
+                            <Text style={styles.distanceText}>{event.distance_label}</Text>
+                        </View>
+                    )}
                 </View>
-            ))}
+                <View style={styles.eventDetailsRow}>
+                    <View style={styles.detailPill}>
+                        <Text style={styles.detailText}>
+                            {new Date(event.start_time).toLocaleTimeString('en-US', {
+                                hour: 'numeric',
+                                minute: '2-digit',
+                            })}
+                        </Text>
+                    </View>
+                    <View style={styles.detailPill}>
+                        <Text style={styles.detailText}>
+                            {new Date(event.start_time).toLocaleDateString('en-US', {
+                                weekday: 'short',
+                                month: 'short',
+                                day: 'numeric',
+                            }).toUpperCase()}
+                        </Text>
+                    </View>
+                </View>
+                <Text style={styles.eventDescription}>
+                    {event.description ||
+                        `Hosted by ${event.created_by_username || 'a creator'}${event.place?.name ? ` at ${event.place.name}` : ''}`}
+                </Text>
+            </View>
         </View>
-    </View>
-);
-
-const EventTemplate = ({ data }: { data: any }) => (
-    <View style={styles.eventCard}>
-        <Image source={{ uri: data.image || DEFAULT_EVENT_IMAGE }} style={styles.eventImage} />
-        <View style={styles.eventContent}>
-            <View style={styles.eventHeaderRow}>
-                <Text style={styles.eventTitle} numberOfLines={2}>{data.title}</Text>
-                <View style={styles.distanceBadge}>
-                    <Text style={styles.distanceText}>{data.distance}</Text>
-                </View>
-            </View>
-
-            <View style={styles.eventDetailsRow}>
-                <View style={styles.detailPill}>
-                    <Text style={styles.detailText}>{data.time}</Text>
-                </View>
-                <View style={styles.detailPill}>
-                    <Text style={styles.detailText}>{data.date}</Text>
-                </View>
-            </View>
-
-            <Text style={styles.eventDescription}>{data.description}</Text>
-        </View>
-    </View>
-);
-
-// ==========================================
-// EMPTY STATE COMPONENT
-// ==========================================
-
-const EmptyState = ({ title, message }: { title: string; message: string }) => (
-    <View style={styles.emptyStateContainer}>
-        <Ionicons name="map" size={64} color={COLORS.purple} />
-        <Text style={styles.emptyStateTitle}>{title}</Text>
-        <Text style={styles.emptyStateText}>{message}</Text>
-    </View>
+    </TouchableOpacity>
 );
 
 // ==========================================
 // MAIN DISCOVER SCREEN
 // ==========================================
 export default function Discover() {
+    const router = useRouter();
     const { user } = useAuth();
-    const [activeTab, setActiveTab] = useState<'aroundYou' | 'beyondYou'>('aroundYou');
-    const [aroundEvents, setAroundEvents] = useState<DiscoverEvent[]>([]);
-    const [beyondEvents, setBeyondEvents] = useState<DiscoverEvent[]>([]);
+    const { coords } = useLocation();
+
+    const [activeTab, setActiveTab] = useState<'local' | 'global'>('local');
+    const [localEvents, setLocalEvents] = useState<DiscoverEvent[]>([]);
+    const [globalEvents, setGlobalEvents] = useState<DiscoverEvent[]>([]);
     const [loading, setLoading] = useState(true);
+    // null = still checking, true/false = resolved
+    const [locationGranted, setLocationGranted] = useState<boolean | null>(null);
     const [selectedEvent, setSelectedEvent] = useState<DiscoverEvent | null>(null);
+    const [accountType, setAccountType] = useState<string | null>(null);
+    const [discoveryRadius, setDiscoveryRadius] = useState(20);
 
-    const loadDiscoverEvents = useCallback(async () => {
-        const userId = user?.user_id;
-        const token = user?.token;
+    // Search state
+    const [searchPlace, setSearchPlace] = useState<SelectedPlace | null>(null);
+    const [searchLocalEvents, setSearchLocalEvents] = useState<DiscoverEvent[]>([]);
+    const [searchGlobalEvents, setSearchGlobalEvents] = useState<DiscoverEvent[]>([]);
+    const [searchLoading, setSearchLoading] = useState(false);
+    const [searchKey, setSearchKey] = useState(0);
 
-        if (!userId || !token) {
-            setAroundEvents([]);
-            setBeyondEvents([]);
-            setLoading(false);
-            return;
-        }
-
-        setLoading(true);
-        try {
-            console.log('[DISCOVER] Fetching from:', `${API_BASE_URL}/event/discover?user_id=${userId}`);
-            const response = await fetch(`${API_BASE_URL}/event/discover?user_id=${encodeURIComponent(userId)}`, {
-                headers: { Authorization: `Bearer ${token}` },
-            });
-
-            console.log('[DISCOVER] Response status:', response.status);
-            if (!response.ok) {
-                const errorText = await response.text();
-                console.error('[DISCOVER] Error response:', errorText);
-                throw new Error(`HTTP ${response.status}: ${errorText}`);
-            }
-
-            const data = await response.json();
-            console.log('[DISCOVER] Data received:', { around: data.around?.length, beyond: data.beyond?.length });
-            setAroundEvents((data.around ?? []) as DiscoverEvent[]);
-            setBeyondEvents((data.beyond ?? []) as DiscoverEvent[]);
-        } catch (error) {
-            console.error('[DISCOVER] Failed to load events:', error);
-            setAroundEvents([]);
-            setBeyondEvents([]);
-        } finally {
-            setLoading(false);
-        }
-    }, [user?.token, user?.user_id]);
-
+    const canCreateEvent = accountType === 'BUSINESS' || accountType === 'INFLUENCER';
     const currentUserId = user?.user_id;
 
-    const isSelectedParticipating = !!selectedEvent && !!currentUserId
-        ? getParticipatingEvents(currentUserId).some((item) => item.event_id === selectedEvent.event_id)
-        : false;
+    // Fetch account type + discovery radius once
+    useEffect(() => {
+        if (!user?.user_id || !user?.token) return;
+        fetch(`${API_BASE_URL}/user/profile?user_id=${user.user_id}`, {
+            headers: { Authorization: `Bearer ${user.token}` },
+        })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+                if (data) {
+                    setAccountType(data.account_type ?? 'NORMAL');
+                    setDiscoveryRadius(Number(data.event_discovery_radius_km) || 20);
+                }
+            })
+            .catch(() => {});
+    }, [user?.user_id]);
+
+    // On every focus: re-check location permission then load events
+    useFocusEffect(
+        useCallback(() => {
+            setLocationGranted(null);
+            setLoading(true);
+
+            const load = async () => {
+                try {
+                    const { status } = await Location.getForegroundPermissionsAsync();
+                    const granted = status === 'granted';
+                    setLocationGranted(granted);
+
+                    if (!granted || !user?.user_id || !user?.token) {
+                        setLoading(false);
+                        return;
+                    }
+
+                    const res = await fetch(
+                        `${API_BASE_URL}/event/discover?user_id=${encodeURIComponent(user.user_id)}`,
+                        { headers: { Authorization: `Bearer ${user.token}` } },
+                    );
+
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                    const data = await res.json();
+                    setLocalEvents((data.around ?? []) as DiscoverEvent[]);
+                    setGlobalEvents((data.beyond ?? []) as DiscoverEvent[]);
+                } catch (err) {
+                    console.error('[DISCOVER]', err);
+                    setLocalEvents([]);
+                    setGlobalEvents([]);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            void load();
+        }, [user?.user_id, user?.token]),
+    );
+
+    const isSelectedParticipating =
+        !!selectedEvent && !!currentUserId
+            ? getParticipatingEvents(currentUserId).some((e) => e.event_id === selectedEvent.event_id)
+            : false;
 
     const handleAttend = async (eventId: string) => {
         if (!currentUserId || !user?.token) return;
-        const event = aroundEvents.find((item) => item.event_id === eventId) ?? beyondEvents.find((item) => item.event_id === eventId) ?? selectedEvent;
+        const event =
+            localEvents.find((e) => e.event_id === eventId) ??
+            globalEvents.find((e) => e.event_id === eventId) ??
+            searchLocalEvents.find((e) => e.event_id === eventId) ??
+            searchGlobalEvents.find((e) => e.event_id === eventId) ??
+            selectedEvent;
         if (!event) return;
         setSelectedEvent(null);
         addParticipatingEvent(currentUserId, {
@@ -180,8 +224,10 @@ export default function Discover() {
     const handleDecline = async (eventId: string) => {
         if (!currentUserId || !user?.token) return;
         setSelectedEvent(null);
-        setAroundEvents((prev) => prev.filter((item) => item.event_id !== eventId));
-        setBeyondEvents((prev) => prev.filter((item) => item.event_id !== eventId));
+        setLocalEvents((prev) => prev.filter((e) => e.event_id !== eventId));
+        setGlobalEvents((prev) => prev.filter((e) => e.event_id !== eventId));
+        setSearchLocalEvents((prev) => prev.filter((e) => e.event_id !== eventId));
+        setSearchGlobalEvents((prev) => prev.filter((e) => e.event_id !== eventId));
         removeParticipatingEvent(currentUserId, eventId);
         try {
             await fetch(`${API_BASE_URL}/event/rsvp`, {
@@ -192,70 +238,120 @@ export default function Discover() {
         } catch {}
     };
 
-    useFocusEffect(
-        useCallback(() => {
-            void loadDiscoverEvents();
-        }, [loadDiscoverEvents])
-    );
-
-    const currentEvents = activeTab === 'aroundYou' ? aroundEvents : beyondEvents;
-    const currentBadge = activeTab === 'aroundYou'
-        ? `${aroundEvents.length} global events nearby`
-        : `${beyondEvents.length} global events farther out`;
-    const currentEmptyState = activeTab === 'aroundYou'
-        ? {
-            title: 'No events nearby yet',
-            message: 'Check back later for nearby Global Bubble events from people you do not follow.',
+    const handlePlaceSelect = async (place: SelectedPlace) => {
+        if (!user?.user_id || !user?.token) return;
+        setSearchPlace(place);
+        setSearchLoading(true);
+        try {
+            const res = await fetch(
+                `${API_BASE_URL}/event/discover?user_id=${encodeURIComponent(user.user_id)}&override_lat=${place.lat}&override_lon=${place.lon}`,
+                { headers: { Authorization: `Bearer ${user.token}` } },
+            );
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            setSearchLocalEvents((data.around ?? []) as DiscoverEvent[]);
+            setSearchGlobalEvents((data.beyond ?? []) as DiscoverEvent[]);
+            if (coords) {
+                const dist = haversineKm(coords.lat, coords.lon, place.lat, place.lon);
+                setActiveTab(dist <= discoveryRadius ? 'local' : 'global');
+            }
+        } catch (err) {
+            console.error('[DISCOVER SEARCH]', err);
+            setSearchLocalEvents([]);
+            setSearchGlobalEvents([]);
+        } finally {
+            setSearchLoading(false);
         }
-        : {
-            title: 'No farther-out events yet',
-            message: 'There are no additional Global Bubble events outside your current discovery radius right now.',
-        };
+    };
 
-    const currentData = currentEvents.length === 0
-        ? []
-        : [
-            {
-                type: 'mapPlaceholder',
-                data: {
-                    badge: currentBadge,
-                    markers: Math.max(1, Math.min(currentEvents.length, 4)),
-                },
-            },
-            ...currentEvents.map((event, index) => ({
-                type: 'event',
-                data: {
-                    id: event.event_id,
-                    image: event.cover_image_url || DEFAULT_EVENT_IMAGE,
-                    title: event.title,
-                    distance: event.distance_label || '',
-                    time: new Date(event.start_time).toLocaleTimeString('en-US', {
-                        hour: 'numeric',
-                        minute: '2-digit',
-                    }),
-                    date: new Date(event.start_time).toLocaleDateString('en-US', {
-                        weekday: 'short',
-                        month: 'short',
-                        day: 'numeric',
-                    }).toUpperCase(),
-                    description: event.description || `Hosted by ${event.created_by_username || 'a creator'}${event.place?.name ? ` at ${event.place.name}` : ''}`,
-                },
-                key: `${event.event_id}-${index}`,
-                event,
-            })),
-        ];
+    const handleClearSearch = () => {
+        setSearchPlace(null);
+        setSearchLocalEvents([]);
+        setSearchGlobalEvents([]);
+        setSearchKey((k) => k + 1);
+    };
 
-    const renderBlock = (block: any, index: number) => {
-        switch (block.type) {
-            case 'mapPlaceholder': return <MapPlaceholderTemplate key={index} data={block.data} />;
-            case 'event':
-                return (
-                    <TouchableOpacity key={index} activeOpacity={0.78} onPress={() => setSelectedEvent(block.event)}>
-                        <EventTemplate data={block.data} />
-                    </TouchableOpacity>
-                );
-            default: return null;
+    const renderContent = () => {
+        // Still checking permission or loading events
+        if (locationGranted === null || loading || searchLoading) {
+            return (
+                <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="large" color={COLORS.purple} />
+                </View>
+            );
         }
+
+        // Location permission not granted
+        if (!locationGranted) {
+            return (
+                <View style={styles.blockWrapper}>
+                    <View style={[styles.infoCard, { padding: 28, alignItems: 'center' }]}>
+                        <Ionicons
+                            name="location-outline"
+                            size={36}
+                            color={COLORS.purple}
+                            style={{ marginBottom: 12 }}
+                        />
+                        <Text style={styles.emptyTitle}>LOCATION ACCESS REQUIRED</Text>
+                        <Text style={styles.emptySubtitle}>
+                            ALLOW LOCATION ACCESS ON YOUR DEVICE TO DISCOVER EVENTS IN YOUR AREA.
+                        </Text>
+                    </View>
+                </View>
+            );
+        }
+
+        const events = searchPlace !== null
+            ? (activeTab === 'local' ? searchLocalEvents : searchGlobalEvents)
+            : (activeTab === 'local' ? localEvents : globalEvents);
+
+        // No events in this category
+        if (events.length === 0) {
+            const isLocal = activeTab === 'local';
+            return (
+                <View style={styles.blockWrapper}>
+                    <View style={[styles.infoCard, { padding: 28, alignItems: 'center' }]}>
+                        <Ionicons
+                            name="calendar-outline"
+                            size={36}
+                            color={COLORS.purple}
+                            style={{ marginBottom: 12 }}
+                        />
+                        <Text style={styles.emptyTitle}>
+                            {isLocal
+                                ? 'NO EVENTS IN YOUR LOCAL AREA'
+                                : 'NO EVENTS IN THE GLOBAL AREA'}
+                        </Text>
+                        <Text style={[styles.emptySubtitle, canCreateEvent ? { marginBottom: 20 } : {}]}>
+                            {isLocal
+                                ? 'No upcoming events near you right now. Check back later.'
+                                : 'No upcoming events outside your local area right now. Check back later.'}
+                        </Text>
+                        {canCreateEvent && (
+                            <TouchableOpacity
+                                style={styles.createButton}
+                                onPress={() => router.push('/create-event')}
+                            >
+                                <Text style={styles.createButtonText}>CREATE EVENT</Text>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+                </View>
+            );
+        }
+
+        // Events list
+        return (
+            <>
+                {events.map((event) => (
+                    <EventCard
+                        key={event.event_id}
+                        event={event}
+                        onPress={() => setSelectedEvent(event)}
+                    />
+                ))}
+            </>
+        );
     };
 
     return (
@@ -263,39 +359,44 @@ export default function Discover() {
 
             {/* LOUD TYPOGRAPHIC HEADER */}
             <View style={styles.loudHeader}>
-                <TouchableOpacity onPress={() => setActiveTab('aroundYou')}>
-                    <Text style={[styles.massiveTab, activeTab === 'aroundYou' && styles.massiveTabActive]}>
-                        AROUND
+                <TouchableOpacity onPress={() => setActiveTab('local')}>
+                    <Text style={[styles.massiveTab, activeTab === 'local' && styles.massiveTabActive]}>
+                        LOCAL
                     </Text>
                 </TouchableOpacity>
 
                 <Text style={styles.slash}>/</Text>
 
-                <TouchableOpacity onPress={() => setActiveTab('beyondYou')}>
-                    <Text style={[styles.massiveTab, activeTab === 'beyondYou' && styles.massiveTabActive]}>
-                        BEYOND
+                <TouchableOpacity onPress={() => setActiveTab('global')}>
+                    <Text style={[styles.massiveTab, activeTab === 'global' && styles.massiveTabActive]}>
+                        GLOBAL
                     </Text>
                 </TouchableOpacity>
             </View>
 
-            {/* Brutalist Rounded Ticker */}
-            <View style={styles.tickerBanner}>
-                <Text style={styles.tickerText}>Check out the events for you and your community</Text>
+            {/* Search bar */}
+            <View style={styles.searchBarWrapper}>
+                <PlaceAutocomplete key={searchKey} onSelect={handlePlaceSelect} />
             </View>
 
-            {loading ? (
-                <View style={styles.loadingContainer}>
-                    <ActivityIndicator size="large" color={COLORS.purple} />
+            {/* Search-active banner */}
+            {searchPlace && (
+                <View style={[styles.tickerBanner, styles.searchActiveBanner]}>
+                    <Text style={[styles.tickerText, { flex: 1 }]} numberOfLines={1}>
+                        {searchPlace.name || searchPlace.formatted_address}
+                    </Text>
+                    <TouchableOpacity onPress={handleClearSearch} style={styles.clearSearchBtn}>
+                        <Ionicons name="close-circle" size={18} color={COLORS.white} />
+                    </TouchableOpacity>
                 </View>
-            ) : (
-                <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-                    {currentData.length === 0 ? (
-                        <EmptyState title={currentEmptyState.title} message={currentEmptyState.message} />
-                    ) : (
-                        currentData.map((block, index) => renderBlock(block, index))
-                    )}
-                </ScrollView>
             )}
+
+            <ScrollView
+                contentContainerStyle={styles.scrollContent}
+                showsVerticalScrollIndicator={false}
+            >
+                {renderContent()}
+            </ScrollView>
 
             <EventDetailModal
                 event={selectedEvent}
@@ -313,16 +414,16 @@ export default function Discover() {
 }
 
 // ==========================================
-// BOLD & ROUNDED STYLES
+// STYLES
 // ==========================================
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: COLORS.background
+        backgroundColor: COLORS.background,
     },
     scrollContent: {
         paddingHorizontal: 16,
-        paddingBottom: 120
+        paddingBottom: 120,
     },
     loadingContainer: {
         flex: 1,
@@ -356,7 +457,13 @@ const styles = StyleSheet.create({
         letterSpacing: -1.5,
     },
 
-    // MISSION TICKER (Now a floating pill)
+    // SEARCH BAR
+    searchBarWrapper: {
+        paddingHorizontal: 16,
+        marginBottom: 12,
+    },
+
+    // TICKER PILL
     tickerBanner: {
         backgroundColor: COLORS.purple,
         paddingVertical: 12,
@@ -367,66 +474,78 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         borderWidth: 1.5,
         borderColor: COLORS.purple,
+        flexDirection: 'row',
         ...DesignSystem.shadow.sm,
+    },
+    searchActiveBanner: {
+        backgroundColor: COLORS.cardDark,
+        borderColor: COLORS.purple,
     },
     tickerText: {
         color: COLORS.white,
         fontSize: 13,
         fontWeight: '600',
         letterSpacing: 0.3,
+        textAlign: 'center',
+        flex: 1,
+    },
+    clearSearchBtn: {
+        marginLeft: 8,
     },
 
-    // Map Placeholder
-    mapContainer: {
-        marginBottom: 28,
-        borderWidth: 1.5,
-        borderColor: COLORS.borderColor,
-        borderRadius: DesignSystem.borderRadius.large,
-        overflow: 'hidden',
-        ...DesignSystem.shadow.sm,
+    // BLOCK WRAPPER (mirrors Feed's blockWrapper)
+    blockWrapper: {
+        marginBottom: 30,
     },
-    mapBackground: {
-        height: 220,
+
+    // INFO / EMPTY-STATE CARD (mirrors Feed's darkCard)
+    infoCard: {
+        borderRadius: 24,
         backgroundColor: COLORS.cardDark,
-    },
-    mapBadge: {
-        position: 'absolute',
-        top: 14,
-        left: 14,
-        backgroundColor: COLORS.white,
-        paddingVertical: 6,
-        paddingHorizontal: 12,
-        borderRadius: DesignSystem.borderRadius.medium,
-        borderWidth: 1.5,
-        borderColor: COLORS.white,
-    },
-    mapBadgeText: {
-        color: COLORS.background,
-        fontSize: 11,
-        fontWeight: '700',
-        letterSpacing: 1,
-    },
-    mapMarker: {
-        position: 'absolute',
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        backgroundColor: 'rgba(157, 78, 221, 0.2)',
-        justifyContent: 'center',
-        alignItems: 'center',
+        overflow: 'hidden',
         borderWidth: 2,
-        borderColor: COLORS.purple
-    },
-    markerInner: {
-        width: 10,
-        height: 10,
-        borderRadius: 5,
-        backgroundColor: COLORS.purple
+        borderColor: COLORS.borderColor,
     },
 
-    // Event Card
-    eventCard: {
+    // EMPTY STATE TEXT (mirrors Feed's inlineLockTitle / inlineLockSubtitle)
+    emptyTitle: {
+        fontSize: 24,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -0.5,
+        textAlign: 'center',
+    },
+    emptySubtitle: {
+        color: COLORS.lightText,
+        fontSize: 11,
+        fontWeight: '900',
+        letterSpacing: 1,
+        textAlign: 'center',
+        lineHeight: 18,
+        marginTop: 10,
+    },
+
+    // CREATE BUTTON (mirrors Feed's inlineUnlockButton / inlineUnlockText)
+    createButton: {
+        backgroundColor: COLORS.purple,
+        paddingVertical: 14,
+        paddingHorizontal: 20,
+        borderRadius: 20,
+        width: '100%',
+        alignItems: 'center',
+    },
+    createButtonText: {
+        color: COLORS.background,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 1.5,
+    },
+
+    // EVENT CARD
+    eventCardWrapper: {
         marginBottom: 24,
+    },
+    eventCard: {
         borderWidth: 1.5,
         borderColor: COLORS.borderColor,
         backgroundColor: COLORS.cardDark,
@@ -441,13 +560,13 @@ const styles = StyleSheet.create({
         borderBottomColor: COLORS.borderColor,
     },
     eventContent: {
-        padding: 20
+        padding: 20,
     },
     eventHeaderRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'flex-start',
-        marginBottom: 16
+        marginBottom: 16,
     },
     eventTitle: {
         flex: 1,
@@ -477,7 +596,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         marginBottom: 16,
         gap: 10,
-        flexWrap: 'wrap'
+        flexWrap: 'wrap',
     },
     detailPill: {
         borderWidth: 1.5,
@@ -496,26 +615,6 @@ const styles = StyleSheet.create({
         color: COLORS.lightText,
         fontSize: 15,
         lineHeight: 24,
-        fontWeight: '500'
+        fontWeight: '500',
     },
-    emptyStateContainer: {
-        marginTop: 48,
-        alignItems: 'center',
-        paddingHorizontal: 24,
-        paddingVertical: 36,
-        backgroundColor: 'transparent'
-    },
-    emptyStateTitle: {
-        marginTop: 18,
-        fontSize: 20,
-        color: COLORS.white,
-        fontWeight: '800'
-    },
-    emptyStateText: {
-        marginTop: 8,
-        fontSize: 14,
-        color: COLORS.lightText,
-        textAlign: 'center',
-        lineHeight: 20
-    }
 });
