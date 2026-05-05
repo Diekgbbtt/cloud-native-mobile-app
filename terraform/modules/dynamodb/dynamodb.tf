@@ -75,6 +75,18 @@ resource "aws_dynamodb_table" "events" {
     type = "S"
   }
 
+  attribute {
+    name = "is_global"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "GlobalEventsTimeIndex"
+    hash_key        = "is_global"
+    range_key       = "start_time"
+    projection_type = "ALL"
+  }
+
   global_secondary_index {
     name            = "EventScopeStartIndex"
     hash_key        = "event_scope"

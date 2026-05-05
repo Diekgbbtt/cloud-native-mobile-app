@@ -313,3 +313,9 @@ In case you run into "C:/Program Files/Git/seed/seed.sh: No such file or directo
 docker exec -it localstack-main bash -lc "sed -i 's/\r$//' /seed/seed.sh"
 docker exec -it localstack-main bash /seed/seed.sh
 ``` 
+## Testing
+
+To run the test suite you can execute individual tests directly in the specific module folders.
+Currently there are integration scripts like `test_dynamodb.sh` available in `modules/dynamodb`.
+
+Make sure that `LocalStack` container is running (`docker ps | grep localstack-main`) and `terraform apply` has been run on dev environment before starting the tests.

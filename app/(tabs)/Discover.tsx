@@ -1,8 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-    View, Text, ScrollView, Image, StyleSheet,
-    TouchableOpacity, ActivityIndicator,
-} from 'react-native';
+import { View, Text, FlatList, RefreshControl, Image, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
@@ -12,6 +9,8 @@ import { BubbleColors, DesignSystem } from '@/constants/theme';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { addParticipatingEvent, getParticipatingEvents, removeParticipatingEvent } from '@/utils/participatingEventsStore';
+import { clearCachedFeed, getCachedFeed, setCachedFeed } from '@/utils/feedCache';
+import { normalizeDiscoverFeedItems } from '@/utils/discoverFeed';
 import { PlaceAutocomplete, SelectedPlace } from '@/app/components/PlaceAutocomplete';
 
 const COLORS = {
@@ -123,6 +122,20 @@ export default function Discover() {
     const [searchGlobalEvents, setSearchGlobalEvents] = useState<DiscoverEvent[]>([]);
     const [searchLoading, setSearchLoading] = useState(false);
     const [searchKey, setSearchKey] = useState(0);
+    const [localOffset, setLocalOffset] = useState(0);
+    const [globalOffset, setGlobalOffset] = useState(0);
+    const [hasMoreLocal, setHasMoreLocal] = useState(true);
+    const [hasMoreGlobal, setHasMoreGlobal] = useState(true);
+
+    const [searchLocalOffset, setSearchLocalOffset] = useState(0);
+    const [searchGlobalOffset, setSearchGlobalOffset] = useState(0);
+    const [hasMoreSearchLocal, setHasMoreSearchLocal] = useState(true);
+    const [hasMoreSearchGlobal, setHasMoreSearchGlobal] = useState(true);
+
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
+
+    const limit = 50;
 
     const canCreateEvent = accountType === 'BUSINESS' || accountType === 'INFLUENCER';
     const currentUserId = user?.user_id;
@@ -144,44 +157,76 @@ export default function Discover() {
     }, [user?.user_id]);
 
     // On every focus: re-check location permission then load events
+    
+    const fetchFeeds = async (lat: number, lon: number, offset: number, isSearch: boolean, bypassCache: boolean) => {
+        if (!user?.user_id || !user?.token) return { local: [], global: [] };
+
+        const participatingEventIds = currentUserId
+            ? getParticipatingEvents(currentUserId).map((event) => event.event_id)
+            : [];
+
+        try {
+            const fetchType = async (type: 'around' | 'beyond') => {
+                if (offset === 0 && !isSearch && !bypassCache) {
+                    const cached = await getCachedFeed<DiscoverEvent[]>(type, lat, lon);
+                    if (cached) return normalizeDiscoverFeedItems(cached, participatingEventIds) as DiscoverEvent[];
+                }
+
+                const res = await fetch(
+                    `${API_BASE_URL}/feed/${type}?user_id=${encodeURIComponent(user.user_id)}&lat=${lat}&lon=${lon}&offset=${offset}&limit=${limit}`,
+                    { headers: { Authorization: `Bearer ${user.token}` } }
+                );
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                const items = normalizeDiscoverFeedItems(data, participatingEventIds) as DiscoverEvent[];
+                if (offset === 0 && !isSearch) {
+                    await setCachedFeed(type, lat, lon, items);
+                }
+                return items;
+            };
+
+            const [local, global] = await Promise.all([
+                fetchType('around'),
+                fetchType('beyond')
+            ]);
+            return { local, global };
+        } catch (err) {
+            console.error('[DISCOVER FEEDS ERROR]', err);
+            return { local: [], global: [] };
+        }
+    };
+
     useFocusEffect(
         useCallback(() => {
-            setLocationGranted(null);
-            setLoading(true);
-
-            const load = async () => {
+            const checkLocationAndLoad = async () => {
                 try {
                     const { status } = await Location.getForegroundPermissionsAsync();
                     const granted = status === 'granted';
                     setLocationGranted(granted);
 
-                    if (!granted || !user?.user_id || !user?.token) {
+                    if (!granted || !user?.user_id || !user?.token || !coords) {
                         setLoading(false);
                         return;
                     }
 
-                    const res = await fetch(
-                        `${API_BASE_URL}/event/discover?user_id=${encodeURIComponent(user.user_id)}`,
-                        { headers: { Authorization: `Bearer ${user.token}` } },
-                    );
-
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-                    const data = await res.json();
-                    setLocalEvents((data.around ?? []) as DiscoverEvent[]);
-                    setGlobalEvents((data.beyond ?? []) as DiscoverEvent[]);
+                    setLoading(true);
+                    const { local, global } = await fetchFeeds(coords.lat, coords.lon, 0, false, false);
+                    setLocalEvents(local);
+                    setGlobalEvents(global);
+                    setLocalOffset(local.length);
+                    setGlobalOffset(global.length);
+                    setHasMoreLocal(local.length === limit);
+                    setHasMoreGlobal(global.length === limit);
                 } catch (err) {
                     console.error('[DISCOVER]', err);
-                    setLocalEvents([]);
-                    setGlobalEvents([]);
                 } finally {
                     setLoading(false);
                 }
             };
-
-            void load();
-        }, [user?.user_id, user?.token]),
+            void checkLocationAndLoad();
+        }, [user?.user_id, user?.token, coords?.lat, coords?.lon, currentUserId])
     );
+
 
     const isSelectedParticipating =
         !!selectedEvent && !!currentUserId
@@ -238,19 +283,20 @@ export default function Discover() {
         } catch {}
     };
 
+    
     const handlePlaceSelect = async (place: SelectedPlace) => {
         if (!user?.user_id || !user?.token) return;
         setSearchPlace(place);
         setSearchLoading(true);
         try {
-            const res = await fetch(
-                `${API_BASE_URL}/event/discover?user_id=${encodeURIComponent(user.user_id)}&override_lat=${place.lat}&override_lon=${place.lon}`,
-                { headers: { Authorization: `Bearer ${user.token}` } },
-            );
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            setSearchLocalEvents((data.around ?? []) as DiscoverEvent[]);
-            setSearchGlobalEvents((data.beyond ?? []) as DiscoverEvent[]);
+            const { local, global } = await fetchFeeds(place.lat, place.lon, 0, true, false);
+            setSearchLocalEvents(local);
+            setSearchGlobalEvents(global);
+            setSearchLocalOffset(local.length);
+            setSearchGlobalOffset(global.length);
+            setHasMoreSearchLocal(local.length === limit);
+            setHasMoreSearchGlobal(global.length === limit);
+
             if (coords) {
                 const dist = haversineKm(coords.lat, coords.lon, place.lat, place.lon);
                 setActiveTab(dist <= discoveryRadius ? 'local' : 'global');
@@ -264,97 +310,120 @@ export default function Discover() {
         }
     };
 
+
+    
     const handleClearSearch = () => {
         setSearchPlace(null);
         setSearchLocalEvents([]);
         setSearchGlobalEvents([]);
+        setSearchLocalOffset(0);
+        setSearchGlobalOffset(0);
         setSearchKey((k) => k + 1);
     };
 
-    const renderContent = () => {
-        // Still checking permission or loading events
-        if (locationGranted === null || loading || searchLoading) {
-            return (
-                <View style={styles.loadingContainer}>
-                    <ActivityIndicator size="large" color={COLORS.purple} />
-                </View>
-            );
+
+
+    const handleRefresh = async () => {
+        if (!user?.user_id || !user?.token || !locationGranted) return;
+        
+        let fetchLat = searchPlace ? searchPlace.lat : coords?.lat;
+        let fetchLon = searchPlace ? searchPlace.lon : coords?.lon;
+
+        if (!fetchLat || !fetchLon) return;
+
+        setRefreshing(true);
+        try {
+            if (!searchPlace) {
+                await Promise.all([
+                    clearCachedFeed('around', fetchLat, fetchLon),
+                    clearCachedFeed('beyond', fetchLat, fetchLon),
+                ]);
+            }
+
+            const { local, global } = await fetchFeeds(fetchLat, fetchLon, 0, !!searchPlace, true);
+            if (searchPlace) {
+                setSearchLocalEvents(local);
+                setSearchGlobalEvents(global);
+                setSearchLocalOffset(local.length);
+                setSearchGlobalOffset(global.length);
+                setHasMoreSearchLocal(local.length === limit);
+                setHasMoreSearchGlobal(global.length === limit);
+            } else {
+                setLocalEvents(local);
+                setGlobalEvents(global);
+                setLocalOffset(local.length);
+                setGlobalOffset(global.length);
+                setHasMoreLocal(local.length === limit);
+                setHasMoreGlobal(global.length === limit);
+            }
+        } catch (e) {
+            console.error('[REFRESH ERROR]', e);
+        } finally {
+            setRefreshing(false);
         }
+    };
 
-        // Location permission not granted
-        if (!locationGranted) {
-            return (
-                <View style={styles.blockWrapper}>
-                    <View style={[styles.infoCard, { padding: 28, alignItems: 'center' }]}>
-                        <Ionicons
-                            name="location-outline"
-                            size={36}
-                            color={COLORS.purple}
-                            style={{ marginBottom: 12 }}
-                        />
-                        <Text style={styles.emptyTitle}>LOCATION ACCESS REQUIRED</Text>
-                        <Text style={styles.emptySubtitle}>
-                            ALLOW LOCATION ACCESS ON YOUR DEVICE TO DISCOVER EVENTS IN YOUR AREA.
-                        </Text>
-                    </View>
-                </View>
+    const handleLoadMore = async () => {
+        if (loadingMore) return;
+        
+        const isSearch = !!searchPlace;
+        const isLocal = activeTab === 'local';
+        let hasMore = isSearch ? (isLocal ? hasMoreSearchLocal : hasMoreSearchGlobal) : (isLocal ? hasMoreLocal : hasMoreGlobal);
+        if (!hasMore) return;
+        
+        let fetchLat = searchPlace ? searchPlace.lat : coords?.lat;
+        let fetchLon = searchPlace ? searchPlace.lon : coords?.lon;
+
+        if (!user?.user_id || !user?.token || !fetchLat || !fetchLon) return;
+
+        setLoadingMore(true);
+        try {
+            const type = isLocal ? 'around' : 'beyond';
+            const offset = isSearch ? (isLocal ? searchLocalOffset : searchGlobalOffset) : (isLocal ? localOffset : globalOffset);
+
+            const res = await fetch(
+                `${API_BASE_URL}/feed/${type}?user_id=${encodeURIComponent(user.user_id)}&lat=${fetchLat}&lon=${fetchLon}&offset=${offset}&limit=${limit}`,
+                { headers: { Authorization: `Bearer ${user.token}` } }
             );
+
+            if (res.ok) {
+                const data = await res.json();
+                const participatingEventIds = currentUserId
+                    ? getParticipatingEvents(currentUserId).map((event) => event.event_id)
+                    : [];
+                const items = normalizeDiscoverFeedItems(data, participatingEventIds) as DiscoverEvent[];
+
+                if (isSearch) {
+                    if (isLocal) {
+                        setSearchLocalEvents(prev => [...prev, ...items]);
+                        setSearchLocalOffset(prev => prev + items.length);
+                        setHasMoreSearchLocal(items.length === limit);
+                    } else {
+                        setSearchGlobalEvents(prev => [...prev, ...items]);
+                        setSearchGlobalOffset(prev => prev + items.length);
+                        setHasMoreSearchGlobal(items.length === limit);
+                    }
+                } else {
+                    if (isLocal) {
+                        setLocalEvents(prev => [...prev, ...items]);
+                        setLocalOffset(prev => prev + items.length);
+                        setHasMoreLocal(items.length === limit);
+                    } else {
+                        setGlobalEvents(prev => [...prev, ...items]);
+                        setGlobalOffset(prev => prev + items.length);
+                        setHasMoreGlobal(items.length === limit);
+                    }
+                }
+            }
+        } catch (e) {
+            console.error('[LOAD MORE ERROR]', e);
+        } finally {
+            setLoadingMore(false);
         }
-
-        const events = searchPlace !== null
-            ? (activeTab === 'local' ? searchLocalEvents : searchGlobalEvents)
-            : (activeTab === 'local' ? localEvents : globalEvents);
-
-        // No events in this category
-        if (events.length === 0) {
-            const isLocal = activeTab === 'local';
-            return (
-                <View style={styles.blockWrapper}>
-                    <View style={[styles.infoCard, { padding: 28, alignItems: 'center' }]}>
-                        <Ionicons
-                            name="calendar-outline"
-                            size={36}
-                            color={COLORS.purple}
-                            style={{ marginBottom: 12 }}
-                        />
-                        <Text style={styles.emptyTitle}>
-                            {isLocal
-                                ? 'NO EVENTS IN YOUR LOCAL AREA'
-                                : 'NO EVENTS IN THE GLOBAL AREA'}
-                        </Text>
-                        <Text style={[styles.emptySubtitle, canCreateEvent ? { marginBottom: 20 } : {}]}>
-                            {isLocal
-                                ? 'No upcoming events near you right now. Check back later.'
-                                : 'No upcoming events outside your local area right now. Check back later.'}
-                        </Text>
-                        {canCreateEvent && (
-                            <TouchableOpacity
-                                style={styles.createButton}
-                                onPress={() => router.push('/create-event')}
-                            >
-                                <Text style={styles.createButtonText}>CREATE EVENT</Text>
-                            </TouchableOpacity>
-                        )}
-                    </View>
-                </View>
-            );
-        }
-
-        // Events list
-        return (
-            <>
-                {events.map((event) => (
-                    <EventCard
-                        key={event.event_id}
-                        event={event}
-                        onPress={() => setSelectedEvent(event)}
-                    />
-                ))}
-            </>
-        );
     };
 
     return (
+
         <View style={styles.container}>
 
             {/* LOUD TYPOGRAPHIC HEADER */}
@@ -391,12 +460,71 @@ export default function Discover() {
                 </View>
             )}
 
-            <ScrollView
-                contentContainerStyle={styles.scrollContent}
-                showsVerticalScrollIndicator={false}
-            >
-                {renderContent()}
-            </ScrollView>
+            
+            {(() => {
+                if (locationGranted === null || loading || searchLoading) {
+                    return (
+                        <View style={styles.loadingContainer}>
+                            <ActivityIndicator size="large" color={COLORS.purple} />
+                        </View>
+                    );
+                }
+                if (!locationGranted) {
+                    return (
+                        <View style={styles.blockWrapper}>
+                            <View style={[styles.infoCard, { padding: 28, alignItems: 'center' }]}>
+                                <Ionicons name="location-outline" size={36} color={COLORS.purple} style={{ marginBottom: 12 }} />
+                                <Text style={styles.emptyTitle}>LOCATION ACCESS REQUIRED</Text>
+                                <Text style={styles.emptySubtitle}>ALLOW LOCATION ACCESS ON YOUR DEVICE TO DISCOVER EVENTS IN YOUR AREA.</Text>
+                            </View>
+                        </View>
+                    );
+                }
+
+                const data = searchPlace !== null
+                    ? (activeTab === 'local' ? searchLocalEvents : searchGlobalEvents)
+                    : (activeTab === 'local' ? localEvents : globalEvents);
+
+                return (
+                    <FlatList
+                        data={data}
+                        keyExtractor={(item) => item.event_id}
+                        contentContainerStyle={styles.scrollContent}
+                        showsVerticalScrollIndicator={false}
+                        renderItem={({ item }) => (
+                            <EventCard event={item} onPress={() => setSelectedEvent(item)} />
+                        )}
+                        onEndReached={handleLoadMore}
+                        onEndReachedThreshold={0.5}
+                        ListEmptyComponent={() => {
+                            const isLocal = activeTab === 'local';
+                            return (
+                                <View style={styles.blockWrapper}>
+                                    <View style={[styles.infoCard, { padding: 28, alignItems: 'center' }]}>
+                                        <Ionicons name="calendar-outline" size={36} color={COLORS.purple} style={{ marginBottom: 12 }} />
+                                        <Text style={styles.emptyTitle}>
+                                            {isLocal ? 'NO EVENTS IN YOUR LOCAL AREA' : 'NO EVENTS IN THE GLOBAL AREA'}
+                                        </Text>
+                                        <Text style={[styles.emptySubtitle, canCreateEvent ? { marginBottom: 20 } : {}]}>
+                                            {isLocal
+                                                ? 'No upcoming events near you right now. Check back later.'
+                                                : 'No upcoming events outside your local area right now. Check back later.'}
+                                        </Text>
+                                        {canCreateEvent && (
+                                            <TouchableOpacity style={styles.createButton} onPress={() => router.push('/create-event')}>
+                                                <Text style={styles.createButtonText}>CREATE EVENT</Text>
+                                            </TouchableOpacity>
+                                        )}
+                                    </View>
+                                </View>
+                            );
+                        }}
+                        ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={COLORS.purple} style={{ marginVertical: 20 }} /> : null}
+                        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.purple} />}
+                    />
+                );
+            })()}
+
 
             <EventDetailModal
                 event={selectedEvent}

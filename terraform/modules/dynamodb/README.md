@@ -178,6 +178,7 @@ SK = MEDIA#{timestamp}
 - `EventScopeStartIndex` — hash_key=`event_scope`, range_key=`start_time`, projection=ALL. Supports geo/time discovery queries.
 - `CreatedByTimeIndex` — hash_key=`created_by`, range_key=`start_time`, projection=ALL. Supports fetching events created by a specific user in chronological order.
 - `EventGeohashIndex` — hash_key=`geohash5`, range_key=`start_time`, projection=ALL. Geohash-based proximity discovery (precision-5 ≈ 5 km cell). Read paths that don't traverse the friend graph (e.g. future "events near me" queries) can scan the caller's cell and 8 neighbours, then filter by Haversine distance.
+- `GlobalEventsTimeIndex` — hash_key=`is_global`, range_key=`start_time`, projection=ALL. Supports fetching globally visible events chronologically.
 
 #### Event Metadata
 
@@ -207,6 +208,7 @@ SK = METADATA
   "location_lat": 47.38,
   "location_lon": 8.54,
   "geohash5": "u0qjd",
+  "is_global": "true",
   "participant_limit": 8,
   "start_time": "2026-03-05T20:00:00Z",
   "visibility": "FRIEND_CIRCLE",
@@ -424,3 +426,16 @@ terraform test
 ```
 
 **Covered assertions**: all 9 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Newsletters`, `Notifications`, `Connections`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on Events (`event_scope`/`start_time`, ALL projection), `CreatedByTimeIndex` GSI on Events (`created_by`/`start_time`, ALL projection), `EventGeohashIndex` GSI on Events (`geohash5`/`start_time`, ALL projection), `SKIndex` GSI on Users (`SK`, ALL projection), `UserConnectionsIndex` GSI on Connections (`SK`, ALL projection), TTL enabled on Connections.
+
+## Testing
+
+To run the integration tests for the DynamoDB schemas:
+
+```bash
+./test_dynamodb.sh
+```
+
+**What is Covered:**
+- Verifies that all tables are created.
+- Asserts that all tables have the correct `PK` and `SK` definitions per the schema design.
+- Integrates with LocalStack and `awslocal` for execution.
