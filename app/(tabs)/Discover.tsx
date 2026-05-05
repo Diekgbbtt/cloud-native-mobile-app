@@ -430,7 +430,7 @@ export default function Discover() {
             <View style={styles.loudHeader}>
                 <TouchableOpacity onPress={() => setActiveTab('local')}>
                     <Text style={[styles.massiveTab, activeTab === 'local' && styles.massiveTabActive]}>
-                        LOCAL
+                        AROUND
                     </Text>
                 </TouchableOpacity>
 
@@ -438,7 +438,7 @@ export default function Discover() {
 
                 <TouchableOpacity onPress={() => setActiveTab('global')}>
                     <Text style={[styles.massiveTab, activeTab === 'global' && styles.massiveTabActive]}>
-                        GLOBAL
+                        BEYOND
                     </Text>
                 </TouchableOpacity>
             </View>

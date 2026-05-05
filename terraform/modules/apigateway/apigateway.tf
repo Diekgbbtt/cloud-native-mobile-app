@@ -60,6 +60,14 @@ locals {
           path    = "friend-circle"
           methods = ["GET"]
         }
+        around = {
+          path    = "around"
+          methods = ["GET"]
+        }
+        beyond = {
+          path    = "beyond"
+          methods = ["GET"]
+        }
       }
     }
     newsletter = {
@@ -117,6 +125,10 @@ locals {
         global = {
           path    = "global"
           methods = ["POST"]
+        }
+        global_search = {
+          path    = "global-search"
+          methods = ["GET"]
         }
         discover = {
           path    = "discover"
