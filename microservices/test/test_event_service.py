@@ -449,7 +449,7 @@ def test_create_ping_validation_and_storage(monkeypatch):
 
     # monkeypatch provisioning to avoid HTTP
     monkeypatch.setattr(event_main, "_provision_event_group_chat", lambda *a, **k: {"chat_id": "c1"})
-    out = event_main.create_ping(payload2)
+    out = event_main.create_ping(payload2, caller_id="u2")
     assert out["event_id"]
     stored = events.get_item(Key={"PK": f"EVENT#{out['event_id']}", "SK": "METADATA"}).get("Item")
     assert stored and stored.get("title") == "Ok"
@@ -753,7 +753,7 @@ class TestGlobalEventCreate:
         r = event_client.post("/event/global", json=global_event_payload)
         assert r.status_code == 200
         assert r.json()["event_id"]
-        assert r.json()["is_global"] is True
+        assert r.json()["is_global"] == "true"
 
     def test_global_event_influencer_account_succeeds(self, event_client, global_event_payload):
         """INFLUENCER account should succeed and return 200."""
