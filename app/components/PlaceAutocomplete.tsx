@@ -1,11 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { View, TextInput, Text, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+    View, TextInput, Text, Pressable, ActivityIndicator,
+    StyleSheet, TouchableOpacity,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { useLocation } from '../context/LocationContext';
 import { autocompletePlaces, AutocompleteResult } from '../utils/locationApi';
+import { BubbleColors, DesignSystem } from '@/constants/theme';
 
-const DEBOUNCE_MS = 2000;
-const MIN_CHARS = 3;
+const DEBOUNCE_MS = 600;
+const MIN_CHARS = 2;
 
 export type SelectedPlace = {
     name: string;
@@ -17,19 +22,44 @@ export type SelectedPlace = {
     source: 'geoapify' | 'manual';
 };
 
-export function PlaceAutocomplete({ onSelect }: { onSelect: (p: SelectedPlace) => void }) {
+export function PlaceAutocomplete({
+    onSelect,
+    onClear,
+}: {
+    onSelect: (p: SelectedPlace) => void;
+    onClear?: () => void;
+}) {
     const { user } = useAuth();
     const token: string | null = user?.token ?? null;
     const { coords } = useLocation();
+
     const [text, setText] = useState('');
     const [suggestions, setSuggestions] = useState<AutocompleteResult[]>([]);
     const [loading, setLoading] = useState(false);
-    const [showManual, setShowManual] = useState(false);
-    const [manual, setManual] = useState({ name: '', lat: '', lon: '' });
+
+    const inputRef = useRef<TextInput>(null);
     const abortRef = useRef<AbortController | null>(null);
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const suppressBlurRef = useRef(false);
     const suppressFetchRef = useRef(false);
 
+    // Auto-focus on mount
+    useEffect(() => {
+        const t = setTimeout(() => inputRef.current?.focus(), 50);
+        return () => clearTimeout(t);
+    }, []);
+
+    // Cleanup on unmount
+    useEffect(() => {
+        return () => {
+            if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+            if (timerRef.current) clearTimeout(timerRef.current);
+            abortRef.current?.abort();
+        };
+    }, []);
+
+    // Debounced autocomplete
     useEffect(() => {
         if (timerRef.current) clearTimeout(timerRef.current);
         if (suppressFetchRef.current) {
@@ -54,19 +84,40 @@ export function PlaceAutocomplete({ onSelect }: { onSelect: (p: SelectedPlace) =
                 );
                 if (!ctrl.signal.aborted) setSuggestions(res);
             } catch {
-                /* aborted or error — surface only via empty list */
+                // aborted or network error
             } finally {
-                setLoading(false);
+                if (!ctrl.signal.aborted) setLoading(false);
             }
         }, DEBOUNCE_MS);
         return () => { if (timerRef.current) clearTimeout(timerRef.current); };
     }, [text, token, coords]);
 
+    const handleTextChange = (newText: string) => {
+        setText(newText);
+    };
+
+    const handleClear = () => {
+        abortRef.current?.abort();
+        if (timerRef.current) clearTimeout(timerRef.current);
+        if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+        onClear?.();
+    };
+
+    const handleBlur = () => {
+        blurTimerRef.current = setTimeout(() => {
+            if (!suppressBlurRef.current) {
+                onClear?.();
+            }
+            suppressBlurRef.current = false;
+        }, 200);
+    };
+
     const pick = (s: AutocompleteResult) => {
+        suppressBlurRef.current = true;
+        if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
         abortRef.current?.abort();
         if (timerRef.current) clearTimeout(timerRef.current);
         setSuggestions([]);
-        setShowManual(false);
         suppressFetchRef.current = true;
         setText(s.formatted_address || s.name);
         onSelect({
@@ -80,85 +131,54 @@ export function PlaceAutocomplete({ onSelect }: { onSelect: (p: SelectedPlace) =
         });
     };
 
-    const submitManual = () => {
-        const lat = parseFloat(manual.lat);
-        const lon = parseFloat(manual.lon);
-        if (!manual.name || isNaN(lat) || isNaN(lon)) return;
-        abortRef.current?.abort();
-        if (timerRef.current) clearTimeout(timerRef.current);
-        setSuggestions([]);
-        suppressFetchRef.current = true;
-        setText(manual.name);
-        setShowManual(false);
-        onSelect({
-            name: manual.name,
-            formatted_address: manual.name,
-            city: null,
-            country: null,
-            lat,
-            lon,
-            source: 'manual',
-        });
-    };
-
     return (
         <View style={styles.container}>
-            <TextInput
-                value={text}
-                onChangeText={setText}
-                placeholder="Search place"
-                placeholderTextColor="#A0A0A0"
-                style={styles.input}
-                testID="place-input"
-            />
-            {loading && <ActivityIndicator />}
-            {suggestions.map((item) => (
-                <Pressable
-                    key={item.place_id || `${item.lat},${item.lon}`}
-                    onPress={() => pick(item)}
-                    style={styles.suggestion}
-                    testID={`place-suggestion-${item.place_id}`}
-                >
-                    <Text style={styles.suggestionName}>{item.name}</Text>
-                    <Text style={styles.suggestionAddr}>{item.formatted_address}</Text>
-                </Pressable>
-            ))}
-            {text.trim().length >= MIN_CHARS && suggestions.length === 0 && !loading && (
-                <Pressable onPress={() => setShowManual(true)} testID="manual-expand">
-                    <Text style={styles.manualLink}>Enter coordinates manually</Text>
-                </Pressable>
-            )}
-            {showManual && (
-                <View style={styles.manualBox}>
-                    <TextInput
-                        placeholder="Place name"
-                        placeholderTextColor="#A0A0A0"
-                        value={manual.name}
-                        onChangeText={(v) => setManual({ ...manual, name: v })}
-                        style={styles.input}
-                        testID="manual-name"
-                    />
-                    <TextInput
-                        placeholder="Lat"
-                        placeholderTextColor="#A0A0A0"
-                        value={manual.lat}
-                        onChangeText={(v) => setManual({ ...manual, lat: v })}
-                        keyboardType="numeric"
-                        style={styles.input}
-                        testID="manual-lat"
-                    />
-                    <TextInput
-                        placeholder="Lon"
-                        placeholderTextColor="#A0A0A0"
-                        value={manual.lon}
-                        onChangeText={(v) => setManual({ ...manual, lon: v })}
-                        keyboardType="numeric"
-                        style={styles.input}
-                        testID="manual-lon"
-                    />
-                    <Pressable onPress={submitManual} style={styles.submitBtn} testID="manual-submit">
-                        <Text style={styles.submitTxt}>Use these coordinates</Text>
-                    </Pressable>
+            <View style={styles.inputRow}>
+                <Ionicons name="search" size={16} color={BubbleColors.textSecondary} style={styles.searchIcon} />
+                <TextInput
+                    ref={inputRef}
+                    value={text}
+                    onChangeText={handleTextChange}
+                    placeholder="Search location..."
+                    placeholderTextColor={BubbleColors.textSecondary}
+                    style={styles.input}
+                    onBlur={handleBlur}
+                    returnKeyType="search"
+                    testID="place-input"
+                />
+                {loading ? (
+                    <ActivityIndicator size="small" color={BubbleColors.primary} style={styles.rightIcon} />
+                ) : (
+                    <TouchableOpacity
+                        onPress={handleClear}
+                        style={styles.rightIcon}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    >
+                        <Ionicons name="close-circle" size={20} color={BubbleColors.textSecondary} />
+                    </TouchableOpacity>
+                )}
+            </View>
+            {suggestions.length > 0 && (
+                <View style={styles.suggestionsList}>
+                    {suggestions.map((item, index) => (
+                        <Pressable
+                            key={item.place_id || `${item.lat},${item.lon}`}
+                            onPressIn={() => {
+                                suppressBlurRef.current = true;
+                                if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                            }}
+                            onPress={() => pick(item)}
+                            style={({ pressed }) => [
+                                styles.suggestion,
+                                index === suggestions.length - 1 && styles.suggestionLast,
+                                pressed && styles.suggestionPressed,
+                            ]}
+                            testID={`place-suggestion-${item.place_id}`}
+                        >
+                            <Text style={styles.suggestionName} numberOfLines={1}>{item.name}</Text>
+                            <Text style={styles.suggestionAddr} numberOfLines={1}>{item.formatted_address}</Text>
+                        </Pressable>
+                    ))}
                 </View>
             )}
         </View>
@@ -166,18 +186,59 @@ export function PlaceAutocomplete({ onSelect }: { onSelect: (p: SelectedPlace) =
 }
 
 const styles = StyleSheet.create({
-    container: { gap: 8 },
-    input: {
-        backgroundColor: '#1a1a1a',
-        color: '#fff',
-        borderRadius: 12,
-        padding: 12,
+    container: {
+        gap: 4,
     },
-    suggestion: { padding: 10, backgroundColor: '#1a1a1a', borderRadius: 8 },
-    suggestionName: { color: '#fff', fontWeight: '700' },
-    suggestionAddr: { color: '#A0A0A0', fontSize: 12 },
-    manualLink: { color: '#8B2CFF', padding: 8 },
-    manualBox: { gap: 6, padding: 8, backgroundColor: '#0e0e0e', borderRadius: 12 },
-    submitBtn: { backgroundColor: '#8B2CFF', padding: 12, borderRadius: 12, alignItems: 'center' },
-    submitTxt: { color: '#fff', fontWeight: '700' },
+    inputRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: BubbleColors.surface,
+        borderRadius: DesignSystem.borderRadius.medium,
+        borderWidth: 1.5,
+        borderColor: BubbleColors.border,
+        paddingHorizontal: 12,
+        height: 48,
+    },
+    searchIcon: {
+        marginRight: 8,
+    },
+    input: {
+        flex: 1,
+        color: BubbleColors.text,
+        fontSize: 15,
+        fontWeight: '500',
+    },
+    rightIcon: {
+        marginLeft: 8,
+    },
+    suggestionsList: {
+        backgroundColor: BubbleColors.surface,
+        borderRadius: DesignSystem.borderRadius.medium,
+        borderWidth: 1.5,
+        borderColor: BubbleColors.border,
+        overflow: 'hidden',
+        marginTop: 2,
+    },
+    suggestion: {
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: BubbleColors.border,
+    },
+    suggestionLast: {
+        borderBottomWidth: 0,
+    },
+    suggestionPressed: {
+        backgroundColor: BubbleColors.surfaceLight,
+    },
+    suggestionName: {
+        color: BubbleColors.text,
+        fontSize: 14,
+        fontWeight: '700',
+        marginBottom: 2,
+    },
+    suggestionAddr: {
+        color: BubbleColors.textSecondary,
+        fontSize: 12,
+    },
 });

@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity, TextInput,
-    KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
+    KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert, Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '@/app/context/AuthContext';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import LocationGate from '@/components/LocationGate';
@@ -71,6 +72,7 @@ export default function CreateEventScreen() {
     const [time, setTime] = useState('');
     const [participantLimit, setParticipantLimit] = useState(DEFAULT_PARTICIPANT_LIMIT);
     const [radius, setRadius] = useState(DEFAULT_RADIUS);
+    const [coverImageUri, setCoverImageUri] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
 
     const [dailyUsed, setDailyUsed] = useState<number | null>(null);
@@ -132,6 +134,39 @@ export default function CreateEventScreen() {
         }
         fetchAccountType();
     }, [user?.user_id]);
+
+    // Clear cover image when switching away from Global Bubble
+    useEffect(() => {
+        if (eventVisibility !== 'GLOBAL_BUBBLE') setCoverImageUri(null);
+    }, [eventVisibility]);
+
+    async function pickImage() {
+        const result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            quality: 0.85,
+            allowsEditing: true,
+            aspect: [16, 9],
+        });
+        if (!result.canceled && result.assets[0]) {
+            setCoverImageUri(result.assets[0].uri);
+        }
+    }
+
+    async function uploadCoverImage(eventId: string): Promise<void> {
+        if (!coverImageUri || !user?.token) return;
+        const ext = coverImageUri.split('.').pop()?.split('?')[0]?.toLowerCase() ?? 'jpg';
+        const contentType = `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+        const fileName = `cover_${Date.now()}.${ext}`;
+        const urlRes = await fetch(`${API_BASE_URL}/event/media/upload-url`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+            body: JSON.stringify({ event_id: eventId, file_name: fileName, content_type: contentType }),
+        });
+        if (!urlRes.ok) throw new Error('Failed to get upload URL');
+        const { upload_url } = await urlRes.json();
+        const blob = await fetch(coverImageUri).then(r => r.blob());
+        await fetch(upload_url, { method: 'PUT', body: blob, headers: { 'Content-Type': contentType } });
+    }
 
     const descWords = wordCount(description);
     const titleOk = title.trim().length > 0 && title.length <= MAX_TITLE_CHARS;
@@ -209,6 +244,16 @@ export default function CreateEventScreen() {
                     }
                 } catch {}
                 throw new Error(`Create event failed (${endpoint}): ${detail}`);
+            }
+
+            // Upload cover image for Global Bubble events (non-fatal if it fails)
+            if (eventVisibility === 'GLOBAL_BUBBLE' && coverImageUri) {
+                try {
+                    const created = await res.json();
+                    await uploadCoverImage(created.event_id);
+                } catch {
+                    // Event created successfully; image upload failure is silent
+                }
             }
 
             router.back();
@@ -492,6 +537,39 @@ export default function CreateEventScreen() {
                                                 textAlignVertical="top"
                                             />
                                         </View>
+
+                                        {/* Cover Image — Global Bubble only */}
+                                        {eventVisibility === 'GLOBAL_BUBBLE' && (
+                                            <View style={styles.fieldGroup}>
+                                                <Text style={styles.label}>EVENT COVER IMAGE</Text>
+                                                {coverImageUri ? (
+                                                    <View style={styles.imagePreviewWrapper}>
+                                                        <Image
+                                                            source={{ uri: coverImageUri }}
+                                                            style={styles.imagePreview}
+                                                            resizeMode="cover"
+                                                        />
+                                                        <TouchableOpacity
+                                                            style={styles.imageRemoveBtn}
+                                                            onPress={() => setCoverImageUri(null)}
+                                                            activeOpacity={0.8}
+                                                        >
+                                                            <Ionicons name="close-circle" size={28} color={COLORS.white} />
+                                                        </TouchableOpacity>
+                                                    </View>
+                                                ) : (
+                                                    <TouchableOpacity
+                                                        style={styles.imagePlaceholder}
+                                                        onPress={pickImage}
+                                                        activeOpacity={0.7}
+                                                    >
+                                                        <Ionicons name="camera-outline" size={32} color={COLORS.lightText} />
+                                                        <Text style={styles.imagePlaceholderText}>ADD COVER IMAGE</Text>
+                                                        <Text style={styles.imagePlaceholderHint}>OPTIONAL · RECOMMENDED 16:9</Text>
+                                                    </TouchableOpacity>
+                                                )}
+                                            </View>
+                                        )}
 
                                         {/* Location */}
                                         <View style={styles.fieldGroup}>
@@ -852,5 +930,45 @@ const styles = StyleSheet.create({
         fontWeight: '900',
         color: COLORS.danger,
         letterSpacing: 1.5,
+    },
+    imagePreviewWrapper: {
+        borderRadius: 16,
+        overflow: 'hidden',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    imagePreview: {
+        width: '100%',
+        height: 180,
+    },
+    imageRemoveBtn: {
+        position: 'absolute',
+        top: 10,
+        right: 10,
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        borderRadius: 14,
+    },
+    imagePlaceholder: {
+        height: 180,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        borderStyle: 'dashed',
+        borderRadius: 16,
+        backgroundColor: COLORS.cardDark,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    imagePlaceholderText: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 1.5,
+    },
+    imagePlaceholderHint: {
+        fontSize: 10,
+        fontWeight: '700',
+        color: COLORS.greyText,
+        letterSpacing: 1,
     },
 });

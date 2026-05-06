@@ -294,7 +294,22 @@ def feed_client():
 
 @pytest.fixture()
 def event_client():
-    return _make_client("event")
+    from fastapi import Request
+    client = _make_client("event")
+    # Override JWT auth for tests: extract user_id from request body so all
+    # existing tests work without needing real tokens.  In production the
+    # real dependency validates the JWT via API Gateway.
+    import sys
+    main_mod = sys.modules.get("main")
+    if main_mod and hasattr(main_mod, "get_caller_id"):
+        async def _test_get_caller_id(request: Request) -> str:
+            try:
+                body = await request.json()
+                return body.get("user_id") or "test-user"
+            except Exception:
+                return "test-user"
+        main_mod.app.dependency_overrides[main_mod.get_caller_id] = _test_get_caller_id
+    return client
 
 
 @pytest.fixture()

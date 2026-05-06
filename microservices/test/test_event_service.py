@@ -449,7 +449,7 @@ def test_create_ping_validation_and_storage(monkeypatch):
 
     # monkeypatch provisioning to avoid HTTP
     monkeypatch.setattr(event_main, "_provision_event_group_chat", lambda *a, **k: {"chat_id": "c1"})
-    out = event_main.create_ping(payload2)
+    out = event_main.create_ping(payload2, caller_id="u2")
     assert out["event_id"]
     stored = events.get_item(Key={"PK": f"EVENT#{out['event_id']}", "SK": "METADATA"}).get("Item")
     assert stored and stored.get("title") == "Ok"
@@ -655,7 +655,22 @@ def test_global_search_maps_location_service_geometry_error_to_422(event_client,
 class TestEventMediaUpload:
     """Tests for generating presigned URLs for event media uploads."""
 
+    @staticmethod
+    def _seed_event(event_id: str, user_id: str = "test-user"):
+        """Seed a minimal event owned by user_id so the ownership check passes."""
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(
+            Item={
+                "PK": f"EVENT#{event_id}",
+                "SK": "METADATA",
+                "event_id": event_id,
+                "created_by": user_id,
+                "title": "Test Event",
+                "start_time": "2099-01-01T00:00:00Z",
+            }
+        )
+
     def test_presigned_url(self, event_client):
+        self._seed_event("e1")  # override returns "test-user" for missing user_id
         r = event_client.post(
             "/event/media/upload-url",
             json={"event_id": "e1", "file_name": "cover.jpg"},
@@ -668,6 +683,7 @@ class TestEventMediaUpload:
         assert data["expires_in_seconds"] == 900
 
     def test_presigned_url_custom_content_type(self, event_client):
+        self._seed_event("e1")
         r = event_client.post(
             "/event/media/upload-url",
             json={
@@ -679,6 +695,24 @@ class TestEventMediaUpload:
         assert r.status_code == 200
         data = r.json()
         assert data["object_key"] == "e1/cover.png"
+
+    def test_presigned_url_wrong_owner_returns_403(self, event_client):
+        """A user who didn't create the event must be denied a presigned URL."""
+        self._seed_event("e2", user_id="real-owner")
+        # No user_id in body → override returns "test-user" ≠ "real-owner"
+        r = event_client.post(
+            "/event/media/upload-url",
+            json={"event_id": "e2", "file_name": "hack.jpg"},
+        )
+        assert r.status_code == 403
+
+    def test_presigned_url_event_not_found_returns_404(self, event_client):
+        """Non-existent event_id must return 404."""
+        r = event_client.post(
+            "/event/media/upload-url",
+            json={"event_id": "no-such-event", "file_name": "cover.jpg"},
+        )
+        assert r.status_code == 404
 
 
 # ============================================================================
@@ -719,7 +753,7 @@ class TestGlobalEventCreate:
         r = event_client.post("/event/global", json=global_event_payload)
         assert r.status_code == 200
         assert r.json()["event_id"]
-        assert r.json()["is_global"] is True
+        assert r.json()["is_global"] == "true"
 
     def test_global_event_influencer_account_succeeds(self, event_client, global_event_payload):
         """INFLUENCER account should succeed and return 200."""

@@ -1,5 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, FlatList, RefreshControl, Image, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import {
+    View, Text, FlatList, RefreshControl, Image, StyleSheet,
+    TouchableOpacity, ActivityIndicator,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
@@ -110,7 +113,6 @@ export default function Discover() {
     const [localEvents, setLocalEvents] = useState<DiscoverEvent[]>([]);
     const [globalEvents, setGlobalEvents] = useState<DiscoverEvent[]>([]);
     const [loading, setLoading] = useState(true);
-    // null = still checking, true/false = resolved
     const [locationGranted, setLocationGranted] = useState<boolean | null>(null);
     const [selectedEvent, setSelectedEvent] = useState<DiscoverEvent | null>(null);
     const [accountType, setAccountType] = useState<string | null>(null);
@@ -121,17 +123,17 @@ export default function Discover() {
     const [searchLocalEvents, setSearchLocalEvents] = useState<DiscoverEvent[]>([]);
     const [searchGlobalEvents, setSearchGlobalEvents] = useState<DiscoverEvent[]>([]);
     const [searchLoading, setSearchLoading] = useState(false);
-    const [searchKey, setSearchKey] = useState(0);
+    const [searchExpanded, setSearchExpanded] = useState(false);
+
+    // Pagination state
     const [localOffset, setLocalOffset] = useState(0);
     const [globalOffset, setGlobalOffset] = useState(0);
     const [hasMoreLocal, setHasMoreLocal] = useState(true);
     const [hasMoreGlobal, setHasMoreGlobal] = useState(true);
-
     const [searchLocalOffset, setSearchLocalOffset] = useState(0);
     const [searchGlobalOffset, setSearchGlobalOffset] = useState(0);
     const [hasMoreSearchLocal, setHasMoreSearchLocal] = useState(true);
     const [hasMoreSearchGlobal, setHasMoreSearchGlobal] = useState(true);
-
     const [refreshing, setRefreshing] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
 
@@ -156,8 +158,6 @@ export default function Discover() {
             .catch(() => {});
     }, [user?.user_id]);
 
-    // On every focus: re-check location permission then load events
-    
     const fetchFeeds = async (lat: number, lon: number, offset: number, isSearch: boolean, bypassCache: boolean) => {
         if (!user?.user_id || !user?.token) return { local: [], global: [] };
 
@@ -223,10 +223,17 @@ export default function Discover() {
                     setLoading(false);
                 }
             };
+
             void checkLocationAndLoad();
+
+            return () => {
+                setSearchPlace(null);
+                setSearchLocalEvents([]);
+                setSearchGlobalEvents([]);
+                setSearchExpanded(false);
+            };
         }, [user?.user_id, user?.token, coords?.lat, coords?.lon, currentUserId])
     );
-
 
     const isSelectedParticipating =
         !!selectedEvent && !!currentUserId
@@ -283,72 +290,133 @@ export default function Discover() {
         } catch {}
     };
 
-    
     const handlePlaceSelect = async (place: SelectedPlace) => {
         if (!user?.user_id || !user?.token) return;
         setSearchPlace(place);
         setSearchLoading(true);
         try {
-            const { local, global } = await fetchFeeds(place.lat, place.lon, 0, true, false);
-            setSearchLocalEvents(local);
-            setSearchGlobalEvents(global);
-            setSearchLocalOffset(local.length);
-            setSearchGlobalOffset(global.length);
-            setHasMoreSearchLocal(local.length === limit);
-            setHasMoreSearchGlobal(global.length === limit);
+            const participatingEventIds = currentUserId
+                ? getParticipatingEvents(currentUserId).map((e) => e.event_id)
+                : [];
 
+            // Only fetch /feed/around at the searched location.
+            // /feed/beyond returns events OUTSIDE the area — merging it would show
+            // everything globally, not just the searched place.
+            const res = await fetch(
+                `${API_BASE_URL}/feed/around?user_id=${encodeURIComponent(user.user_id)}&lat=${place.lat}&lon=${place.lon}&offset=0&limit=${limit}`,
+                { headers: { Authorization: `Bearer ${user.token}` } },
+            );
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            let areaEvents = normalizeDiscoverFeedItems(data, participatingEventIds) as DiscoverEvent[];
+
+            // Recalculate distances from the USER's actual position, not the searched location.
+            // The backend distance was computed from place.lat/lon — we override it here.
             if (coords) {
-                const dist = haversineKm(coords.lat, coords.lon, place.lat, place.lon);
-                setActiveTab(dist <= discoveryRadius ? 'local' : 'global');
+                const userLat = coords.lat;
+                const userLon = coords.lon;
+                areaEvents = areaEvents.map((e) => {
+                    const rawLat = (e as any).location_lat;
+                    const rawLon = (e as any).location_lon;
+                    const eLat = typeof rawLat === 'number' ? rawLat : parseFloat(String(rawLat));
+                    const eLon = typeof rawLon === 'number' ? rawLon : parseFloat(String(rawLon));
+                    if (!isNaN(eLat) && !isNaN(eLon)) {
+                        const userDist = haversineKm(userLat, userLon, eLat, eLon);
+                        return { ...e, distance_km: userDist, distance_label: `${userDist.toFixed(1)} km` };
+                    }
+                    return e;
+                });
             }
+
+            // Route to the correct tab: AROUND if the searched place is within the
+            // user's local radius, BEYOND if it's farther.
+            if (coords) {
+                const distToPlace = haversineKm(coords.lat, coords.lon, place.lat, place.lon);
+                if (distToPlace <= discoveryRadius) {
+                    setSearchLocalEvents(areaEvents);
+                    setSearchGlobalEvents([]);
+                    setActiveTab('local');
+                } else {
+                    setSearchLocalEvents([]);
+                    setSearchGlobalEvents(areaEvents);
+                    setActiveTab('global');
+                }
+            } else {
+                setSearchLocalEvents(areaEvents);
+                setSearchGlobalEvents([]);
+                setActiveTab('local');
+            }
+            setHasMoreSearchLocal(false);
+            setHasMoreSearchGlobal(false);
         } catch (err) {
             console.error('[DISCOVER SEARCH]', err);
             setSearchLocalEvents([]);
             setSearchGlobalEvents([]);
         } finally {
             setSearchLoading(false);
+            setSearchExpanded(false);
         }
     };
 
-
-    
     const handleClearSearch = () => {
         setSearchPlace(null);
         setSearchLocalEvents([]);
         setSearchGlobalEvents([]);
         setSearchLocalOffset(0);
         setSearchGlobalOffset(0);
-        setSearchKey((k) => k + 1);
+        setHasMoreSearchLocal(true);
+        setHasMoreSearchGlobal(true);
+        setSearchExpanded(false);
     };
-
-
 
     const handleRefresh = async () => {
         if (!user?.user_id || !user?.token || !locationGranted) return;
-        
-        let fetchLat = searchPlace ? searchPlace.lat : coords?.lat;
-        let fetchLon = searchPlace ? searchPlace.lon : coords?.lon;
-
-        if (!fetchLat || !fetchLon) return;
-
         setRefreshing(true);
         try {
-            if (!searchPlace) {
-                await Promise.all([
-                    clearCachedFeed('around', fetchLat, fetchLon),
-                    clearCachedFeed('beyond', fetchLat, fetchLon),
-                ]);
-            }
-
-            const { local, global } = await fetchFeeds(fetchLat, fetchLon, 0, !!searchPlace, true);
             if (searchPlace) {
-                setSearchLocalEvents(local);
-                setSearchGlobalEvents(global);
-                setSearchLocalOffset(local.length);
-                setSearchGlobalOffset(global.length);
-                setHasMoreSearchLocal(local.length === limit);
-                setHasMoreSearchGlobal(global.length === limit);
+                // Refresh search results using the same logic as handlePlaceSelect:
+                // only /feed/around at the searched location, distances from the user.
+                const participatingEventIds = currentUserId
+                    ? getParticipatingEvents(currentUserId).map((e) => e.event_id)
+                    : [];
+                const res = await fetch(
+                    `${API_BASE_URL}/feed/around?user_id=${encodeURIComponent(user.user_id)}&lat=${searchPlace.lat}&lon=${searchPlace.lon}&offset=0&limit=${limit}`,
+                    { headers: { Authorization: `Bearer ${user.token}` } },
+                );
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                let areaEvents = normalizeDiscoverFeedItems(data, participatingEventIds) as DiscoverEvent[];
+                if (coords) {
+                    const userLat = coords.lat;
+                    const userLon = coords.lon;
+                    areaEvents = areaEvents.map((e) => {
+                        const rawLat = (e as any).location_lat;
+                        const rawLon = (e as any).location_lon;
+                        const eLat = typeof rawLat === 'number' ? rawLat : parseFloat(String(rawLat));
+                        const eLon = typeof rawLon === 'number' ? rawLon : parseFloat(String(rawLon));
+                        if (!isNaN(eLat) && !isNaN(eLon)) {
+                            const userDist = haversineKm(userLat, userLon, eLat, eLon);
+                            return { ...e, distance_km: userDist, distance_label: `${userDist.toFixed(1)} km` };
+                        }
+                        return e;
+                    });
+                }
+                // Update whichever tab currently holds the search results
+                if (activeTab === 'local') {
+                    setSearchLocalEvents(areaEvents);
+                } else {
+                    setSearchGlobalEvents(areaEvents);
+                }
+                setHasMoreSearchLocal(false);
+                setHasMoreSearchGlobal(false);
             } else {
+                // Normal refresh: clear cache and re-fetch base events from user's location
+                if (!coords) return;
+                await Promise.all([
+                    clearCachedFeed('around', coords.lat, coords.lon),
+                    clearCachedFeed('beyond', coords.lat, coords.lon),
+                ]);
+                const { local, global } = await fetchFeeds(coords.lat, coords.lon, 0, false, true);
                 setLocalEvents(local);
                 setGlobalEvents(global);
                 setLocalOffset(local.length);
@@ -365,21 +433,25 @@ export default function Discover() {
 
     const handleLoadMore = async () => {
         if (loadingMore) return;
-        
+
         const isSearch = !!searchPlace;
         const isLocal = activeTab === 'local';
-        let hasMore = isSearch ? (isLocal ? hasMoreSearchLocal : hasMoreSearchGlobal) : (isLocal ? hasMoreLocal : hasMoreGlobal);
+        const hasMore = isSearch
+            ? (isLocal ? hasMoreSearchLocal : hasMoreSearchGlobal)
+            : (isLocal ? hasMoreLocal : hasMoreGlobal);
         if (!hasMore) return;
-        
-        let fetchLat = searchPlace ? searchPlace.lat : coords?.lat;
-        let fetchLon = searchPlace ? searchPlace.lon : coords?.lon;
+
+        const fetchLat = searchPlace ? searchPlace.lat : coords?.lat;
+        const fetchLon = searchPlace ? searchPlace.lon : coords?.lon;
 
         if (!user?.user_id || !user?.token || !fetchLat || !fetchLon) return;
 
         setLoadingMore(true);
         try {
             const type = isLocal ? 'around' : 'beyond';
-            const offset = isSearch ? (isLocal ? searchLocalOffset : searchGlobalOffset) : (isLocal ? localOffset : globalOffset);
+            const offset = isSearch
+                ? (isLocal ? searchLocalOffset : searchGlobalOffset)
+                : (isLocal ? localOffset : globalOffset);
 
             const res = await fetch(
                 `${API_BASE_URL}/feed/${type}?user_id=${encodeURIComponent(user.user_id)}&lat=${fetchLat}&lon=${fetchLon}&offset=${offset}&limit=${limit}`,
@@ -423,12 +495,15 @@ export default function Discover() {
     };
 
     return (
-
         <View style={styles.container}>
 
-            {/* LOUD TYPOGRAPHIC HEADER */}
+            {/* HEADER + SEARCH BUBBLE */}
             <View style={styles.loudHeader}>
-                <TouchableOpacity onPress={() => setActiveTab('local')}>
+                <TouchableOpacity
+                    onPress={() => setActiveTab('local')}
+                    disabled={searchPlace !== null && activeTab !== 'local'}
+                    style={searchPlace !== null && activeTab !== 'local' ? styles.tabDisabled : undefined}
+                >
                     <Text style={[styles.massiveTab, activeTab === 'local' && styles.massiveTabActive]}>
                         AROUND
                     </Text>
@@ -436,31 +511,40 @@ export default function Discover() {
 
                 <Text style={styles.slash}>/</Text>
 
-                <TouchableOpacity onPress={() => setActiveTab('global')}>
+                <TouchableOpacity
+                    onPress={() => setActiveTab('global')}
+                    disabled={searchPlace !== null && activeTab !== 'global'}
+                    style={searchPlace !== null && activeTab !== 'global' ? styles.tabDisabled : undefined}
+                >
                     <Text style={[styles.massiveTab, activeTab === 'global' && styles.massiveTabActive]}>
                         BEYOND
                     </Text>
                 </TouchableOpacity>
-            </View>
 
-            {/* Search bar */}
-            <View style={styles.searchBarWrapper}>
-                <PlaceAutocomplete key={searchKey} onSelect={handlePlaceSelect} />
-            </View>
+                <View style={{ flex: 1 }} />
 
-            {/* Search-active banner */}
-            {searchPlace && (
-                <View style={[styles.tickerBanner, styles.searchActiveBanner]}>
-                    <Text style={[styles.tickerText, { flex: 1 }]} numberOfLines={1}>
-                        {searchPlace.name || searchPlace.formatted_address}
-                    </Text>
-                    <TouchableOpacity onPress={handleClearSearch} style={styles.clearSearchBtn}>
-                        <Ionicons name="close-circle" size={18} color={COLORS.white} />
+                {!searchExpanded && (
+                    <TouchableOpacity
+                        onPress={searchPlace !== null ? handleClearSearch : () => setSearchExpanded(true)}
+                        style={[styles.searchBubble, searchPlace !== null && styles.searchBubbleActive]}
+                        activeOpacity={0.7}
+                    >
+                        <Ionicons
+                            name={searchPlace !== null ? 'close' : 'search'}
+                            size={18}
+                            color={COLORS.white}
+                        />
                     </TouchableOpacity>
+                )}
+            </View>
+
+            {/* Search bar — shown only when expanded */}
+            {searchExpanded && (
+                <View style={styles.searchBarWrapper}>
+                    <PlaceAutocomplete onSelect={handlePlaceSelect} onClear={handleClearSearch} />
                 </View>
             )}
 
-            
             {(() => {
                 if (locationGranted === null || loading || searchLoading) {
                     return (
@@ -492,12 +576,32 @@ export default function Discover() {
                         contentContainerStyle={styles.scrollContent}
                         showsVerticalScrollIndicator={false}
                         renderItem={({ item }) => (
-                            <EventCard event={item} onPress={() => setSelectedEvent(item)} />
+                            <EventCard
+                                event={item}
+                                onPress={() => {
+                                    setSearchExpanded(false);
+                                    setSelectedEvent(item);
+                                }}
+                            />
                         )}
+                        onScrollBeginDrag={() => setSearchExpanded(false)}
                         onEndReached={handleLoadMore}
                         onEndReachedThreshold={0.5}
                         ListEmptyComponent={() => {
                             const isLocal = activeTab === 'local';
+                            if (searchPlace !== null) {
+                                return (
+                                    <View style={styles.blockWrapper}>
+                                        <View style={styles.infoCardCentered}>
+                                            <Ionicons name="search-outline" size={36} color={COLORS.purple} style={styles.emptyIcon} />
+                                            <Text style={styles.emptyTitle}>NO EVENTS FOUND</Text>
+                                            <Text style={styles.emptySubtitle}>
+                                                No events found near this location.
+                                            </Text>
+                                        </View>
+                                    </View>
+                                );
+                            }
                             return (
                                 <View style={styles.blockWrapper}>
                                     <View style={[styles.infoCard, { padding: 28, alignItems: 'center' }]}>
@@ -524,7 +628,6 @@ export default function Discover() {
                     />
                 );
             })()}
-
 
             <EventDetailModal
                 event={selectedEvent}
@@ -563,13 +666,28 @@ const styles = StyleSheet.create({
     // LOUD HEADER
     loudHeader: {
         flexDirection: 'row',
-        alignItems: 'baseline',
+        alignItems: 'center',
         paddingHorizontal: 16,
         paddingTop: 8,
-        marginBottom: 16,
+        marginBottom: 8,
+    },
+    tabDisabled: {
+        opacity: 0.25,
+    },
+    infoCardCentered: {
+        borderRadius: 24,
+        backgroundColor: COLORS.cardDark,
+        overflow: 'hidden',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        padding: 28,
+        alignItems: 'center',
+    },
+    emptyIcon: {
+        marginBottom: 12,
     },
     massiveTab: {
-        fontSize: 40,
+        fontSize: 38,
         fontWeight: '900',
         color: COLORS.greyText,
         letterSpacing: -1,
@@ -578,55 +696,37 @@ const styles = StyleSheet.create({
         color: COLORS.white,
     },
     slash: {
-        fontSize: 40,
+        fontSize: 38,
         fontWeight: '900',
         color: COLORS.purple,
         marginHorizontal: 10,
         letterSpacing: -1.5,
     },
-
-    // SEARCH BAR
+    searchBubble: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 1.5,
+        borderColor: COLORS.borderColor,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    searchBubbleActive: {
+        backgroundColor: COLORS.purple,
+        borderColor: COLORS.purple,
+    },
     searchBarWrapper: {
         paddingHorizontal: 16,
         marginBottom: 12,
     },
 
-    // TICKER PILL
-    tickerBanner: {
-        backgroundColor: COLORS.purple,
-        paddingVertical: 12,
-        paddingHorizontal: 18,
-        marginHorizontal: 16,
-        marginBottom: 24,
-        borderRadius: DesignSystem.borderRadius.xl,
-        alignItems: 'center',
-        borderWidth: 1.5,
-        borderColor: COLORS.purple,
-        flexDirection: 'row',
-        ...DesignSystem.shadow.sm,
-    },
-    searchActiveBanner: {
-        backgroundColor: COLORS.cardDark,
-        borderColor: COLORS.purple,
-    },
-    tickerText: {
-        color: COLORS.white,
-        fontSize: 13,
-        fontWeight: '600',
-        letterSpacing: 0.3,
-        textAlign: 'center',
-        flex: 1,
-    },
-    clearSearchBtn: {
-        marginLeft: 8,
-    },
-
-    // BLOCK WRAPPER (mirrors Feed's blockWrapper)
+    // BLOCK WRAPPER
     blockWrapper: {
         marginBottom: 30,
     },
 
-    // INFO / EMPTY-STATE CARD (mirrors Feed's darkCard)
+    // INFO / EMPTY-STATE CARD
     infoCard: {
         borderRadius: 24,
         backgroundColor: COLORS.cardDark,
@@ -635,7 +735,7 @@ const styles = StyleSheet.create({
         borderColor: COLORS.borderColor,
     },
 
-    // EMPTY STATE TEXT (mirrors Feed's inlineLockTitle / inlineLockSubtitle)
+    // EMPTY STATE TEXT
     emptyTitle: {
         fontSize: 24,
         fontWeight: '900',
@@ -653,7 +753,7 @@ const styles = StyleSheet.create({
         marginTop: 10,
     },
 
-    // CREATE BUTTON (mirrors Feed's inlineUnlockButton / inlineUnlockText)
+    // CREATE BUTTON
     createButton: {
         backgroundColor: COLORS.purple,
         paddingVertical: 14,

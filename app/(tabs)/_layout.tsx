@@ -268,9 +268,12 @@ const styles = StyleSheet.create({
         gap: 12,
     },
     iconButton: {
-        padding: 8,
-        borderRadius: DesignSystem.borderRadius.medium,
+        width: 38,
+        height: 38,
+        borderRadius: 19,
         backgroundColor: COLORS.surface,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     scrollContent: {
         paddingHorizontal: 16,
