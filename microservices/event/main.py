@@ -9,9 +9,10 @@ import logging
 from urllib.parse import quote
 
 from boto3.dynamodb.conditions import Attr, Key
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+import base64
 import httpx
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -52,6 +53,30 @@ logger = logging.getLogger(__name__)
 
 # Chat service endpoint for group chat provisioning
 CHAT_SERVICE_URL = os.getenv("CHAT_SERVICE_URL", "http://chat:3005")
+
+
+# ---------------------------------------------------------
+# Auth helpers
+# ---------------------------------------------------------
+
+def _sub_from_bearer(authorization: str) -> str | None:
+    """Decode JWT payload (no sig verification — API Gateway already validated it)."""
+    try:
+        if not authorization.startswith("Bearer "):
+            return None
+        payload_b64 = authorization[7:].split(".")[1]
+        padding = (4 - len(payload_b64) % 4) % 4
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64 + "=" * padding))
+        return payload.get("sub")
+    except Exception:
+        return None
+
+
+def get_caller_id(authorization: str = Header(..., alias="Authorization")) -> str:
+    sub = _sub_from_bearer(authorization)
+    if not sub:
+        raise HTTPException(status_code=401, detail="Invalid or missing authorization token")
+    return sub
 
 
 # ---------------------------------------------------------
@@ -219,6 +244,19 @@ def _matches_footprint(event: dict, footprint: dict) -> bool:
     return point_within_tolerance(lat, lon, footprint["point"], float(footprint["tolerance_deg"]))
 
 
+def _decimal_to_number(val):
+    """Recursively convert Decimal values to int or float for JSON serialization."""
+    if isinstance(val, Decimal):
+        return int(val) if val % 1 == 0 else float(val)
+    if isinstance(val, dict):
+        return {k: _decimal_to_number(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_decimal_to_number(v) for v in val]
+    if isinstance(val, set):
+        return [_decimal_to_number(v) for v in val]
+    return val
+
+
 def _count_user_events_in_window(user_id: str, window_start: datetime) -> int:
     resp = events_table.scan(
         FilterExpression=(
@@ -306,13 +344,15 @@ def _provision_event_group_chat(event_id: str, creator_id: str, title: str) -> d
 # ---------------------------------------------------------
 
 @router.post("/ping")
-def create_ping(req: PingCreateRequest):
+def create_ping(req: PingCreateRequest, caller_id: str = Depends(get_caller_id)):
     """
     Create a spontaneous or long-plan event.
     Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
-    
+
     After successful creation, automatically provisions a GROUP chat for the event.
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
     if len(req.title) > 50:
         raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
     if req.description:
@@ -397,20 +437,22 @@ def create_ping(req: PingCreateRequest):
         except Exception:
             logger.exception("Failed to publish event notification to SQS")
 
-    return item
+    return _decimal_to_number(item)
 
 
 @router.post("/global")
-def create_global_event(req: PingCreateRequest):
+def create_global_event(req: PingCreateRequest, caller_id: str = Depends(get_caller_id)):
     """
     Create a Global Bubble event — restricted to BUSINESS and INFLUENCER accounts.
     Same validation as /ping, but requires account_type authorization.
     Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
-    
+
     Authorization: Only BUSINESS and INFLUENCER account types can post to Global Bubble.
-    
+
     After successful creation, automatically provisions a GROUP chat for the event.
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
     # Step 1: Validate input
     if len(req.title) > 50:
         raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
@@ -471,7 +513,7 @@ def create_global_event(req: PingCreateRequest):
         "event_type": req.event_type,
         "created_by": req.user_id,
         "created_at": created_at,
-        "is_global": True,  # Mark as global for filtering in discovery
+        "is_global": "true",  # String to match GlobalEventsTimeIndex GSI key type
         "visibility": "GLOBAL_BUBBLE",
         "participant_limit": req.participant_limit,
         "radius_km": Decimal(str(req.radius_km)) if req.radius_km is not None else None,
@@ -503,11 +545,11 @@ def create_global_event(req: PingCreateRequest):
     except Exception:
         logger.exception("Failed to publish global event notification to SQS")
 
-    return item
+    return _decimal_to_number(item)
 
 
 @router.post("/rsvp")
-def rsvp_event(req: RSVPRequest):
+def rsvp_event(req: RSVPRequest, caller_id: str = Depends(get_caller_id)):
     """
     Record a user's RSVP for an event (ATTEND / MAYBE / DECLINE).
     - Storing the RSVP dismisses the event from both Feed and Newsletter for this user.
@@ -515,6 +557,8 @@ def rsvp_event(req: RSVPRequest):
     - ATTEND is rejected with 409 if the event's participant_limit is already reached.
       The limit counts the creator + all attending participants.
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
     if req.response not in ("ATTEND", "MAYBE", "DECLINE"):
         raise HTTPException(status_code=400, detail="response must be ATTEND, MAYBE, or DECLINE")
 
@@ -685,7 +729,7 @@ async def friends_events(user_id: str):
         item["created_by_profile_picture_url"] = creator_pics.get(cid)
 
     all_events.sort(key=lambda x: x.get("start_time", ""))
-    return {"count": len(all_events), "items": all_events}
+    return _decimal_to_number({"count": len(all_events), "items": all_events})
 
 
 @router.get("/global-search")
@@ -700,12 +744,14 @@ def global_search(place_id: str, offset: int = 0, limit: int = 50):
     matched = [event for event in candidates if _matches_footprint(event, footprint)]
     matched.sort(key=lambda item: item.get("start_time", ""))
     page = matched[offset:offset + limit]
-    return {"count": len(page), "total": len(matched), "items": page}
+    return _decimal_to_number({"count": len(page), "total": len(matched), "items": page})
 
 
 @router.delete("/delete")
-async def delete_event(req: DeleteEventRequest):
+async def delete_event(req: DeleteEventRequest, caller_id: str = Depends(get_caller_id)):
     """Delete an event. Only the creator can delete it."""
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
     resp = events_table.get_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
     item = resp.get("Item")
     if not item:
@@ -726,12 +772,14 @@ async def delete_event(req: DeleteEventRequest):
 
 
 @router.put("/update")
-def update_event(req: EventUpdateRequest):
+def update_event(req: EventUpdateRequest, caller_id: str = Depends(get_caller_id)):
     """
     Update an event's fields. Only the creator can update.
     Does NOT consume a daily event slot.
     Notifies all current participants (ATTEND) of the change.
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
     resp = events_table.get_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
     item = resp.get("Item")
     if not item:
@@ -799,7 +847,7 @@ async def my_events(user_id: str):
     )
     items = scan_resp.get("Items", [])
     items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-    return {"count": len(items), "items": items}
+    return _decimal_to_number({"count": len(items), "items": items})
 
 
 @router.get("/participants")
@@ -878,7 +926,7 @@ async def participating_events(user_id: str):
         item["created_by_username"] = creator_usernames.get(creator_id, creator_id)
 
     items.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-    return {"count": len(items), "items": items}
+    return _decimal_to_number({"count": len(items), "items": items})
 
 
 @router.get("/user-events")
@@ -916,7 +964,7 @@ async def user_events(creator_id: str, viewer_id: str):
         result.append({**item, "viewer_rsvp": rsvp_map.get(event_id)})
 
     result.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-    return {"count": len(result), "items": result}
+    return _decimal_to_number({"count": len(result), "items": result})
 
 
 @router.get("/invitees")
@@ -983,11 +1031,18 @@ def event_details(event_id: str):
         return None
     if "cover_image_url" in item:
         item["cover_image_url"] = _normalize_media_url(item["cover_image_url"])
-    return item
+    return _decimal_to_number(item)
 
 
 @router.post("/media/upload-url")
-def event_upload_url(req: EventMediaUploadUrlRequest):
+def event_upload_url(req: EventMediaUploadUrlRequest, caller_id: str = Depends(get_caller_id)):
+    event_resp = events_table.get_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
+    event_item = event_resp.get("Item")
+    if not event_item:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if event_item.get("created_by") != caller_id:
+        raise HTTPException(status_code=403, detail="Only the event creator can upload media")
+
     object_key = f"{req.event_id}/{req.file_name}"
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",

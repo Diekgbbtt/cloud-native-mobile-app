@@ -743,7 +743,7 @@ const styles = StyleSheet.create({
         marginBottom: 10,
     },
     massiveTab: {
-        fontSize: 40,
+        fontSize: 38,
         fontWeight: '900',
         color: COLORS.greyText,
         letterSpacing: -1,
@@ -752,7 +752,7 @@ const styles = StyleSheet.create({
         color: COLORS.white,
     },
     slash: {
-        fontSize: 40,
+        fontSize: 38,
         fontWeight: '900',
         color: COLORS.purple,
         marginHorizontal: 10,

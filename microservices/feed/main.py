@@ -269,10 +269,10 @@ def _get_spatial_events(user_id: str, lat: float, lon: float, is_around: bool):
     scored_events = []
     for event in global_events:
         try:
-            event_lat = float(event.get("latitude", 0))
-            event_lon = float(event.get("longitude", 0))
+            event_lat = float(event.get("location_lat", 0))
+            event_lon = float(event.get("location_lon", 0))
             dist = haversine_km(lat, lon, event_lat, event_lon)
-        except ValueError:
+        except (ValueError, TypeError):
             continue
 
         if is_around and dist > radius:
