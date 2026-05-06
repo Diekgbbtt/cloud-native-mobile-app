@@ -65,7 +65,7 @@ Reusable infrastructure components live under `modules/`:
 | `apigateway/` | REST API Gateway, resources, methods, and integrations |
 | `cognito/` | User Pool, App Client, and API Gateway authorizer |
 | `media_storage/` | S3 buckets with CORS and public-read policies |
-| `microservices/` | Microservice infrastructure (ECS task + service per domain). The `feed` ECS task now also receives `SOCIAL_GRAPH_TABLE`, `EVENTS_TABLE`, and `DAILY_POSTS_TABLE` env vars to support `/feed/inner-circle` and `/feed/friends-events` without service-to-service calls. |
+| `microservices/` | Microservice infrastructure (ECS task + service per domain). The `feed` ECS task now also receives `SOCIAL_GRAPH_TABLE`, `EVENTS_TABLE`, and `DAILY_POSTS_TABLE` env vars. The `event` ECS task receives `LOCATION_SERVICE_URL` pointing to `http://host.docker.internal:<location-port>` to enable the `/event/global-search` endpoint to reach the location service. |
 | `google_auth_lambda/` | Google OAuth token-exchange Lambda (`POST /auth/google`) and its API Gateway wiring |
 | `websocket_api/` | API Gateway v2 WebSocket API (`bubble-ws`) with `$connect`/`$disconnect`/`$default` routes and `ws_connect_handler` Lambda |
 | `notification_lambdas/` | 6 notification Lambdas, 2 SQS queues, 3 EventBridge rules, and 3 REST API routes (`/bff/load`, `/notification/list`, `/user/device-token`) |
@@ -313,3 +313,9 @@ In case you run into "C:/Program Files/Git/seed/seed.sh: No such file or directo
 docker exec -it localstack-main bash -lc "sed -i 's/\r$//' /seed/seed.sh"
 docker exec -it localstack-main bash /seed/seed.sh
 ``` 
+## Testing
+
+To run the test suite you can execute individual tests directly in the specific module folders.
+Currently there are integration scripts like `test_dynamodb.sh` available in `modules/dynamodb`.
+
+Make sure that `LocalStack` container is running (`docker ps | grep localstack-main`) and `terraform apply` has been run on dev environment before starting the tests.

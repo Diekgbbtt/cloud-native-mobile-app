@@ -11,7 +11,7 @@ Each microservice is a FastAPI app running as its own ECS Fargate task inside Lo
 | Service | Port | Responsibilities |
 |---|---|---|
 | `user` | 3001 | Registration, profile, search, presigned S3 upload URL |
-| `feed` | 3002 | Main feed, search, like, comment; inner-circle daily-post + CLOSE_CIRCLE event feed (`/inner-circle`); FRIEND_CIRCLE event feed (`/friend-circle`) |
+| `feed` | 3002 | Main feed, search, like, comment; inner-circle daily-post + CLOSE_CIRCLE event feed (`/inner-circle`); FRIEND_CIRCLE event feed (`/friend-circle`); spatial global feeds (`/around`, `/beyond`) |
 | `newsletter` | 3003 | Read-only newsletter snapshots (`/latest`, `/fetch`) |
 | `event` | 3004 | Create event, event details, media upload URL |
 | `chat` | 3005 | Send message, chat history |
@@ -136,6 +136,13 @@ pytest test_feed_inner_circle_and_friends_events.py -v
 - No friends, no upcoming events, or all filtered → `count=0, items=[]`.
 - Missing `user_id` query parameter → HTTP 422.
 
+**Behaviour contracts — `GET /feed/around` and `GET /feed/beyond` (Global Spatial Feeds):**
+
+- Accepts `user_id` (str), `lat` (float), `lon` (float), `offset` (int=0), `limit` (int=50) as query parameters.
+- Missing `lat` or `lon` → HTTP 400 Bad Request.
+- Invalid float format for `lat` or `lon` → HTTP 400 Bad Request.
+- Returns global events based on location. (Currently returning empty lists via scaffold).
+
 ---
 
 #### Newsletter snapshot API tests (`test_newsletter_service.py`)
@@ -232,6 +239,12 @@ pytest test_google_auth_lambda.py -v
 - `created_by` is persisted on the DynamoDB item (`PK=EVENT#{event_id}`, `SK=METADATA`) and returned in the response.
 - After a successful PutItem, a JSON message `{"event_id": ..., "creator_user_id": ...}` is published to the SQS queue at `EVENTS_NOTIFICATION_QUEUE_URL`.
 - SQS publish failures are caught and logged; the HTTP response is always 200 when DynamoDB write succeeds.
+
+**Event service environment variables (relevant to global search):**
+
+| Variable | Required | Notes |
+|---|---|---|
+| `LOCATION_SERVICE_URL` | yes | Base URL of the location service. Must be set to `http://host.docker.internal:<port>` in ECS — the default `http://location:3006` is wrong (Docker DNS does not resolve service names in LocalStack ECS, and port 3006 is dailypost). |
 
 **conftest.py additions:**
 - `SQS_ENDPOINT` is cleared from environment (same pattern as `DYNAMODB_ENDPOINT`).

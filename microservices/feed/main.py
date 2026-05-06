@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 
 import httpx
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from boto3.dynamodb.conditions import Key, Attr
@@ -13,6 +13,11 @@ from dynamo import users_table, content_table, social_graph_table, events_table,
 
 DAILYPOST_SERVICE_URL = os.getenv("DAILYPOST_SERVICE_URL", "http://localhost:3006")
 
+
+import sys
+from pathlib import Path
+sys.path.append(str(Path(__file__).parent.parent))
+from _shared.geohash_utils import haversine_km
 
 # ---------------------------------------------------------
 # Models
@@ -240,6 +245,119 @@ def get_friend_circle(user_id: str):
     result_items.sort(key=lambda x: x.get("start_time", ""))
 
     return {"count": len(result_items), "items": result_items}
+
+
+def _get_spatial_events(user_id: str, lat: float, lon: float, is_around: bool):
+    profile = _get_user_profile(user_id)
+    try:
+        radius = float(profile.get("radius", 20))
+    except ValueError:
+        radius = 20.0
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        resp = events_table.query(
+            IndexName="GlobalEventsTimeIndex",
+            KeyConditionExpression=Key("is_global").eq("true") & Key("start_time").gt(now_iso)
+        )
+        global_events = resp.get("Items", [])
+    except Exception:
+        global_events = []
+
+    friend_ids = set(_get_all_friends(user_id))
+    
+    scored_events = []
+    for event in global_events:
+        try:
+            event_lat = float(event.get("latitude", 0))
+            event_lon = float(event.get("longitude", 0))
+            dist = haversine_km(lat, lon, event_lat, event_lon)
+        except ValueError:
+            continue
+
+        if is_around and dist > radius:
+            continue
+        if not is_around and dist <= radius:
+            continue
+
+        # Friends participation score estimation
+        friends_participating = 0
+        try:
+            parts = events_table.query(
+                KeyConditionExpression=Key("PK").eq(event["PK"]) & Key("SK").begins_with("PARTICIPANT#")
+            ).get("Items", [])
+            for p in parts:
+                p_id = p["SK"].replace("PARTICIPANT#", "")
+                if p_id in friend_ids:
+                    friends_participating += 1
+        except Exception:
+            pass
+
+        # Since we don't have a direct GSI for user's past events right now, 
+        # we will use an estimated creator activity score (from the global list) or assume 0
+        past_creator_events = 0
+
+        score = (past_creator_events * 7) + (friends_participating * 5)
+        
+        enriched = dict(event)
+        enriched["score"] = score
+        enriched["distance"] = dist
+        creator_profile = _get_user_profile(event.get("created_by", ""))
+        enriched["creator_username"] = creator_profile.get("username", event.get("created_by"))
+        enriched["creator_picture_url"] = creator_profile.get("profile_picture_url", "")
+
+        scored_events.append(enriched)
+
+    scored_events.sort(key=lambda x: x["score"], reverse=True)
+    return scored_events
+
+
+@router.get("/around")
+def get_feed_around(
+    user_id: str,
+    lat: str = Query(None),
+    lon: str = Query(None),
+    offset: int = 0,
+    limit: int = 50
+):
+    """
+    Spatial discovery: Return global events around the user's location.
+    """
+    if lat is None or lon is None:
+        raise HTTPException(status_code=400, detail="Missing lat or lon")
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid lat or lon format")
+        
+    all_around = _get_spatial_events(user_id, lat_f, lon_f, is_around=True)
+    page = all_around[offset:offset+limit]
+    return {"count": len(page), "total": len(all_around), "items": page}
+
+
+@router.get("/beyond")
+def get_feed_beyond(
+    user_id: str,
+    lat: str = Query(None),
+    lon: str = Query(None),
+    offset: int = 0,
+    limit: int = 50
+):
+    """
+    Spatial discovery: Return global events beyond the immediate user's location.
+    """
+    if lat is None or lon is None:
+        raise HTTPException(status_code=400, detail="Missing lat or lon")
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid lat or lon format")
+        
+    all_beyond = _get_spatial_events(user_id, lat_f, lon_f, is_around=False)
+    page = all_beyond[offset:offset+limit]
+    return {"count": len(page), "total": len(all_beyond), "items": page}
 
 
 # ---------------------------------------------------------

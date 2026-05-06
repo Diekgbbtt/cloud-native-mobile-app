@@ -35,4 +35,21 @@ def resolve(place_id: str = Query(...)):
     return place
 
 
+@router.get("/footprint")
+def footprint(place_id: str = Query(...)):
+    try:
+        return geoapify_client.get_footprint(place_id)
+    except ValueError as e:
+        detail = str(e)
+        if detail == "place not found":
+            raise HTTPException(status_code=404, detail=detail)
+        if detail == "unsupported_provider_geometry":
+            raise HTTPException(status_code=422, detail=detail)
+        raise HTTPException(status_code=422, detail="provider_geometry_unavailable")
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=502, detail="geoapify_unavailable")
+
+
 app.include_router(router)

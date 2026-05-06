@@ -2,6 +2,8 @@
 import json
 import boto3
 import pytest
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 
 class TestHealth:
@@ -563,6 +565,87 @@ class TestFriendsEventsCloseOnly:
             r = event_client.get("/event/friends-events", params={"user_id": viewer_id})
             assert r.status_code == 200
             assert any(e["event_id"] == "ev-loktung" for e in r.json()["items"]), viewer_id
+
+
+def _seed_global_event(event_id: str, lat: float, lon: float, start_time: str | None = None):
+    start_time = start_time or (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(
+        Item={
+            "PK": f"EVENT#{event_id}",
+            "SK": "METADATA",
+            "event_id": event_id,
+            "title": event_id,
+            "description": "seed",
+            "place": {"name": "seed", "formatted_address": "seed", "source": "geoapify"},
+            "location_lat": Decimal(str(lat)),
+            "location_lon": Decimal(str(lon)),
+            "start_time": start_time,
+            "event_type": "LONG_PLAN",
+            "created_by": "seed-user",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "visibility": "GLOBAL_BUBBLE",
+            "is_global": "true",
+        }
+    )
+
+
+def test_global_search_returns_events_inside_polygon(event_client, monkeypatch):
+    import main as event_main
+
+    monkeypatch.setattr(
+        event_main,
+        "_get_location_footprint",
+        lambda place_id: {
+            "mode": "polygon",
+            "place_id": place_id,
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[8.53, 47.37], [8.55, 47.37], [8.55, 47.38], [8.53, 47.38], [8.53, 47.37]]],
+            },
+            "bbox": [8.53, 47.37, 8.55, 47.38],
+            "centroid": {"lat": 47.375, "lon": 8.54},
+            "geometry_source": "place_details_full_geometry",
+            "cached_at": "2026-05-05T00:00:00+00:00",
+        },
+    )
+    _seed_global_event("in-poly", 47.3769, 8.5417)
+    _seed_global_event("out-poly", 48.8566, 2.3522)
+    r = event_client.get("/event/global-search", params={"place_id": "zurich"})
+    assert r.status_code == 200
+    assert [item["event_id"] for item in r.json()["items"]] == ["in-poly"]
+
+
+def test_global_search_returns_events_at_provider_point(event_client, monkeypatch):
+    import main as event_main
+
+    monkeypatch.setattr(
+        event_main,
+        "_get_location_footprint",
+        lambda place_id: {
+            "mode": "point",
+            "place_id": place_id,
+            "point": {"lat": 47.3769, "lon": 8.5417},
+            "tolerance_deg": 0.0001,
+            "geometry_source": "place_details_point",
+            "cached_at": "2026-05-05T00:00:00+00:00",
+        },
+    )
+    _seed_global_event("same-point", 47.37691, 8.54169)
+    _seed_global_event("other-point", 47.39, 8.60)
+    r = event_client.get("/event/global-search", params={"place_id": "opera"})
+    assert r.status_code == 200
+    assert [item["event_id"] for item in r.json()["items"]] == ["same-point"]
+
+
+def test_global_search_maps_location_service_geometry_error_to_422(event_client, monkeypatch):
+    import main as event_main
+
+    def raise_geometry_error(_place_id: str):
+        raise event_main.HTTPException(status_code=422, detail="provider_geometry_unavailable")
+
+    monkeypatch.setattr(event_main, "_get_location_footprint", raise_geometry_error)
+    r = event_client.get("/event/global-search", params={"place_id": "bad"})
+    assert r.status_code == 422
 
 
 # ============================================================================

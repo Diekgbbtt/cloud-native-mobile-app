@@ -16,6 +16,8 @@ import httpx
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from _shared.geohash_utils import encode5, haversine_km  # noqa: E402
+from geo_search import point_in_geometry, point_within_bbox, point_within_tolerance  # noqa: E402
+from location_service_client import fetch_location_footprint  # noqa: E402
 
 from dynamo import (
     events_table,
@@ -183,6 +185,38 @@ def _normalize_media_url(value: str | None) -> str | None:
         bucket_name, object_key = bucket_and_key.split("/", 1)
         return _public_media_url(bucket_name, object_key)
     return value
+
+
+def _get_location_footprint(place_id: str) -> dict:
+    return fetch_location_footprint(place_id)
+
+
+def _query_future_global_events() -> list[dict]:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        resp = events_table.query(
+            IndexName="GlobalEventsTimeIndex",
+            KeyConditionExpression=Key("is_global").eq("true") & Key("start_time").gt(now_iso),
+        )
+    except Exception:
+        return []
+    return resp.get("Items", [])
+
+
+def _matches_footprint(event: dict, footprint: dict) -> bool:
+    try:
+        lat = float(event["location_lat"])
+        lon = float(event["location_lon"])
+    except (KeyError, TypeError, ValueError):
+        logger.warning("Skipping event with invalid coordinates: %s", event.get("event_id"))
+        return False
+
+    if footprint["mode"] == "polygon":
+        if not point_within_bbox(lat, lon, footprint["bbox"]):
+            return False
+        return point_in_geometry(lat, lon, footprint["geometry"])
+
+    return point_within_tolerance(lat, lon, footprint["point"], float(footprint["tolerance_deg"]))
 
 
 def _count_user_events_in_window(user_id: str, window_start: datetime) -> int:
@@ -654,6 +688,21 @@ async def friends_events(user_id: str):
     return {"count": len(all_events), "items": all_events}
 
 
+@router.get("/global-search")
+def global_search(place_id: str, offset: int = 0, limit: int = 50):
+    if not place_id.strip():
+        raise HTTPException(status_code=400, detail="place_id is required")
+    if offset < 0 or limit < 0:
+        raise HTTPException(status_code=400, detail="offset and limit must be >= 0")
+
+    footprint = _get_location_footprint(place_id)
+    candidates = _query_future_global_events()
+    matched = [event for event in candidates if _matches_footprint(event, footprint)]
+    matched.sort(key=lambda item: item.get("start_time", ""))
+    page = matched[offset:offset + limit]
+    return {"count": len(page), "total": len(matched), "items": page}
+
+
 @router.delete("/delete")
 async def delete_event(req: DeleteEventRequest):
     """Delete an event. Only the creator can delete it."""
@@ -737,155 +786,6 @@ def update_event(req: EventUpdateRequest):
         logger.exception("Failed to notify participants of event update")
 
     return {"status": "updated", "event_id": req.event_id}
-
-
-@router.get("/discover")
-async def discover_events(
-    user_id: str,
-    override_lat: float | None = None,
-    override_lon: float | None = None,
-):
-    """
-    Returns upcoming GLOBAL_BUBBLE events from BUSINESS and INFLUENCER accounts,
-    split into AROUND (within discovery radius) and BEYOND (outside radius).
-
-    Optional override_lat/override_lon: treat this coordinate as the viewer's
-    position instead of their stored profile location (used for place search).
-
-    Excludes:
-    - Events from the viewer's own account
-    - Events from friends (they appear in friends-events instead)
-    - Events from NORMAL/non-premium accounts
-    """
-    try:
-        logger.info(f"[DISCOVER] Request for user_id: {user_id}")
-
-        # Get viewer's profile (location and discovery radius)
-        profile_resp = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PROFILE"})
-        profile = profile_resp.get("Item") or {}
-
-        # Get viewer's friends to exclude
-        friend_ids = set(_get_friend_ids(user_id))
-
-        radius_raw = profile.get("event_discovery_radius_km") or 20
-
-        viewer_has_location = False
-        viewer_lat = 0.0
-        viewer_lon = 0.0
-
-        if override_lat is not None and override_lon is not None:
-            viewer_lat = override_lat
-            viewer_lon = override_lon
-            viewer_has_location = True
-        else:
-            viewer_lat_raw = profile.get("location_lat")
-            viewer_lon_raw = profile.get("location_lon")
-            try:
-                viewer_lat = float(viewer_lat_raw)
-                viewer_lon = float(viewer_lon_raw)
-                viewer_has_location = True
-            except (TypeError, ValueError):
-                viewer_has_location = False
-
-        try:
-            discovery_radius = float(radius_raw)
-        except (TypeError, ValueError):
-            discovery_radius = 20.0
-
-        # Get all upcoming GLOBAL_BUBBLE events
-        now_iso = datetime.now(timezone.utc).isoformat()
-        scan_resp = events_table.scan(
-            FilterExpression=(
-                Attr("SK").eq("METADATA") &
-                Attr("visibility").eq("GLOBAL_BUBBLE") &
-                Attr("start_time").gt(now_iso)
-            )
-        )
-
-        around_events: list[dict] = []
-        beyond_events: list[dict] = []
-        creator_profile_cache: dict[str, dict] = {}
-
-        for item in scan_resp.get("Items", []):
-            creator_id = item.get("created_by")
-            
-            # Skip own events and friends' events
-            if not creator_id or creator_id == user_id or creator_id in friend_ids:
-                continue
-
-            # Parse event location
-            location_lat_raw = item.get("location_lat")
-            location_lon_raw = item.get("location_lon")
-            try:
-                event_lat = float(location_lat_raw)
-                event_lon = float(location_lon_raw)
-            except (TypeError, ValueError):
-                continue
-
-            # Calculate distance from viewer to event
-            distance_km = None
-            event_radius_raw = item.get("radius_km")
-            try:
-                event_radius_km = float(event_radius_raw) if event_radius_raw is not None else 20.0
-            except (TypeError, ValueError):
-                event_radius_km = 20.0
-
-            if viewer_has_location:
-                distance_km = haversine_km(viewer_lat, viewer_lon, event_lat, event_lon)
-                is_around = distance_km <= discovery_radius
-            else:
-                # No stored location — cannot categorize; default to local
-                is_around = True
-
-            # Filter by creator account type (only BUSINESS and INFLUENCER)
-            if creator_id not in creator_profile_cache:
-                creator_profile_cache[creator_id] = users_table.get_item(
-                    Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"}
-                ).get("Item") or {}
-            creator_profile = creator_profile_cache[creator_id]
-
-            creator_account_type = str(creator_profile.get("account_type") or "NORMAL").upper()
-            if creator_account_type not in {"BUSINESS", "INFLUENCER"}:
-                continue  # Skip events from non-premium accounts
-
-            # Build event item with metadata
-            event_item = dict(item)
-            event_item["created_by_username"] = creator_profile.get("username", creator_id)
-            event_item["created_by_profile_picture_url"] = creator_profile.get("profile_picture_url")
-            event_item["distance_km"] = distance_km
-            event_item["distance_label"] = f"{distance_km:.1f} km" if distance_km is not None else ""
-            event_item["radius_km"] = event_radius_km
-            event_item["radius_label"] = f"{event_radius_km:.0f} km radius"
-
-            if is_around:
-                around_events.append(event_item)
-            else:
-                beyond_events.append(event_item)
-
-        # Sort by distance, then by start_time
-        around_events.sort(
-            key=lambda x: (
-                x.get("distance_km") if x.get("distance_km") is not None else float("inf"),
-                x.get("start_time", ""),
-            )
-        )
-        beyond_events.sort(
-            key=lambda x: (
-                x.get("distance_km") if x.get("distance_km") is not None else float("inf"),
-                x.get("start_time", ""),
-            )
-        )
-
-        logger.info(f"[DISCOVER] Returning {len(around_events)} around + {len(beyond_events)} beyond for {user_id}")
-        return {
-            "around_count": len(around_events),
-            "beyond_count": len(beyond_events),
-            "around": around_events,
-            "beyond": beyond_events,
-        }
-    except Exception as e:
-        logger.error(f"[DISCOVER] Error: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Discovery service error: {str(e)}")
 
 
 @router.get("/my-events")
