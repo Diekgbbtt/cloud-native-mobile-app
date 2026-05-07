@@ -10,7 +10,10 @@ import {
     FlatList,
     ActivityIndicator,
     Image,
+    Modal,
     Dimensions,
+    Linking,
+    ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -19,6 +22,11 @@ import { useToast } from '@/app/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import storageClient from '@/utils/storageClient';
+import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
+import { useAudioRecorder, AudioModule, RecordingPresets, createAudioPlayer } from 'expo-audio';
+import type { AudioPlayer } from 'expo-audio';
+import EmojiKeyboard from 'rn-emoji-keyboard';
 
 const COLORS = {
     background: '#000000',
@@ -35,6 +43,22 @@ const COLORS = {
 };
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
+
+// ==========================================
+// TYPES & INTERFACES
+// ==========================================
+
+interface MessagePayload {
+    type: 'TEXT' | 'IMAGE' | 'VOICE' | 'LOCATION' | 'GIF';
+    text?: string;
+    media_url?: string;
+    metadata?: {
+        lat?: number;
+        lng?: number;
+        duration_seconds?: number;
+        [key: string]: any;
+    };
+}
 
 interface Message {
     message_id: string;
@@ -61,6 +85,19 @@ interface Friend {
     profile_picture_url?: string;
 }
 
+function MessageImage({ uri, style }: { uri: string; style: any }) {
+    const [broken, setBroken] = useState(false);
+    if (broken) {
+        return (
+            <View style={[style, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#1a1a1a' }]}>
+                <Ionicons name="image-outline" size={32} color="#444" />
+                <Text style={{ color: '#444', fontSize: 11, marginTop: 6 }}>Image unavailable</Text>
+            </View>
+        );
+    }
+    return <Image source={{ uri }} style={style} onError={() => setBroken(true)} />;
+}
+
 export default function ChatRoomScreen() {
     const { chat_id } = useLocalSearchParams();
     const { user } = useAuth();
@@ -74,10 +111,49 @@ export default function ChatRoomScreen() {
     const [isLoading, setIsLoading] = useState(true);
     const [isSending, setIsSending] = useState(false);
     const [friends, setFriends] = useState<Friend[]>([]);
+    const [showAttachmentSheet, setShowAttachmentSheet] = useState(false);
+    const [showGifPicker, setShowGifPicker] = useState(false);
+    const [gifSearchQuery, setGifSearchQuery] = useState('');
+    const [gifs, setGifs] = useState<any[]>([]);
+    const [isSearchingGifs, setIsSearchingGifs] = useState(false);
+    const [showEmojiKeyboard, setShowEmojiKeyboard] = useState(false);
+    const [isRecording, setIsRecording] = useState(false);
+    const [recordingDuration, setRecordingDuration] = useState(0);
+    const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
 
     const flatListRef = useRef<FlatList>(null);
+    const gifSearchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+    const soundRef = useRef<AudioPlayer | null>(null);
+    const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const recordingDurationRef = useRef(0);
 
     const chatIdStr = Array.isArray(chat_id) ? chat_id[0] : chat_id;
+
+    // ==========================================
+    // HELPER FUNCTIONS
+    // ==========================================
+    /**
+     * Safely parse the encrypted_payload JSON.
+     * Falls back to TEXT type if parsing fails.
+     */
+    const parseMessagePayload = (payload?: string): MessagePayload => {
+        if (!payload) {
+            return { type: 'TEXT', text: '[Empty Message]' };
+        }
+
+        try {
+            const parsed = JSON.parse(payload);
+            if (parsed.type && ['TEXT', 'IMAGE', 'VOICE', 'LOCATION', 'GIF'].includes(parsed.type)) {
+                return parsed;
+            }
+        } catch (error) {
+            // Silent fallback - no console logging to avoid JS thread blocking
+        }
+
+        // Fallback to plain TEXT if not valid JSON structure
+        return { type: 'TEXT', text: payload };
+    };
 
     // ==========================================
     // LOCAL STORAGE HELPERS
@@ -199,6 +275,421 @@ export default function ChatRoomScreen() {
     // ==========================================
     // MESSAGE SENDING - WITH OPTIMISTIC UPDATES
     // ==========================================
+
+    /**
+     * ✅ SKELETON: Handle voice note recording
+     * TODO: Implement using expo-av (Audio Recording API)
+     * 1. Request microphone permissions
+     * 2. Start recording
+     * 3. Show recording UI with timer
+     * 4. Stop recording on user action
+     * 5. Get audio file URI
+     * 6. Call handleMediaUpload('VOICE', audioUri, { duration_seconds: ... })
+     */
+    const handleStartRecording = useCallback(async () => {
+        try {
+            const { granted } = await AudioModule.requestRecordingPermissionsAsync();
+            if (!granted) {
+                showToast('Microphone permission required', 'error');
+                return;
+            }
+
+            await AudioModule.setAudioModeAsync({
+                allowsRecording: true,
+                playsInSilentMode: true,
+            });
+
+            await audioRecorder.prepareToRecordAsync();
+            audioRecorder.record();
+
+            setIsRecording(true);
+            setRecordingDuration(0);
+            recordingDurationRef.current = 0;
+
+            recordingTimerRef.current = setInterval(() => {
+                recordingDurationRef.current += 1;
+                setRecordingDuration(recordingDurationRef.current);
+            }, 1000);
+        } catch (error: any) {
+            showToast('Failed to start recording: ' + error.message, 'error');
+        }
+    }, [audioRecorder, showToast]);
+
+    const handleStopRecording = useCallback(async (send: boolean) => {
+        try {
+            if (recordingTimerRef.current) {
+                clearInterval(recordingTimerRef.current);
+                recordingTimerRef.current = null;
+            }
+
+            await audioRecorder.stop();
+            const uri = audioRecorder.uri;
+            const duration = recordingDurationRef.current;
+
+            setIsRecording(false);
+            setRecordingDuration(0);
+            recordingDurationRef.current = 0;
+
+            await AudioModule.setAudioModeAsync({ allowsRecording: false });
+
+            if (send && uri) {
+                const payload: MessagePayload = {
+                    type: 'VOICE',
+                    media_url: uri,
+                    metadata: { duration_seconds: duration },
+                };
+                await handleSendMediaMessage(payload);
+            }
+        } catch (error: any) {
+            showToast('Failed to stop recording: ' + error.message, 'error');
+            setIsRecording(false);
+        }
+    }, [audioRecorder, showToast]);
+
+    const handlePlayVoice = useCallback(async (messageId: string, mediaUrl: string) => {
+        try {
+            if (playingMessageId === messageId) {
+                soundRef.current?.pause();
+                soundRef.current?.remove();
+                soundRef.current = null;
+                setPlayingMessageId(null);
+                return;
+            }
+
+            soundRef.current?.remove();
+            soundRef.current = null;
+
+            setPlayingMessageId(messageId);
+
+            const player = createAudioPlayer({ uri: mediaUrl });
+            soundRef.current = player;
+            player.play();
+
+            // Poll for completion — clear indicator when playback ends
+            const startedAt = Date.now();
+            const poll = setInterval(() => {
+                if (!player.playing && Date.now() - startedAt > 500) {
+                    clearInterval(poll);
+                    player.remove();
+                    soundRef.current = null;
+                    setPlayingMessageId(null);
+                }
+            }, 300);
+        } catch (error: any) {
+            showToast('Failed to play voice note: ' + error.message, 'error');
+            setPlayingMessageId(null);
+        }
+    }, [playingMessageId, showToast]);
+
+    // Cleanup audio on unmount — do NOT call audioRecorder.stop() here;
+    // the useAudioRecorder hook manages its own native lifecycle.
+    useEffect(() => {
+        return () => {
+            if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+            soundRef.current?.remove();
+        };
+    }, []);
+
+    const handleVoiceNote = handleStartRecording;
+
+    /**
+     * Handle location sharing
+     * Uses expo-location to get current GPS coordinates
+     */
+    const handleLocationShare = useCallback(async () => {
+        try {
+            // Request location permissions
+            const { status } = await Location.requestForegroundPermissionsAsync();
+            if (status !== 'granted') {
+                showToast('Location permission required', 'error');
+                return;
+            }
+
+            // Get current location
+            const location = await Location.getCurrentPositionAsync({
+                accuracy: Location.Accuracy.High,
+            });
+
+            console.log('[MEDIA] Location captured:', location.coords);
+
+            // Create payload with coordinates
+            const payload: MessagePayload = {
+                type: 'LOCATION',
+                metadata: {
+                    lat: location.coords.latitude,
+                    lng: location.coords.longitude,
+                },
+            };
+
+            await handleSendMediaMessage(payload);
+            setShowAttachmentSheet(false);
+        } catch (error: any) {
+            console.error('[MEDIA] Location error:', error);
+            showToast('Failed to get location: ' + error.message, 'error');
+        }
+    }, [user?.user_id, user?.token, chatIdStr, showToast]);
+
+    // ==========================================
+    // GIF SEARCH & SELECTION
+    // ==========================================
+    /**
+     * Fetch trending GIFs or search results from Tenor API (using public test key)
+     */
+    const searchGifs = useCallback(async (query: string = '') => {
+        try {
+            setIsSearchingGifs(true);
+            
+            // Using Tenor's public test key for trending GIFs
+            const TENOR_API_KEY = 'LIVDSRZULELA';
+            const endpoint = query.trim()
+                ? `https://g.tenor.com/v1/search?q=${encodeURIComponent(query)}&key=${TENOR_API_KEY}&limit=20&media_filter=basic`
+                : `https://g.tenor.com/v1/trending?key=${TENOR_API_KEY}&limit=20&media_filter=basic`;
+            
+            const response = await fetch(endpoint);
+            const data = await response.json();
+            
+            setGifs(data.results || []);
+        } catch (error) {
+            // Silent fail - don't spam console
+            showToast('Failed to load GIFs', 'error');
+        } finally {
+            setIsSearchingGifs(false);
+        }
+    }, [showToast]);
+
+    /**
+     * Handle debounced GIF search
+     */
+    const handleGifSearch = useCallback((query: string) => {
+        setGifSearchQuery(query);
+        
+        // Clear previous timeout
+        if (gifSearchTimeoutRef.current) {
+            clearTimeout(gifSearchTimeoutRef.current);
+        }
+        
+        // Set new timeout for debounced search
+        gifSearchTimeoutRef.current = setTimeout(() => {
+            searchGifs(query);
+        }, 300);
+    }, [searchGifs]);
+
+    /**
+     * Handle GIF selection - send it as a message
+     */
+    const handleSelectGif = useCallback(
+        async (gif: any) => {
+            try {
+                if (!user?.user_id || !user?.token || !chatIdStr) return;
+
+                // Extract GIF URL from Tenor API (media[0].gif.url)
+                const gifUrl = gif.media?.[0]?.gif?.url;
+                if (!gifUrl) {
+                    showToast('Could not get GIF URL', 'error');
+                    return;
+                }
+
+                // Create payload
+                const payload = {
+                    type: 'GIF',
+                    media_url: gifUrl,
+                };
+
+                // Send message
+                await authenticatedFetch(
+                    `/chat/send`,
+                    user.token,
+                    {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            chat_id: chatIdStr,
+                            sender_id: user.user_id,
+                            encrypted_payload: JSON.stringify(payload),
+                        }),
+                    }
+                );
+
+                showToast('GIF sent!', 'success');
+                setShowGifPicker(false);
+                setShowAttachmentSheet(false);
+            } catch (error: any) {
+                showToast('Failed to send GIF: ' + error.message, 'error');
+            }
+        },
+        [user?.user_id, user?.token, chatIdStr, showToast]
+    );
+
+    /**
+     * Handle opening GIF picker - load trending GIFs
+     */
+    const handleOpenGifPicker = useCallback(() => {
+        setShowAttachmentSheet(false);
+        setShowGifPicker(true);
+        setGifSearchQuery('');
+        searchGifs('');
+    }, [searchGifs]);
+
+    const handleGifSelection = useCallback(async () => {
+        handleOpenGifPicker();
+    }, [handleOpenGifPicker]);
+
+    /**
+     * Send media message (after successful hardware capture)
+     * Handles message sending with proper optimistic updates
+     */
+    const handleSendMediaMessage = useCallback(
+        async (payload: MessagePayload) => {
+            if (!user?.user_id || !user?.token || !chatIdStr) {
+                showToast('Missing user or chat info', 'error');
+                return;
+            }
+
+            try {
+                const tempId = `temp_${Date.now()}`;
+
+                // Optimistic message update
+                const optimisticMessage: Message = {
+                    message_id: tempId,
+                    sender_id: user.user_id,
+                    encrypted_payload: JSON.stringify(payload),
+                    created_at: new Date().toISOString(),
+                    status: 'sending',
+                };
+
+                setMessages(prev => [optimisticMessage, ...prev]);
+
+                // Send to backend
+                const response = await authenticatedFetch(
+                    `/chat/send`,
+                    user.token,
+                    {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            chat_id: chatIdStr,
+                            sender_id: user.user_id,
+                            encrypted_payload: JSON.stringify(payload),
+                        }),
+                    }
+                );
+
+                // Update message status
+                setMessages(prev =>
+                    prev.map(msg =>
+                        msg.message_id === tempId
+                            ? {
+                                ...msg,
+                                message_id: response.message_id,
+                                status: 'sent',
+                            }
+                            : msg
+                    )
+                );
+
+                // Save to cache
+                const cacheKey = getCacheKey(chatIdStr);
+                setMessages(currentMessages => {
+                    saveMessagesToCache(cacheKey, currentMessages);
+                    return currentMessages;
+                });
+
+                console.log('[MEDIA] Message sent successfully');
+            } catch (error: any) {
+                console.error('[MEDIA] Send error:', error);
+                showToast('Failed to send: ' + error.message, 'error');
+
+                // Mark as failed
+                setMessages(prev =>
+                    prev.map(msg =>
+                        msg.sender_id === user.user_id && msg.status === 'sending'
+                            ? { ...msg, status: 'failed' }
+                            : msg
+                    )
+                );
+            }
+        },
+        [user?.user_id, user?.token, chatIdStr, showToast, getCacheKey]
+    );
+
+    const handleImageFromCamera = useCallback(async () => {
+        try {
+            const { status } = await ImagePicker.requestCameraPermissionsAsync();
+            if (status !== 'granted') { showToast('Camera permission required', 'error'); return; }
+
+            const result = await ImagePicker.launchCameraAsync({
+                mediaTypes: ['images'],
+                allowsEditing: true,
+                aspect: [4, 3],
+                quality: 0.2,
+                base64: true,
+                exif: false,
+            });
+
+            if (!result.canceled && result.assets[0]) {
+                setShowAttachmentSheet(false);
+                const b64 = result.assets[0].base64;
+                const mediaUrl = b64 ? `data:image/jpeg;base64,${b64}` : result.assets[0].uri;
+                await handleSendMediaMessage({ type: 'IMAGE', media_url: mediaUrl });
+            }
+        } catch (error: any) {
+            showToast('Failed to capture photo: ' + error.message, 'error');
+        }
+    }, [showToast, handleSendMediaMessage]);
+
+    const handleImageFromLibrary = useCallback(async () => {
+        try {
+            const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (status !== 'granted') { showToast('Photo library permission required', 'error'); return; }
+
+            const result = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ['images'],
+                allowsEditing: true,
+                aspect: [4, 3],
+                quality: 0.2,
+                base64: true,
+                exif: false,
+            });
+
+            if (!result.canceled && result.assets[0]) {
+                setShowAttachmentSheet(false);
+                const b64 = result.assets[0].base64;
+                const mediaUrl = b64 ? `data:image/jpeg;base64,${b64}` : result.assets[0].uri;
+                await handleSendMediaMessage({ type: 'IMAGE', media_url: mediaUrl });
+            }
+        } catch (error: any) {
+            showToast('Failed to select photo: ' + error.message, 'error');
+        }
+    }, [showToast, handleSendMediaMessage]);
+
+    /**
+     * ✅ UNIFIED: Handle media upload to S3
+     * This skeleton method will be called by all media type handlers
+     * 
+     * Flow (TO BE IMPLEMENTED):
+     * 1. Call /chat/upload-url to get presigned URL
+     * 2. Upload media file to presigned URL
+     * 3. Create structured message payload
+     * 4. Send message via handleSendMediaMessage
+     */
+    const handleMediaUpload = useCallback(
+        async (
+            mediaType: 'IMAGE' | 'VOICE' | 'LOCATION' | 'GIF',
+            mediaUri: string | null,
+            metadata?: Record<string, any>,
+            textCaption?: string
+        ) => {
+            console.log('[MEDIA] Upload handler skeleton', { mediaType, mediaUri, metadata });
+            // TODO: Implement full media upload flow
+            // 1. Generate filename based on mediaType
+            // 2. Determine MIME type
+            // 3. Fetch presigned URL from backend
+            // 4. Upload file blob to presigned URL
+            // 5. Create payload JSON object
+            // 6. Send message
+            setShowAttachmentSheet(false);
+        },
+        [user?.user_id, user?.token, chatIdStr]
+    );
+
     const handleSendMessage = useCallback(async () => {
         if (!messageText.trim() || !user?.user_id || !user?.token || !chatIdStr) return;
 
@@ -354,13 +845,14 @@ export default function ChatRoomScreen() {
     );
 
     // ==========================================
-    // RENDER MESSAGE BUBBLE
+    // RENDER MESSAGE BUBBLE (with Rich Media Support)
     // ==========================================
     const renderMessage = useCallback(
         ({ item }: { item: Message }) => {
             const isOwnMessage = item.sender_id === user?.user_id;
             const isSendingMessage = item.status === 'sending';
             const isFailedMessage = item.status === 'failed';
+            const payload = parseMessagePayload(item.encrypted_payload);
 
             return (
                 <View
@@ -409,15 +901,90 @@ export default function ChatRoomScreen() {
                             </Text>
                         )}
 
-                        <Text
-                            style={[
-                                styles.messageText,
-                                isOwnMessage && styles.ownMessageText,
-                                isFailedMessage && styles.failedMessageText,
-                            ]}
-                        >
-                            {item.encrypted_payload || '[Empty Message]'}
-                        </Text>
+                        {/* Conditional Media Rendering */}
+                        {payload.type === 'TEXT' && (
+                            <Text
+                                style={[
+                                    styles.messageText,
+                                    isOwnMessage && styles.ownMessageText,
+                                    isFailedMessage && styles.failedMessageText,
+                                ]}
+                            >
+                                {payload.text || '[Empty Message]'}
+                            </Text>
+                        )}
+
+                        {payload.type === 'IMAGE' && payload.media_url && (
+                            <MessageImage uri={payload.media_url} style={styles.mediaImage} />
+                        )}
+
+                        {payload.type === 'VOICE' && payload.media_url && (
+                            <View style={styles.voiceMessageContainer}>
+                                <TouchableOpacity
+                                    style={styles.voicePlayButton}
+                                    onPress={() => handlePlayVoice(item.message_id, payload.media_url!)}
+                                >
+                                    <Ionicons
+                                        name={playingMessageId === item.message_id ? 'pause' : 'play'}
+                                        size={20}
+                                        color={COLORS.white}
+                                    />
+                                </TouchableOpacity>
+                                <View style={styles.voiceWaveform}>
+                                    {[18, 28, 14, 22, 10, 26, 16, 20].map((h, i) => (
+                                        <View
+                                            key={i}
+                                            style={[
+                                                styles.waveLine,
+                                                { height: h },
+                                                playingMessageId === item.message_id && styles.waveLineActive,
+                                            ]}
+                                        />
+                                    ))}
+                                </View>
+                                <Text style={styles.voiceDuration}>
+                                    {payload.metadata?.duration_seconds
+                                        ? `${payload.metadata.duration_seconds}s`
+                                        : '0s'}
+                                </Text>
+                            </View>
+                        )}
+
+                        {payload.type === 'LOCATION' && payload.metadata?.lat && payload.metadata?.lng && (
+                            <TouchableOpacity
+                                onPress={() => {
+                                    const lat = payload.metadata!.lat;
+                                    const lng = payload.metadata!.lng;
+                                    const url = Platform.OS === 'ios'
+                                        ? `maps://?q=${lat},${lng}`
+                                        : `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+                                    Linking.openURL(url);
+                                }}
+                                activeOpacity={0.85}
+                            >
+                                <View style={styles.locationCard}>
+                                    <View style={styles.locationCardIcon}>
+                                        <Ionicons name="location" size={32} color="#EF4444" />
+                                    </View>
+                                    <View style={styles.locationCardBody}>
+                                        <Text style={styles.locationCardTitle}>Current Location</Text>
+                                        <Text style={styles.locationCardCoords}>
+                                            {payload.metadata!.lat!.toFixed(4)}, {payload.metadata!.lng!.toFixed(4)}
+                                        </Text>
+                                        <Text style={styles.locationCardHint}>Tap to open in Maps</Text>
+                                    </View>
+                                    <Ionicons name="chevron-forward" size={18} color={COLORS.lightText} />
+                                </View>
+                            </TouchableOpacity>
+                        )}
+
+                        {payload.type === 'GIF' && payload.media_url && (
+                            <Image
+                                source={{ uri: payload.media_url }}
+                                style={styles.mediaGif}
+                                onError={() => console.warn('[CHAT] GIF failed to load:', payload.media_url)}
+                            />
+                        )}
 
                         <View style={styles.messageFooter}>
                             <Text
@@ -568,35 +1135,237 @@ export default function ChatRoomScreen() {
                     updateCellsBatchingPeriod={50}
                 />
 
-                {/* Input Bar - ALWAYS VISIBLE */}
+                {/* Input Bar - INSTAGRAM STYLE PILL */}
                 <View style={styles.inputContainer}>
-                    <View style={styles.inputWrapper}>
-                        <TextInput
-                            style={styles.textInput}
-                            placeholder="Type a message..."
-                            placeholderTextColor={COLORS.greyText}
-                            value={messageText}
-                            onChangeText={setMessageText}
-                            multiline
-                            maxLength={500}
-                            editable={!isSending}
-                        />
-                        <TouchableOpacity
-                            style={[
-                                styles.sendButton,
-                                (!messageText.trim() || isSending) && styles.sendButtonDisabled,
-                            ]}
-                            onPress={handleSendMessage}
-                            disabled={!messageText.trim() || isSending}
-                        >
-                            {isSending ? (
-                                <ActivityIndicator size="small" color={COLORS.white} />
-                            ) : (
-                                <Ionicons name="send" size={20} color={COLORS.white} />
-                            )}
-                        </TouchableOpacity>
-                    </View>
+                    {isRecording ? (
+                        <View style={styles.recordingPill}>
+                            <TouchableOpacity
+                                style={styles.recordingCancelButton}
+                                onPress={() => handleStopRecording(false)}
+                            >
+                                <Ionicons name="trash-outline" size={22} color={COLORS.error} />
+                            </TouchableOpacity>
+                            <View style={styles.recordingDot} />
+                            <Text style={styles.recordingTimer}>
+                                {String(Math.floor(recordingDuration / 60)).padStart(2, '0')}:
+                                {String(recordingDuration % 60).padStart(2, '0')}
+                            </Text>
+                            <TouchableOpacity
+                                style={styles.recordingSendButton}
+                                onPress={() => handleStopRecording(true)}
+                            >
+                                <Ionicons name="send" size={18} color={COLORS.white} />
+                            </TouchableOpacity>
+                        </View>
+                    ) : (
+                        <View style={styles.inputPill}>
+                            {/* Left Icons: + and Camera */}
+                            <TouchableOpacity
+                                style={styles.inputLeftButton}
+                                onPress={() => setShowAttachmentSheet(true)}
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            >
+                                <Ionicons name="add" size={24} color={COLORS.purple} />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={styles.inputLeftButton}
+                                onPress={handleImageFromCamera}
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            >
+                                <Ionicons name="camera" size={20} color={COLORS.purple} />
+                            </TouchableOpacity>
+
+                            {/* TextInput in Center */}
+                            <TextInput
+                                style={styles.instagramTextInput}
+                                placeholder="Aa"
+                                placeholderTextColor={COLORS.greyText}
+                                value={messageText}
+                                onChangeText={setMessageText}
+                                multiline
+                                maxLength={500}
+                                editable={!isSending}
+                            />
+
+                            {/* Emoji Button */}
+                            <TouchableOpacity
+                                style={styles.inputLeftButton}
+                                onPress={() => setShowEmojiKeyboard(!showEmojiKeyboard)}
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            >
+                                <Ionicons name="happy" size={20} color={COLORS.purple} />
+                            </TouchableOpacity>
+
+                            {/* Right Icon: Microphone or Send */}
+                            <TouchableOpacity
+                                style={[
+                                    styles.inputRightButton,
+                                    messageText.trim() && styles.inputRightButtonActive,
+                                ]}
+                                onPress={messageText.trim() ? handleSendMessage : handleVoiceNote}
+                                disabled={isSending}
+                            >
+                                {isSending ? (
+                                    <ActivityIndicator size="small" color={COLORS.purple} />
+                                ) : messageText.trim() ? (
+                                    <Ionicons name="send" size={20} color={COLORS.white} />
+                                ) : (
+                                    <Ionicons name="mic" size={20} color={COLORS.purple} />
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    )}
+
+                    {/* Emoji Keyboard */}
+                    <EmojiKeyboard
+                        onEmojiSelected={(emoji) => {
+                            setMessageText(prev => prev + emoji.emoji);
+                        }}
+                        open={showEmojiKeyboard}
+                        onClose={() => setShowEmojiKeyboard(false)}
+                    />
                 </View>
+
+                {/* ATTACHMENT BOTTOM SHEET */}
+                <Modal
+                    visible={showAttachmentSheet}
+                    animationType="slide"
+                    transparent={true}
+                    onRequestClose={() => setShowAttachmentSheet(false)}
+                >
+                    <View style={styles.bottomSheetOverlay}>
+                        <View style={styles.bottomSheetContainer}>
+                            {/* Handle Bar */}
+                            <View style={styles.handleBar} />
+
+                            <Text style={styles.bottomSheetTitle}>Attachments</Text>
+
+                            {/* Photo Library */}
+                            <TouchableOpacity
+                                style={styles.bottomSheetItem}
+                                onPress={handleImageFromLibrary}
+                            >
+                                <View style={styles.bottomSheetItemIcon}>
+                                    <Ionicons name="images" size={28} color={COLORS.purple} />
+                                </View>
+                                <View style={styles.bottomSheetItemContent}>
+                                    <Text style={styles.bottomSheetItemTitle}>Photo Library</Text>
+                                    <Text style={styles.bottomSheetItemSubtitle}>Choose from your photos</Text>
+                                </View>
+                                <Ionicons name="chevron-forward" size={20} color={COLORS.lightText} />
+                            </TouchableOpacity>
+
+                            {/* Location */}
+                            <TouchableOpacity
+                                style={styles.bottomSheetItem}
+                                onPress={handleLocationShare}
+                            >
+                                <View style={styles.bottomSheetItemIcon}>
+                                    <Ionicons name="location" size={28} color={COLORS.purple} />
+                                </View>
+                                <View style={styles.bottomSheetItemContent}>
+                                    <Text style={styles.bottomSheetItemTitle}>Location</Text>
+                                    <Text style={styles.bottomSheetItemSubtitle}>Share your location</Text>
+                                </View>
+                                <Ionicons name="chevron-forward" size={20} color={COLORS.lightText} />
+                            </TouchableOpacity>
+
+                            {/* GIFs */}
+                            <TouchableOpacity
+                                style={styles.bottomSheetItem}
+                                onPress={handleOpenGifPicker}
+                            >
+                                <View style={styles.bottomSheetItemIcon}>
+                                    <Ionicons name="play-circle" size={28} color={COLORS.purple} />
+                                </View>
+                                <View style={styles.bottomSheetItemContent}>
+                                    <Text style={styles.bottomSheetItemTitle}>GIFs</Text>
+                                    <Text style={styles.bottomSheetItemSubtitle}>Search and send GIFs</Text>
+                                </View>
+                                <Ionicons name="chevron-forward" size={20} color={COLORS.lightText} />
+                            </TouchableOpacity>
+
+                            {/* Cancel Button */}
+                            <TouchableOpacity
+                                style={styles.bottomSheetCancel}
+                                onPress={() => setShowAttachmentSheet(false)}
+                            >
+                                <Text style={styles.bottomSheetCancelText}>Cancel</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </Modal>
+
+                {/* GIF PICKER MODAL */}
+                <Modal
+                    visible={showGifPicker}
+                    animationType="slide"
+                    transparent={false}
+                    onRequestClose={() => setShowGifPicker(false)}
+                >
+                    <View style={styles.gifPickerContainer}>
+                        {/* Header */}
+                        <View style={[styles.gifPickerHeader, { paddingTop: insets.top }]}>
+                            <TouchableOpacity
+                                style={styles.gifPickerBackButton}
+                                onPress={() => setShowGifPicker(false)}
+                            >
+                                <Ionicons name="chevron-back" size={28} color={COLORS.white} />
+                            </TouchableOpacity>
+                            <Text style={styles.gifPickerTitle}>Search GIFs</Text>
+                            <View style={{ width: 40 }} />
+                        </View>
+
+                        {/* Search Bar */}
+                        <View style={styles.gifPickerSearchContainer}>
+                            <Ionicons name="search" size={20} color={COLORS.lightText} />
+                            <TextInput
+                                style={styles.gifPickerSearchInput}
+                                placeholder="Search GIFs..."
+                                placeholderTextColor={COLORS.greyText}
+                                value={gifSearchQuery}
+                                onChangeText={handleGifSearch}
+                            />
+                            {gifSearchQuery ? (
+                                <TouchableOpacity onPress={() => handleGifSearch('')}>
+                                    <Ionicons name="close" size={20} color={COLORS.lightText} />
+                                </TouchableOpacity>
+                            ) : null}
+                        </View>
+
+                        {/* GIF Grid */}
+                        {isSearchingGifs ? (
+                            <View style={styles.gifPickerLoadingContainer}>
+                                <ActivityIndicator size="large" color={COLORS.purple} />
+                            </View>
+                        ) : (
+                            <FlatList
+                                data={gifs}
+                                numColumns={2}
+                                keyExtractor={(item, index) => `${item.id}-${index}`}
+                                contentContainerStyle={styles.gifPickerGrid}
+                                renderItem={({ item, index }) => (
+                                    <TouchableOpacity
+                                        style={styles.gifPickerItem}
+                                        onPress={() => handleSelectGif(item)}
+                                    >
+                                        <Image
+                                            source={{ uri: item.media?.[0]?.tinygif?.url }}
+                                            style={styles.gifPickerImage}
+                                        />
+                                    </TouchableOpacity>
+                                )}
+                                ListEmptyComponent={
+                                    <View style={styles.gifPickerEmpty}>
+                                        <Ionicons name="sad-outline" size={48} color={COLORS.lightText} />
+                                        <Text style={styles.gifPickerEmptyText}>No GIFs found</Text>
+                                    </View>
+                                }
+                            />
+                        )}
+                    </View>
+                </Modal>
             </KeyboardAvoidingView>
         </View>
     );
@@ -771,7 +1540,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
 
-    // ── Input bar ─────────────────────────────────────────────────────────────
+    // ── Input bar (Instagram Style) ─────────────────────────────────────────────
     inputContainer: {
         paddingHorizontal: 12,
         paddingVertical: 10,
@@ -781,39 +1550,257 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.background,
     },
 
-    inputWrapper: {
+    inputPill: {
         flexDirection: 'row',
         alignItems: 'flex-end',
-        backgroundColor: COLORS.surface,
-        borderRadius: 26,
-        paddingHorizontal: 16,
+        backgroundColor: 'rgba(255, 255, 255, 0.05)',
+        borderRadius: 24,
+        paddingHorizontal: 8,
         paddingVertical: 6,
-        gap: 10,
+        gap: 8,
         borderWidth: 1,
-        borderColor: COLORS.borderColor,
+        borderColor: 'rgba(255, 255, 255, 0.1)',
     },
 
-    textInput: {
+    inputLeftButton: {
+        padding: 8,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+    instagramTextInput: {
         flex: 1,
         color: COLORS.white,
         fontSize: 15,
-        paddingVertical: 8,
-        maxHeight: 110,
+        paddingVertical: 10,
+        maxHeight: 90,
     },
 
-    sendButton: {
-        width: 38,
-        height: 38,
-        borderRadius: 19,
-        backgroundColor: COLORS.purple,
+    inputRightButton: {
+        padding: 8,
         justifyContent: 'center',
         alignItems: 'center',
-        marginBottom: 1,
+        borderRadius: 12,
     },
 
-    sendButtonDisabled: {
+    inputRightButtonActive: {
+        backgroundColor: COLORS.purple,
+    },
+
+    // ── Bottom Sheet (Attachments) ────────────────────────────────────────────
+    bottomSheetOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        justifyContent: 'flex-end',
+    },
+
+    bottomSheetContainer: {
+        backgroundColor: COLORS.surface,
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
+        paddingTop: 16,
+        paddingBottom: 32,
+        maxHeight: '75%',
+    },
+
+    handleBar: {
+        width: 40,
+        height: 4,
         backgroundColor: COLORS.borderColor,
-        opacity: 0.8,
+        borderRadius: 2,
+        alignSelf: 'center',
+        marginBottom: 16,
+    },
+
+    bottomSheetTitle: {
+        fontSize: 20,
+        fontWeight: '800',
+        color: COLORS.white,
+        paddingHorizontal: 16,
+        marginBottom: 16,
+        letterSpacing: -0.5,
+    },
+
+    bottomSheetItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 16,
+        gap: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: COLORS.borderColor,
+    },
+
+    bottomSheetItemIcon: {
+        width: 50,
+        height: 50,
+        borderRadius: 12,
+        backgroundColor: 'rgba(139, 44, 255, 0.1)',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+    bottomSheetItemContent: {
+        flex: 1,
+    },
+
+    bottomSheetItemTitle: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: COLORS.white,
+        marginBottom: 4,
+    },
+
+    bottomSheetItemSubtitle: {
+        fontSize: 13,
+        color: COLORS.lightText,
+    },
+
+    bottomSheetCancel: {
+        marginHorizontal: 16,
+        marginTop: 16,
+        paddingVertical: 14,
+        backgroundColor: COLORS.surfaceLight,
+        borderRadius: 12,
+        alignItems: 'center',
+    },
+
+    bottomSheetCancelText: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: COLORS.error,
+    },
+
+    // ── GIF Picker ─────────────────────────────────────────────────────────────
+    gifPickerContainer: {
+        flex: 1,
+        backgroundColor: COLORS.background,
+    },
+
+    gifPickerHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: COLORS.borderColor,
+    },
+
+    gifPickerBackButton: {
+        padding: 4,
+    },
+
+    gifPickerTitle: {
+        fontSize: 18,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -0.5,
+    },
+
+    gifPickerSearchContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginHorizontal: 16,
+        marginVertical: 12,
+        paddingHorizontal: 12,
+        backgroundColor: COLORS.surface,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        gap: 8,
+    },
+
+    gifPickerSearchInput: {
+        flex: 1,
+        color: COLORS.white,
+        fontSize: 15,
+        paddingVertical: 10,
+    },
+
+    gifPickerGrid: {
+        paddingHorizontal: 8,
+        paddingVertical: 12,
+    },
+
+    gifPickerItem: {
+        flex: 1,
+        margin: 4,
+        borderRadius: 12,
+        overflow: 'hidden',
+        aspectRatio: 1,
+        backgroundColor: COLORS.surfaceLight,
+    },
+
+    gifPickerImage: {
+        width: '100%',
+        height: '100%',
+        borderRadius: 12,
+    },
+
+    gifPickerLoadingContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+    gifPickerEmpty: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingVertical: 100,
+    },
+
+    gifPickerEmptyText: {
+        fontSize: 16,
+        color: COLORS.lightText,
+        marginTop: 12,
+    },
+
+    // ── Media Button & Menu ────────────────────────────────────────────────────
+    mediaButton: {
+        padding: 6,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginRight: 4,
+    },
+
+    mediaMenu: {
+        position: 'absolute',
+        bottom: 62,
+        left: 12,
+        right: 12,
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+        padding: 12,
+        gap: 8,
+        maxHeight: 280,
+    },
+
+    mediaMenuItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+        backgroundColor: COLORS.surfaceLight,
+        gap: 12,
+    },
+
+    mediaMenuItemText: {
+        color: COLORS.white,
+        fontSize: 14,
+        fontWeight: '600',
+    },
+
+    mediaMenuClose: {
+        backgroundColor: 'rgba(239, 68, 68, 0.1)',
+        marginTop: 4,
+        borderTopWidth: 1,
+        borderTopColor: COLORS.borderColor,
+        paddingTop: 12,
     },
 
     // ── Loading / empty / error states ───────────────────────────────────────
@@ -876,5 +1863,144 @@ const styles = StyleSheet.create({
         fontSize: 14,
         fontWeight: '900',
         letterSpacing: 0.5,
+    },
+
+    // ── Rich Media Styles ─────────────────────────────────────────────────────
+    mediaImage: {
+        width: SCREEN_WIDTH * 0.65,
+        height: 240,
+        borderRadius: 12,
+        marginVertical: 4,
+    },
+
+    mediaGif: {
+        width: SCREEN_WIDTH * 0.65,
+        height: 240,
+        borderRadius: 12,
+        marginVertical: 4,
+    },
+
+    voiceMessageContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingVertical: 8,
+    },
+
+    voicePlayButton: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: 'rgba(0, 0, 0, 0.2)',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+    voiceWaveform: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 3,
+        flex: 1,
+    },
+
+    waveLine: {
+        width: 3,
+        backgroundColor: COLORS.lightText,
+        borderRadius: 2,
+    },
+
+    waveLineActive: {
+        backgroundColor: COLORS.white,
+    },
+
+    voiceDuration: {
+        fontSize: 12,
+        color: COLORS.lightText,
+        minWidth: 30,
+    },
+
+    // ── Recording bar ────────────────────────────────────────────────────────
+    recordingPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(255, 255, 255, 0.05)',
+        borderRadius: 24,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderWidth: 1,
+        borderColor: COLORS.error,
+        gap: 12,
+    },
+
+    recordingDot: {
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        backgroundColor: COLORS.error,
+    },
+
+    recordingTimer: {
+        flex: 1,
+        fontSize: 16,
+        fontWeight: '700',
+        color: COLORS.white,
+        letterSpacing: 1,
+    },
+
+    recordingCancelButton: {
+        padding: 8,
+    },
+
+    recordingSendButton: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: COLORS.purple,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+    locationCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: COLORS.surfaceLight,
+        borderRadius: 14,
+        padding: 12,
+        gap: 10,
+        width: SCREEN_WIDTH * 0.65,
+        borderWidth: 1,
+        borderColor: COLORS.borderColor,
+    },
+
+    locationCardIcon: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: 'rgba(239, 68, 68, 0.12)',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+    locationCardBody: {
+        flex: 1,
+        gap: 2,
+    },
+
+    locationCardTitle: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: COLORS.white,
+    },
+
+    locationCardCoords: {
+        fontSize: 11,
+        color: COLORS.lightText,
+    },
+
+    locationCardHint: {
+        fontSize: 11,
+        color: COLORS.purple,
+        fontWeight: '600',
+        marginTop: 2,
     },
 });

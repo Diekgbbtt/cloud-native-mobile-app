@@ -272,6 +272,10 @@ resource "aws_dynamodb_table" "chats" {
     range_key       = "created_at"
     projection_type = "ALL"
   }
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_dynamodb_table" "messages" {
@@ -306,6 +310,10 @@ resource "aws_dynamodb_table" "messages" {
   ttl {
     attribute_name = "expires_at"
     enabled        = true
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
 

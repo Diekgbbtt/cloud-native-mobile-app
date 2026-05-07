@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from boto3.dynamodb.conditions import Key, Attr
 from ulid import ULID
 import httpx
+import boto3
 
 from dynamo import (
     users_table,
@@ -19,6 +20,20 @@ from dynamo import (
 )
 
 logger = logging.getLogger(__name__)
+
+# =====================================================
+# AWS S3 Client Initialization
+# =====================================================
+_region = os.getenv("AWS_REGION", "eu-west-3")
+_s3_bucket = os.getenv("CHAT_MEDIA_BUCKET", "app-chat-media-dev")
+
+s3_client = boto3.client(
+    "s3",
+    endpoint_url=os.getenv("S3_ENDPOINT") or None,  # Use LocalStack for dev
+    region_name=_region,
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "NO_CREDENTIALS_REQUIRED"),
+    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
+)
 
 # =====================================================
 # Enums
@@ -35,14 +50,27 @@ class ChatType(str, Enum):
 
 class ChatMessagePayload(BaseModel):
     """
-    E2E Encrypted message. The encrypted_payload is treated as opaque by the backend.
+    E2E Encrypted message. The encrypted_payload now expects a JSON-stringified rich media object:
+    {
+        "type": "TEXT" | "IMAGE" | "VOICE" | "LOCATION" | "GIF",
+        "text": "Optional text message...",
+        "media_url": "s3://... or https://...",
+        "metadata": {
+            "lat": 123.456,
+            "lng": 789.012,
+            "duration_seconds": 12,
+            ... other arbitrary metadata
+        }
+    }
+    
+    The entire payload is JSON-stringified before being stored as encrypted_payload.
     Frontend handles encryption/decryption of the message content.
     """
     chat_id: str
     sender_id: str
     encrypted_payload: str = Field(
         ...,
-        description="Encrypted message content (opaque to backend)"
+        description="JSON-stringified rich media payload (opaque to backend)"
     )
 
 
@@ -67,6 +95,24 @@ class CreateGroupChatRequest(BaseModel):
         description="List of user IDs in the group"
     )
     chat_name: str | None = None
+
+
+class CreateUserGroupChatRequest(BaseModel):
+    """Request to create a user-initiated group chat (not tied to an event)."""
+    participant_ids: list[str] = Field(..., description="User IDs to include (creator is added automatically)")
+    chat_name: str = Field(..., min_length=1, max_length=50)
+
+
+class UploadUrlRequest(BaseModel):
+    """Request for S3 presigned upload URL."""
+    file_name: str = Field(..., description="Name of file to upload (e.g., 'image_1234.jpg')")
+    content_type: str = Field(..., description="MIME type (e.g., 'image/jpeg', 'audio/m4a')")
+
+
+class UploadUrlResponse(BaseModel):
+    """Response with presigned upload URL and final file URL."""
+    upload_url: str = Field(..., description="Presigned PUT URL for direct browser/app upload to S3")
+    file_url: str = Field(..., description="Final publicly accessible S3 file URL after upload")
 
 
 class ChatResponse(BaseModel):
@@ -222,6 +268,35 @@ def create_group_chat(req: CreateGroupChatRequest) -> ChatResponse:
 
     chats_table.put_item(Item=chat_item)
     return ChatResponse(**chat_item)
+
+
+@router.post("/group")
+def create_user_group_chat(
+    user_id: str = Query(...),
+    req: CreateUserGroupChatRequest = Body(...),
+) -> dict:
+    """
+    Create a user-initiated GROUP chat (not tied to an event).
+    The caller (user_id) is automatically added as a participant.
+    """
+    if len(req.participant_ids) < 1:
+        raise HTTPException(status_code=400, detail="A group needs at least 2 members")
+
+    all_participants = list(set([user_id] + req.participant_ids))
+    chat_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    chat_item = {
+        "chat_id": chat_id,
+        "type": ChatType.GROUP.value,
+        "participants": all_participants,
+        "chat_name": req.chat_name,
+        "created_at": now,
+    }
+
+    chats_table.put_item(Item=chat_item)
+    logger.info(f"[/chat/group] Created group '{req.chat_name}' ({chat_id}) with {len(all_participants)} members")
+    return {"chat_id": chat_id}
 
 
 @router.post("/direct")
@@ -552,6 +627,56 @@ def get_affinity(user_a: str, user_b: str) -> dict:
         "interaction_score": interaction_score,
         "last_interaction": item.get("last_interaction"),
     }
+
+
+@router.post("/upload-url")
+def generate_upload_url(req: UploadUrlRequest) -> UploadUrlResponse:
+    """
+    Generate a presigned S3 URL for direct file upload from frontend/mobile app.
+    
+    This allows the client to:
+    1. Upload heavy media files (images, voice notes, GIFs) directly to S3
+    2. Avoid backend bottleneck for large files
+    3. Get the final file URL to include in the chat message payload
+    
+    Args:
+        req: UploadUrlRequest with file_name and content_type
+        
+    Returns:
+        UploadUrlResponse with presigned upload_url and final file_url
+    """
+    # Generate unique key to prevent collisions
+    file_key = f"chat-media/{uuid.uuid4()}/{req.file_name}"
+    
+    try:
+        # Generate presigned PUT URL (valid for 1 hour)
+        upload_url = s3_client.generate_presigned_url(
+            'put_object',
+            Params={
+                'Bucket': _s3_bucket,
+                'Key': file_key,
+                'ContentType': req.content_type,
+            },
+            ExpiresIn=3600,  # 1 hour expiration
+        )
+        
+        # Construct the final publicly accessible file URL
+        # Adjust domain based on environment
+        s3_domain = os.getenv("S3_DOMAIN", f"s3.{_region}.amazonaws.com")
+        file_url = f"https://{s3_domain}/{_s3_bucket}/{file_key}"
+        
+        logger.info(f"[S3] Generated presigned URL for {file_key} (expires in 1 hour)")
+        
+        return UploadUrlResponse(
+            upload_url=upload_url,
+            file_url=file_url,
+        )
+    except Exception as e:
+        logger.error(f"[S3] Failed to generate presigned URL: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to generate upload URL: {str(e)}"
+        )
 
 
 # =====================================================

@@ -11,28 +11,19 @@ import {
     Modal,
     TextInput,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { useToast } from '@/app/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import storageClient from '@/utils/storageClient';
+import { BubbleColors } from '@/constants/theme';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
 // ==========================================
-const COLORS = {
-    background: '#000000',
-    cardDark: '#111111',
-    purple: '#8B2CFF',
-    white: '#FFFFFF',
-    greyText: '#444444',
-    lightText: '#A0A0A0',
-    borderColor: '#333333',
-    red: '#E53935',
-    surface: '#111111',
-};
+const COLORS = BubbleColors;
 
 interface ChatItem {
     chat_id: string;
@@ -57,6 +48,7 @@ export default function Chats() {
     const router = useRouter();
     const { user } = useAuth();
     const { showToast } = useToast();
+    const insets = useSafeAreaInsets();
 
     const [chats, setChats] = useState<ChatItem[]>([]);
     const [friends, setFriends] = useState<Friend[]>([]);
@@ -219,9 +211,9 @@ export default function Chats() {
                     ) : (
                         <View style={[styles.chatImage, styles.chatImagePlaceholder]}>
                             {item.type === 'GROUP' ? (
-                                <Ionicons name="people" size={32} color={COLORS.purple} />
+                                <Ionicons name="people" size={32} color={COLORS.primary} />
                             ) : (
-                                <Ionicons name="person" size={32} color={COLORS.purple} />
+                                <Ionicons name="person" size={32} color={COLORS.primary} />
                             )}
                         </View>
                     )}
@@ -281,7 +273,7 @@ export default function Chats() {
                     <Image source={{ uri: item.profile_picture_url }} style={styles.friendAvatar} />
                 ) : (
                     <View style={[styles.friendAvatar, styles.friendAvatarPlaceholder]}>
-                        <Ionicons name="person" size={24} color={COLORS.purple} />
+                        <Ionicons name="person" size={24} color={COLORS.primary} />
                     </View>
                 )}
                 <View style={{ flex: 1 }}>
@@ -289,9 +281,9 @@ export default function Chats() {
                     <Text style={styles.friendUsername}>@{item.username}</Text>
                 </View>
                 {isLoadingThisFriend ? (
-                    <ActivityIndicator size="small" color={COLORS.purple} />
+                    <ActivityIndicator size="small" color={COLORS.primary} />
                 ) : (
-                    <Ionicons name="chevron-forward" size={20} color={COLORS.lightText} />
+                    <Ionicons name="chevron-forward" size={20} color={COLORS.textSecondary} />
                 )}
             </TouchableOpacity>
         );
@@ -305,7 +297,7 @@ export default function Chats() {
                     onPress={() => router.back()}
                     hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                    <Ionicons name="chevron-back" size={28} color={COLORS.purple} />
+                    <Ionicons name="chevron-back" size={28} color={COLORS.primary} />
                 </TouchableOpacity>
                 <Text style={styles.screenHeaderTitle}>CHATS</Text>
                 {/* Right spacer keeps the title visually centered */}
@@ -314,14 +306,14 @@ export default function Chats() {
 
             {isLoading ? (
                 <View style={styles.loadingContainer}>
-                    <ActivityIndicator size="large" color={COLORS.purple} />
+                    <ActivityIndicator size="large" color={COLORS.primary} />
                     <Text style={styles.loadingText}>Loading chats...</Text>
                 </View>
             ) : (
                 <>
                     {chats.length === 0 ? (
                         <ScrollView contentContainerStyle={styles.emptyContainer}>
-                            <Ionicons name="chatbubbles-outline" size={80} color={COLORS.borderColor} />
+                            <Ionicons name="chatbubbles-outline" size={80} color={COLORS.textGrey} />
                             <Text style={styles.emptyTitle}>NO CHATS YET</Text>
                             <Text style={styles.emptyMessage}>
                                 Start a conversation with a friend by tapping the button below
@@ -330,7 +322,7 @@ export default function Chats() {
                                 style={styles.emptyButton}
                                 onPress={handleOpenNewChatModal}
                             >
-                                <Ionicons name="chatbubble-outline" size={20} color={COLORS.white} />
+                                <Ionicons name="chatbubble-outline" size={20} color={COLORS.text} />
                                 <Text style={styles.emptyButtonText}>START A CHAT</Text>
                             </TouchableOpacity>
                         </ScrollView>
@@ -349,7 +341,7 @@ export default function Chats() {
                         style={styles.fab}
                         onPress={handleOpenNewChatModal}
                     >
-                        <Ionicons name="add" size={32} color={COLORS.white} />
+                        <Ionicons name="add" size={32} color={COLORS.text} />
                     </TouchableOpacity>
 
                     {/* New Chat Modal */}
@@ -360,8 +352,8 @@ export default function Chats() {
                         onRequestClose={() => setShowNewChatModal(false)}
                     >
                         <SafeAreaView style={styles.modalContainer}>
-                            {/* Modal Header */}
-                            <View style={styles.modalHeader}>
+                            {/* Modal Header with Safe Area Insets */}
+                            <View style={[styles.modalHeader, { paddingTop: insets.top }]}>
                                 <TouchableOpacity
                                     onPress={() => {
                                         setShowNewChatModal(false);
@@ -369,19 +361,19 @@ export default function Chats() {
                                     }}
                                     style={styles.closeButton}
                                 >
-                                    <Ionicons name="close" size={28} color={COLORS.white} />
+                                    <Text style={styles.closeButtonText}>Close</Text>
                                 </TouchableOpacity>
-                                <Text style={styles.modalTitle}>SELECT A FRIEND</Text>
+                                <Text style={styles.modalTitle}>New Chat</Text>
                                 <View style={{ width: 32 }} />
                             </View>
 
                             {/* Search Bar */}
                             <View style={styles.searchContainer}>
-                                <Ionicons name="search" size={20} color={COLORS.lightText} />
+                                <Ionicons name="search" size={20} color={COLORS.textGrey} />
                                 <TextInput
                                     style={styles.searchInput}
                                     placeholder="Search friends..."
-                                    placeholderTextColor={COLORS.greyText}
+                                    placeholderTextColor={COLORS.textGrey}
                                     value={searchQuery}
                                     onChangeText={setSearchQuery}
                                 />
@@ -425,7 +417,7 @@ const styles = StyleSheet.create({
     },
     loadingText: {
         fontSize: 14,
-        color: COLORS.lightText,
+        color: COLORS.textSecondary,
         marginTop: 12,
     },
     emptyContainer: {
@@ -437,19 +429,19 @@ const styles = StyleSheet.create({
     emptyTitle: {
         fontSize: 24,
         fontWeight: '900',
-        color: COLORS.white,
+        color: COLORS.text,
         marginTop: 20,
         letterSpacing: -0.5,
     },
     emptyMessage: {
         fontSize: 14,
-        color: COLORS.lightText,
+        color: COLORS.textSecondary,
         textAlign: 'center',
         marginTop: 12,
         marginBottom: 32,
     },
     emptyButton: {
-        backgroundColor: COLORS.purple,
+        backgroundColor: COLORS.primary,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -461,7 +453,7 @@ const styles = StyleSheet.create({
     emptyButtonText: {
         fontSize: 15,
         fontWeight: '900',
-        color: COLORS.white,
+        color: COLORS.text,
         letterSpacing: 0.5,
     },
 
@@ -478,12 +470,12 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 12,
         borderBottomWidth: 1,
-        borderBottomColor: COLORS.borderColor,
+        borderBottomColor: COLORS.border,
     },
     screenHeaderTitle: {
         fontSize: 18,
         fontWeight: '900',
-        color: COLORS.white,
+        color: COLORS.text,
         letterSpacing: -0.5,
     },
 
@@ -510,7 +502,7 @@ const styles = StyleSheet.create({
         height: 64,
         borderRadius: 20,
         borderWidth: 2,
-        borderColor: COLORS.borderColor,
+        borderColor: COLORS.border,
     },
     chatImagePlaceholder: {
         backgroundColor: COLORS.surface,
@@ -528,7 +520,7 @@ const styles = StyleSheet.create({
         marginBottom: 4,
     },
     chatTitle: {
-        color: COLORS.white,
+        color: COLORS.text,
         fontSize: 16,
         fontWeight: '900',
         flex: 1,
@@ -536,7 +528,7 @@ const styles = StyleSheet.create({
         letterSpacing: -0.5,
     },
     chatTitleUnread: {
-        color: COLORS.white,
+        color: COLORS.text,
         fontWeight: '900',
     },
     chatTimeRow: {
@@ -545,13 +537,13 @@ const styles = StyleSheet.create({
         gap: 6,
     },
     chatTime: {
-        color: COLORS.lightText,
+        color: COLORS.textSecondary,
         fontSize: 11,
         fontWeight: '700',
         letterSpacing: 0.5,
     },
     chatTimeUnread: {
-        color: COLORS.purple,
+        color: COLORS.primary,
     },
     unreadDot: {
         position: 'absolute',
@@ -560,7 +552,7 @@ const styles = StyleSheet.create({
         width: 14,
         height: 14,
         borderRadius: 7,
-        backgroundColor: COLORS.purple,
+        backgroundColor: COLORS.primary,
         borderWidth: 2,
         borderColor: COLORS.background,
     },
@@ -568,10 +560,10 @@ const styles = StyleSheet.create({
         width: 10,
         height: 10,
         borderRadius: 5,
-        backgroundColor: COLORS.purple,
+        backgroundColor: COLORS.primary,
     },
     latestMessageUnread: {
-        color: COLORS.white,
+        color: COLORS.text,
         fontWeight: '600',
     },
 
@@ -586,17 +578,17 @@ const styles = StyleSheet.create({
         paddingHorizontal: 10,
         paddingVertical: 4,
         borderWidth: 1,
-        borderColor: COLORS.borderColor,
+        borderColor: COLORS.border,
     },
     membersText: {
         fontSize: 10,
         fontWeight: '700',
-        color: COLORS.lightText,
+        color: COLORS.textSecondary,
         letterSpacing: 1,
     },
 
     latestMessage: {
-        color: COLORS.lightText,
+        color: COLORS.textSecondary,
         fontSize: 12,
         fontWeight: '500',
     },
@@ -609,10 +601,10 @@ const styles = StyleSheet.create({
         width: 60,
         height: 60,
         borderRadius: 30,
-        backgroundColor: COLORS.purple,
+        backgroundColor: COLORS.primary,
         justifyContent: 'center',
         alignItems: 'center',
-        shadowColor: COLORS.purple,
+        shadowColor: COLORS.primary,
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.4,
         shadowRadius: 8,
@@ -631,17 +623,23 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingHorizontal: 16,
-        paddingVertical: 12,
+        paddingVertical: 10,
+        backgroundColor: COLORS.background,
         borderBottomWidth: 1,
-        borderBottomColor: COLORS.borderColor,
+        borderBottomColor: COLORS.border,
     },
     closeButton: {
-        padding: 4,
+        padding: 8,
+    },
+    closeButtonText: {
+        fontSize: 16,
+        color: COLORS.primary,
+        fontWeight: '600',
     },
     modalTitle: {
         fontSize: 18,
-        fontWeight: '900',
-        color: COLORS.white,
+        fontWeight: '600',
+        color: COLORS.text,
         letterSpacing: -0.5,
     },
 
@@ -654,12 +652,12 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.surface,
         borderRadius: 24,
         borderWidth: 1,
-        borderColor: COLORS.borderColor,
+        borderColor: COLORS.border,
         gap: 8,
     },
     searchInput: {
         flex: 1,
-        color: COLORS.white,
+        color: COLORS.text,
         fontSize: 14,
         paddingVertical: 12,
     },
@@ -672,7 +670,7 @@ const styles = StyleSheet.create({
     },
     emptyFriendsText: {
         fontSize: 16,
-        color: COLORS.lightText,
+        color: COLORS.textSecondary,
     },
 
     friendsListContent: {
@@ -689,7 +687,7 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.surface,
         borderRadius: 16,
         borderWidth: 1,
-        borderColor: COLORS.borderColor,
+        borderColor: COLORS.border,
     },
     friendRowLoading: {
         opacity: 0.6,
@@ -701,18 +699,18 @@ const styles = StyleSheet.create({
         marginRight: 12,
     },
     friendAvatarPlaceholder: {
-        backgroundColor: COLORS.cardDark,
+        backgroundColor: COLORS.surfaceLight,
         justifyContent: 'center',
         alignItems: 'center',
     },
     friendName: {
         fontSize: 16,
-        fontWeight: '800',
-        color: COLORS.white,
+        fontWeight: '600',
+        color: COLORS.text,
     },
     friendUsername: {
         fontSize: 12,
-        color: COLORS.lightText,
+        color: COLORS.textSecondary,
         marginTop: 2,
     },
 });
