@@ -44,6 +44,8 @@ export default function CompleteProfileScreen() {
     const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [usernameError, setUsernameError] = useState('');
+    const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null);
+    const [checkingUsername, setCheckingUsername] = useState(false);
 
     useEffect(() => {
         if (user?.first_name) {
@@ -70,11 +72,33 @@ export default function CompleteProfileScreen() {
         return true;
     };
 
+    useEffect(() => {
+        if (!username || username.length < 3 || !/^[a-zA-Z0-9_-]+$/.test(username)) {
+            setUsernameAvailable(null);
+            return;
+        }
+        setCheckingUsername(true);
+        setUsernameAvailable(null);
+        const timer = setTimeout(async () => {
+            try {
+                const data = await authenticatedFetch(
+                    `/user/check-username?username=${encodeURIComponent(username)}`,
+                    user?.token ?? ''
+                );
+                setUsernameAvailable(data.available);
+            } catch {
+                setUsernameAvailable(null);
+            } finally {
+                setCheckingUsername(false);
+            }
+        }, 500);
+        return () => clearTimeout(timer);
+    }, [username]);
+
     const handleUsernameChange = (text: string) => {
         setUsername(text);
-        if (usernameError) {
-            validateUsername(text);
-        }
+        setUsernameAvailable(null);
+        if (usernameError) validateUsername(text);
     };
 
     const handleAddPhoto = async () => {
@@ -149,6 +173,10 @@ export default function CompleteProfileScreen() {
 
     const handleContinue = async () => {
         if (!validateUsername(username)) return;
+        if (usernameAvailable === false) {
+            setUsernameError('Username is already taken');
+            return;
+        }
 
         setIsLoading(true);
         try {
@@ -183,6 +211,7 @@ export default function CompleteProfileScreen() {
                 username,
                 account_type: accountType,
                 visibility: visibility.toLowerCase(),
+                is_public: visibility === 'PUBLIC',
                 location_lat: null,
                 location_lon: null,
             };
@@ -199,6 +228,7 @@ export default function CompleteProfileScreen() {
                 is_new_user: false,
                 account_type: accountType,
                 is_public: visibility === 'PUBLIC',
+                username,
             });
             router.replace('/(tabs)');
         } catch (error: any) {
@@ -263,7 +293,11 @@ export default function CompleteProfileScreen() {
                 <View style={styles.fieldSection}>
                     <Text style={styles.label}>@Username</Text>
                     <TextInput
-                        style={[styles.input, usernameError ? styles.inputError : null]}
+                        style={[
+                            styles.input,
+                            usernameError || usernameAvailable === false ? styles.inputError : null,
+                            !usernameError && usernameAvailable === true ? styles.inputAvailable : null,
+                        ]}
                         placeholder="Enter your username"
                         placeholderTextColor={COLORS.greyText}
                         value={username}
@@ -275,6 +309,12 @@ export default function CompleteProfileScreen() {
                     />
                     {usernameError ? (
                         <Text style={styles.errorText}>{usernameError}</Text>
+                    ) : checkingUsername ? (
+                        <Text style={styles.helperText}>Checking availability...</Text>
+                    ) : usernameAvailable === true ? (
+                        <Text style={styles.availableText}>✓ Username available</Text>
+                    ) : usernameAvailable === false ? (
+                        <Text style={styles.errorText}>Username already taken</Text>
                     ) : (
                         <Text style={styles.helperText}>3–30 characters, letters/numbers/hyphens/underscores</Text>
                     )}
@@ -455,6 +495,9 @@ const styles = StyleSheet.create({
     inputError: {
         borderColor: COLORS.error,
     },
+    inputAvailable: {
+        borderColor: '#22C55E',
+    },
     errorText: {
         fontSize: 12,
         color: COLORS.error,
@@ -464,6 +507,12 @@ const styles = StyleSheet.create({
         fontSize: 12,
         color: COLORS.lightText,
         marginTop: 6,
+    },
+    availableText: {
+        fontSize: 12,
+        color: '#22C55E',
+        marginTop: 6,
+        fontWeight: '700',
     },
     buttonRow: {
         flexDirection: 'row',

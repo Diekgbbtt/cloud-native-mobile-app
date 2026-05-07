@@ -77,7 +77,7 @@ class CompleteRegistrationRequest(BaseModel):
     location_lat: float | None = None
     location_lon: float | None = None
     profile_picture_url: str | None = None
-    is_public: bool | None = False
+    is_public: bool | None = None
 
 
 class MockPaymentRequest(BaseModel):
@@ -601,6 +601,22 @@ def delete_profile(user_id: str):
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Failed to delete account: {str(e)}")
+
+
+@router.get("/check-username")
+def check_username(username: str):
+    """
+    Check whether a username is available.
+    Returns { "available": bool }
+    """
+    if not username or not username.strip():
+        raise HTTPException(status_code=400, detail="Username is required")
+
+    username_lower = username.lower().strip()
+    filter_expr = Attr("SK").eq("PROFILE") & Attr("username").eq(username_lower)
+    resp = users_table.scan(FilterExpression=filter_expr)
+    taken = len(resp.get("Items", [])) > 0
+    return {"available": not taken}
 
 
 @router.get("/search")

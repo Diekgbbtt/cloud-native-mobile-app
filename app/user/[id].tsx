@@ -14,7 +14,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { useToast } from '@/app/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
-import PostLockOverlay from '@/components/PostLockOverlay';
 import { Ionicons } from '@expo/vector-icons';
 import { addParticipatingEvent, removeParticipatingEvent } from '@/utils/participatingEventsStore';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
@@ -688,11 +687,22 @@ export default function PublicProfileScreen() {
                                 </Text>
                             </View>
                         ) : (
-                            // STATE 2 & 3: Public Account or Friend - no post message, or post with post-to-unlock blur
+                            // STATE 2 & 3: Public Account or Friend - no post message, or post with post-to-unlock message
                             friendPost ? (
-                                <PostLockOverlay isLocked={!hasPostedToday}>
+                                hasPostedToday ? (
                                     <FriendPostCard post={friendPost} />
-                                </PostLockOverlay>
+                                ) : (
+                                    <View style={styles.postLockBox}>
+                                        <Ionicons name="eye-off" size={32} color={COLORS.purple} style={{ marginBottom: 8 }} />
+                                        <Text style={styles.postLockTitle}>LOCKED</Text>
+                                        <Text style={styles.noPostSubtext}>
+                                            Post your daily update to unlock this dispatch.
+                                        </Text>
+                                        <TouchableOpacity style={styles.postUnlockButton} onPress={() => router.push('/create-post')}>
+                                            <Text style={styles.postUnlockText}>POST YOUR DAY</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                )
                             ) : (
                                 <View style={styles.noPostBox}>
                                     <Ionicons name="time-outline" size={28} color={COLORS.greyText} />
@@ -1066,6 +1076,36 @@ const styles = StyleSheet.create({
         borderRadius: 20,
         borderWidth: 2,
         borderColor: COLORS.borderColor,
+    },
+    postLockBox: {
+        alignItems: 'center',
+        paddingVertical: 32,
+        paddingHorizontal: 24,
+        gap: 8,
+        backgroundColor: COLORS.surface,
+        borderRadius: 20,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    postLockTitle: {
+        fontSize: 14,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 2,
+        marginTop: 4,
+    },
+    postUnlockButton: {
+        marginTop: 8,
+        backgroundColor: COLORS.purple,
+        borderRadius: 16,
+        paddingHorizontal: 20,
+        paddingVertical: 10,
+    },
+    postUnlockText: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 1,
     },
     noPostText: {
         fontSize: 13,

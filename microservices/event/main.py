@@ -9,7 +9,7 @@ import logging
 from urllib.parse import quote
 
 from boto3.dynamodb.conditions import Attr, Key
-from fastapi import FastAPI, APIRouter, Depends, Header, HTTPException
+from fastapi import BackgroundTasks, FastAPI, APIRouter, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import base64
@@ -344,7 +344,7 @@ def _provision_event_group_chat(event_id: str, creator_id: str, title: str) -> d
 # ---------------------------------------------------------
 
 @router.post("/ping")
-def create_ping(req: PingCreateRequest, caller_id: str = Depends(get_caller_id)):
+def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, caller_id: str = Depends(get_caller_id)):
     """
     Create a spontaneous or long-plan event.
     Enforces: title ≤ 50 chars, description ≤ 50 words, 5 events/day limit.
@@ -413,10 +413,8 @@ def create_ping(req: PingCreateRequest, caller_id: str = Depends(get_caller_id))
     }
     events_table.put_item(Item=item)
 
-    # Provision a GROUP chat for this event (non-blocking)
-    chat_result = _provision_event_group_chat(event_id, req.user_id, req.title)
-    if chat_result:
-        item["chat_id"] = chat_result.get("chat_id")
+    # Provision GROUP chat after response is sent — do not block the caller
+    background_tasks.add_task(_provision_event_group_chat, event_id, req.user_id, req.title)
 
     # Push notifications only for SPONTANEOUS events; LONG_PLAN is sent without push notification.
     if req.event_type == 'SPONTANEOUS':
@@ -441,7 +439,7 @@ def create_ping(req: PingCreateRequest, caller_id: str = Depends(get_caller_id))
 
 
 @router.post("/global")
-def create_global_event(req: PingCreateRequest, caller_id: str = Depends(get_caller_id)):
+def create_global_event(req: PingCreateRequest, background_tasks: BackgroundTasks, caller_id: str = Depends(get_caller_id)):
     """
     Create a Global Bubble event — restricted to BUSINESS and INFLUENCER accounts.
     Same validation as /ping, but requires account_type authorization.
@@ -520,10 +518,8 @@ def create_global_event(req: PingCreateRequest, caller_id: str = Depends(get_cal
     }
     events_table.put_item(Item=item)
 
-    # Step 5: Provision a GROUP chat for this event (non-blocking)
-    chat_result = _provision_event_group_chat(event_id, req.user_id, req.title)
-    if chat_result:
-        item["chat_id"] = chat_result.get("chat_id")
+    # Step 5: Provision GROUP chat after response is sent — do not block the caller
+    background_tasks.add_task(_provision_event_group_chat, event_id, req.user_id, req.title)
 
     # Step 6: Publish notification to SQS
     try:
@@ -648,11 +644,18 @@ async def friends_events(user_id: str):
         KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
         FilterExpression=Attr("status").eq("FRIENDS"),
     )
+    graph_items = graph_resp.get("Items", [])
     friend_ids = [
         item["SK"].removeprefix("FRIEND#")
-        for item in graph_resp.get("Items", [])
+        for item in graph_items
         if item.get("SK", "").startswith("FRIEND#")
     ]
+    # Which friends has the viewer explicitly marked as close (inner circle)?
+    viewer_close_ids: set[str] = {
+        item["SK"].removeprefix("FRIEND#")
+        for item in graph_items
+        if item.get("SK", "").startswith("FRIEND#") and item.get("close") is True
+    }
 
     # If no forward entries found (or to be defensive), also scan for reverse entries
     # where other users have this viewer listed as a friend. This handles cases
@@ -709,6 +712,7 @@ async def friends_events(user_id: str):
                 if not creator_close_cache[friend_id]:
                     continue
 
+            item["creator_is_close_friend"] = item.get("created_by") in viewer_close_ids
             all_events.append(item)
 
     # 4. Enrich with creator username and profile picture

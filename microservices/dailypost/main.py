@@ -437,8 +437,9 @@ async def get_friends_posts(user_id: str):
     Enriches each post with the sender's name and profile picture from the user service.
     Returns up to 50 posts sorted newest first.
     """
-    # 1. Resolve friends via social service
+    # 1. Resolve friends via social service (includes close flag)
     friend_ids: list[str] = []
+    close_friend_ids: set[str] = set()
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
@@ -447,11 +448,20 @@ async def get_friends_posts(user_id: str):
                 timeout=5.0,
             )
             if resp.status_code == 200:
-                friend_ids = [f["friend_id"] for f in resp.json().get("friends", [])]
+                for f in resp.json().get("friends", []):
+                    fid = f.get("user_id")
+                    if not fid:
+                        continue
+                    friend_ids.append(fid)
+                    if f.get("close"):
+                        close_friend_ids.add(fid)
     except Exception:
         pass
 
-    if not friend_ids:
+    # FEED tab shows only non-close friends; close friends appear in INNER via /feed/inner-circle
+    feed_friend_ids = [fid for fid in friend_ids if fid not in close_friend_ids]
+
+    if not feed_friend_ids:
         return {"count": 0, "total": 0, "items": []}
 
     # 2. Fetch user profiles concurrently for name + picture enrichment
@@ -465,11 +475,11 @@ async def get_friends_posts(user_id: str):
                         params={"user_id": fid},
                         timeout=5.0,
                     )
-                    for fid in friend_ids
+                    for fid in feed_friend_ids
                 ],
                 return_exceptions=True,
             )
-        for fid, r in zip(friend_ids, responses):
+        for fid, r in zip(feed_friend_ids, responses):
             if isinstance(r, Exception):
                 continue
             if r.status_code == 200:
@@ -481,9 +491,9 @@ async def get_friends_posts(user_id: str):
     except Exception:
         pass
 
-    # 3. Query each friend's active posts (within 24 hours)
+    # 3. Query each non-close friend's active posts (within 24 hours)
     all_posts: list[dict] = []
-    for fid in friend_ids:
+    for fid in feed_friend_ids:
         try:
             response = daily_posts_table.query(
                 KeyConditionExpression=Key("PK").eq(f"USER#{fid}") & Key("SK").begins_with("POST#")

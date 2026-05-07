@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
         borderColor: COLORS.borderColor
     },
     buttonText: {
-        color: COLORS.background,
+        color: COLORS.white,
         fontSize: 15,
         fontWeight: '900',
         letterSpacing: 2

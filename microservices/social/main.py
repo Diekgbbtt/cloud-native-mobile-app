@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -185,36 +186,38 @@ def get_friends(user_id: str):
             FilterExpression=Attr("status").eq("FRIENDS"),
         )
         friends = []
+        close_by_id: dict[str, bool] = {}
         for item in resp.get("Items", []):
             try:
                 friend_id = item.get("SK", "").removeprefix("FRIEND#")
                 friends.append(friend_id)
+                close_by_id[friend_id] = bool(item.get("close", False))
             except Exception as item_err:
                 print(f"[SOCIAL_SVC] Error parsing friend item: {item_err}")
-        
-        # Enrich friend data by fetching user profiles
+
+        # Enrich friend data by fetching user profiles (single shared client)
         enriched_friends = []
-        for friend_id in friends:
-            try:
-                async_client = httpx.Client()
-                profile_resp = async_client.get(
-                    f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}",
-                    headers={"Authorization": "Bearer system-service"},
-                    timeout=5.0,
-                )
-                if profile_resp.status_code == 200:
-                    profile = profile_resp.json()
-                    enriched_friends.append({
-                        "user_id": profile.get("user_id"),
-                        "username": profile.get("username"),
-                        "first_name": profile.get("first_name"),
-                        "last_name": profile.get("last_name"),
-                        "profile_picture_url": profile.get("profile_picture_url"),
-                    })
-                else:
-                    print(f"[SOCIAL_SVC] Failed to fetch profile for {friend_id}: {profile_resp.status_code}")
-            except Exception as e:
-                print(f"[SOCIAL_SVC] Error enriching friend {friend_id}: {e}")
+        with httpx.Client(timeout=5.0) as client:
+            for friend_id in friends:
+                try:
+                    profile_resp = client.get(
+                        f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}",
+                        headers={"Authorization": "Bearer system-service"},
+                    )
+                    if profile_resp.status_code == 200:
+                        profile = profile_resp.json()
+                        enriched_friends.append({
+                            "user_id": profile.get("user_id"),
+                            "username": profile.get("username"),
+                            "first_name": profile.get("first_name"),
+                            "last_name": profile.get("last_name"),
+                            "profile_picture_url": profile.get("profile_picture_url"),
+                            "close": close_by_id.get(friend_id, False),
+                        })
+                    else:
+                        print(f"[SOCIAL_SVC] Failed to fetch profile for {friend_id}: {profile_resp.status_code}")
+                except Exception as e:
+                    print(f"[SOCIAL_SVC] Error enriching friend {friend_id}: {e}")
         
         result = {"user_id": user_id, "friends": enriched_friends}
         result = convert_decimals(result)
@@ -268,45 +271,32 @@ async def get_friends_enriched(user_id: str):
             print(f"[SOCIAL_SVC] No friends found for user {user_id}")
             return {"user_id": user_id, "friends": []}
 
-        # Fetch profiles from user service
-        enriched_friends = []
-        async with httpx.AsyncClient(timeout=10) as client:
-            for friend_id in friend_ids:
-                try:
-                    profile_url = f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}"
-                    print(f"[SOCIAL_SVC] Fetching profile from: {profile_url}")
-                    
-                    profile_resp = await client.get(profile_url)
-                    
-                    if profile_resp.status_code == 200:
-                        try:
-                            profile = profile_resp.json()
-                            print(f"[SOCIAL_SVC] Profile response for {friend_id}: {profile}")
-                            
-                            enriched_friends.append({
-                                "user_id": profile.get("user_id", friend_id),
-                                "username": profile.get("username", ""),
-                                "first_name": profile.get("first_name", ""),
-                                "last_name": profile.get("last_name", ""),
-                                "profile_picture_url": profile.get("profile_picture_url") or None,
-                                "created_at": profile.get("created_at"),
-                                "close": close_by_id.get(friend_id, False),
-                            })
-                            print(f"[SOCIAL_SVC] ✓ Fetched profile for friend {friend_id}")
-                        except json.JSONDecodeError as json_err:
-                            print(f"[SOCIAL_SVC] Failed to parse JSON response from user service: {json_err}")
-                            print(f"[SOCIAL_SVC] Response text: {profile_resp.text}")
-                            enriched_friends.append({"user_id": friend_id})
-                    else:
-                        error_detail = profile_resp.text if profile_resp.text else "Unknown error"
-                        print(f"[SOCIAL_SVC] Failed to fetch profile for {friend_id}: HTTP {profile_resp.status_code} - {error_detail}")
-                        enriched_friends.append({"user_id": friend_id})
-                        
-                except Exception as profile_err:
-                    print(f"[SOCIAL_SVC] Error fetching profile for {friend_id}: {type(profile_err).__name__}: {profile_err}")
-                    traceback.print_exc()
-                    enriched_friends.append({"user_id": friend_id})
+        # Fetch all profiles concurrently
+        async def _fetch_one(client: httpx.AsyncClient, friend_id: str) -> dict:
+            try:
+                resp = await client.get(f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}")
+                if resp.status_code == 200:
+                    profile = resp.json()
+                    return {
+                        "user_id": profile.get("user_id", friend_id),
+                        "username": profile.get("username", ""),
+                        "first_name": profile.get("first_name", ""),
+                        "last_name": profile.get("last_name", ""),
+                        "profile_picture_url": profile.get("profile_picture_url") or None,
+                        "created_at": profile.get("created_at"),
+                        "close": close_by_id.get(friend_id, False),
+                    }
+                print(f"[SOCIAL_SVC] HTTP {resp.status_code} fetching profile for {friend_id}")
+            except Exception as e:
+                print(f"[SOCIAL_SVC] Error fetching profile for {friend_id}: {e}")
+            return {"user_id": friend_id, "close": close_by_id.get(friend_id, False)}
 
+        async with httpx.AsyncClient(timeout=10) as client:
+            results = await asyncio.gather(
+                *[_fetch_one(client, fid) for fid in friend_ids],
+                return_exceptions=False,
+            )
+        enriched_friends = list(results)
         print(f"[SOCIAL_SVC] ✓ Enriched friends retrieved: {len(enriched_friends)} profiles")
         
         # Convert Decimals to JSON-serializable types
@@ -529,16 +519,12 @@ def toggle_close_friendship(req: ToggleCloseBody):
         if len(resp.get("Items", [])) >= 25:
             raise HTTPException(status_code=422, detail="Inner circle limit of 25 reached")
 
-    for pk_user, sk_user in [
-        (req.user_id, req.friend_id),
-        (req.friend_id, req.user_id),
-    ]:
-        social_graph_table.update_item(
-            Key={"PK": f"USER#{pk_user}", "SK": f"FRIEND#{sk_user}"},
-            UpdateExpression="SET #cl = :c",
-            ExpressionAttributeNames={"#cl": "close"},
-            ExpressionAttributeValues={":c": req.close},
-        )
+    social_graph_table.update_item(
+        Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"},
+        UpdateExpression="SET #cl = :c",
+        ExpressionAttributeNames={"#cl": "close"},
+        ExpressionAttributeValues={":c": req.close},
+    )
 
     return {"user_id": req.user_id, "friend_id": req.friend_id, "close": req.close}
 

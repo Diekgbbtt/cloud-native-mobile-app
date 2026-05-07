@@ -10,6 +10,7 @@ import {
     RefreshControl,
     ActivityIndicator,
     Modal,
+    useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -73,6 +74,7 @@ interface FriendEvent {
     created_at: string;
     participant_limit?: number;
     visibility?: string;
+    creator_is_close_friend?: boolean;
 }
 
 // ==========================================
@@ -93,6 +95,8 @@ const FeedHeader = ({ toggleTest }: { toggleTest: () => void }) => {
 export default function FeedPage() {
     const router = useRouter();
     const { user } = useAuth();
+    const { width: screenWidth } = useWindowDimensions();
+    const tabFontSize = screenWidth < 380 ? 30 : screenWidth < 410 ? 34 : 38;
     const [refreshing, setRefreshing] = useState(false);
     const [hasPostedToday, setHasPostedToday] = useState(false);
     const [pingRemaining, setPingRemaining] = useState<number | null>(null);
@@ -170,12 +174,18 @@ export default function FeedPage() {
                 return new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
             };
             
-            // Split events by visibility: FRIEND_CIRCLE goes to INNER, GLOBAL_BUBBLE goes to FEED
-            const friendCircleEvents = friendItems.filter(ev => ev.visibility !== 'GLOBAL_BUBBLE');
-            const globalEvents = friendItems.filter(ev => ev.visibility === 'GLOBAL_BUBBLE');
-            
-            const mergedFriendCircle = [...friendCircleEvents].sort(sortEvents);
-            const mergedGlobal = [...globalEvents].sort(sortEvents);
+            // Split events by creator relationship:
+            // INNER tab = events from friends the viewer marked as close (inner circle)
+            // FEED tab  = events from non-close friends + all GLOBAL_BUBBLE events
+            const innerCircleEvents = friendItems.filter(
+                ev => ev.creator_is_close_friend === true && ev.visibility !== 'GLOBAL_BUBBLE'
+            );
+            const feedEvents = friendItems.filter(
+                ev => ev.creator_is_close_friend !== true || ev.visibility === 'GLOBAL_BUBBLE'
+            );
+
+            const mergedInner = [...innerCircleEvents].sort(sortEvents);
+            const mergedFeed = [...feedEvents].sort(sortEvents);
 
             // Merge participating events from local store (within 24h window for LONG_PLAN)
             const storedParticipating = getParticipatingEvents(userId);
@@ -184,17 +194,17 @@ export default function FeedPage() {
                 if (ev.event_type === 'SPONTANEOUS') return true;
                 return (new Date(ev.start_time).getTime() - nowMs) <= 24 * 60 * 60 * 1000;
             });
-            const mergedIds = new Set([...mergedFriendCircle, ...mergedGlobal].map(e => e.event_id));
+            const mergedIds = new Set([...mergedInner, ...mergedFeed].map(e => e.event_id));
             const extra = participating24h
                 .filter(e => !mergedIds.has(e.event_id))
                 .map(e => e as unknown as FriendEvent);
-            
-            // Separate extra events by visibility too
-            const extraFriendCircle = extra.filter(e => e.visibility !== 'GLOBAL_BUBBLE');
-            const extraGlobal = extra.filter(e => e.visibility === 'GLOBAL_BUBBLE');
-            
-            setFriendEvents([...mergedFriendCircle, ...extraFriendCircle].sort(sortEvents));
-            setGlobalBubbleEvents([...mergedGlobal, ...extraGlobal].sort(sortEvents));
+
+            // Participating events without close-friend info default to FEED
+            const extraInner = extra.filter(e => e.creator_is_close_friend === true && e.visibility !== 'GLOBAL_BUBBLE');
+            const extraFeed = extra.filter(e => e.creator_is_close_friend !== true || e.visibility === 'GLOBAL_BUBBLE');
+
+            setFriendEvents([...mergedInner, ...extraInner].sort(sortEvents));
+            setGlobalBubbleEvents([...mergedFeed, ...extraFeed].sort(sortEvents));
             setParticipatingIds(new Set(storedParticipating.map(e => e.event_id)));
         } catch {
             // keep state as-is
@@ -325,15 +335,15 @@ export default function FeedPage() {
                 {/* LOUD TYPOGRAPHIC HEADER - Inner Circle / Feed */}
                 <View style={styles.loudHeader}>
                     <TouchableOpacity onPress={() => setActiveView('inner-circle')}>
-                        <Text style={[styles.massiveTab, activeView === 'inner-circle' && styles.massiveTabActive]}>
+                        <Text style={[styles.massiveTab, activeView === 'inner-circle' && styles.massiveTabActive, { fontSize: tabFontSize }]}>
                             INNER
                         </Text>
                     </TouchableOpacity>
 
-                    <Text style={styles.slash}>/</Text>
+                    <Text style={[styles.slash, { fontSize: tabFontSize }]}>/</Text>
 
                     <TouchableOpacity onPress={() => setActiveView('feed')}>
-                        <Text style={[styles.massiveTab, activeView === 'feed' && styles.massiveTabActive]}>
+                        <Text style={[styles.massiveTab, activeView === 'feed' && styles.massiveTabActive, { fontSize: tabFontSize }]}>
                             FEED
                         </Text>
                     </TouchableOpacity>
@@ -353,7 +363,7 @@ export default function FeedPage() {
                                 }}
                                 style={[styles.subTab, active && styles.subTabActive]}
                             >
-                                <Text style={[styles.subTabText, active && styles.subTabTextActive]}>
+                                <Text style={[styles.subTabText, active && styles.subTabTextActive]} numberOfLines={1}>
                                     {label}
                                 </Text>
                             </TouchableOpacity>
@@ -366,7 +376,7 @@ export default function FeedPage() {
                             )}
                             style={styles.eventCycleBtn}
                         >
-                            <Text style={styles.eventCycleText}>
+                            <Text style={styles.eventCycleText} numberOfLines={1}>
                                 {eventTypeFilter === 'spontaneous' ? 'SPONTANEOUS' : eventTypeFilter === 'long_plan' ? 'LONG-TERM' : 'ALL'}
                             </Text>
                         </TouchableOpacity>
@@ -504,16 +514,25 @@ export default function FeedPage() {
                                     ) : (
                                         <View style={styles.actionRow}>
                                             <TouchableOpacity
-                                                style={styles.rsvpButton}
+                                                style={[
+                                                    styles.rsvpButton,
+                                                    ev.event_type === 'SPONTANEOUS' && styles.rsvpButtonOnSpontaneous,
+                                                ]}
                                                 onPress={() => handleRsvp(ev.event_id, 'ATTEND')}
                                             >
                                                 <Text style={styles.rsvpButtonText}>ATTEND</Text>
                                             </TouchableOpacity>
                                             <TouchableOpacity
-                                                style={styles.rsvpButtonOutline}
+                                                style={[
+                                                    styles.rsvpButtonOutline,
+                                                    ev.event_type === 'SPONTANEOUS' && styles.rsvpButtonOutlineOnSpontaneous,
+                                                ]}
                                                 onPress={() => handleRsvp(ev.event_id, 'DECLINE')}
                                             >
-                                                <Text style={styles.rsvpButtonTextOutline}>DECLINE</Text>
+                                                <Text style={[
+                                                    styles.rsvpButtonTextOutline,
+                                                    ev.event_type === 'SPONTANEOUS' && { color: COLORS.white },
+                                                ]}>DECLINE</Text>
                                             </TouchableOpacity>
                                         </View>
                                     )}
@@ -592,7 +611,7 @@ export default function FeedPage() {
                                     )}
                                     <View style={styles.postContent}>
                                         <Text style={styles.newsletterCategory}>
-                                            DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : item.sender_id.toUpperCase()}
+                                            DISPATCH // FROM {item.sender_id === 'you' ? 'YOU' : (item.sender_name ?? item.sender_id).toUpperCase()}
                                         </Text>
                                         <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
                                             {item.post.toUpperCase()}
@@ -626,6 +645,7 @@ export default function FeedPage() {
                         </View>
                     </View>
                 )}
+
 
             </ScrollView>
 
@@ -789,10 +809,19 @@ const styles = StyleSheet.create({
         flex: 1, paddingVertical: 14, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
         backgroundColor: COLORS.purple,
     },
+    rsvpButtonOnSpontaneous: {
+        backgroundColor: 'rgba(255, 255, 255, 0.25)',
+        borderWidth: 2,
+        borderColor: 'rgba(255, 255, 255, 0.5)',
+    },
     rsvpButtonText: { fontSize: 12, fontWeight: '900', letterSpacing: 1.5, color: COLORS.white },
     rsvpButtonOutline: {
         flex: 1, paddingVertical: 14, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
         borderWidth: 2, backgroundColor: COLORS.cardDark, borderColor: COLORS.borderColor,
+    },
+    rsvpButtonOutlineOnSpontaneous: {
+        backgroundColor: 'rgba(0, 0, 0, 0.2)',
+        borderColor: 'rgba(255, 255, 255, 0.3)',
     },
     rsvpButtonTextOutline: { fontSize: 12, fontWeight: '900', letterSpacing: 1.5, color: COLORS.lightText },
 
@@ -899,14 +928,16 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         gap: 8,
         marginBottom: 14,
+        alignItems: 'center',
     },
     subTab: {
-        paddingHorizontal: 12,
+        paddingHorizontal: 10,
         paddingVertical: 5,
         borderRadius: 20,
         borderWidth: 1,
         borderColor: COLORS.borderColor,
         backgroundColor: '#1C1C1C',
+        flexShrink: 0,
     },
     subTabActive: {
         borderColor: COLORS.purple,
@@ -915,7 +946,7 @@ const styles = StyleSheet.create({
     subTabText: {
         fontSize: 11,
         fontWeight: '800',
-        letterSpacing: 0.8,
+        letterSpacing: 0.5,
         color: COLORS.lightText,
     },
     subTabTextActive: {
@@ -924,9 +955,9 @@ const styles = StyleSheet.create({
 
     eventCycleBtn: {
         marginLeft: 'auto',
-        minWidth: 116,
+        flexShrink: 1,
         alignItems: 'center',
-        paddingHorizontal: 12,
+        paddingHorizontal: 10,
         paddingVertical: 5,
         borderRadius: 20,
         borderWidth: 1,
@@ -936,7 +967,7 @@ const styles = StyleSheet.create({
     eventCycleText: {
         fontSize: 11,
         fontWeight: '800',
-        letterSpacing: 0.8,
+        letterSpacing: 0.5,
         color: COLORS.lightText,
         textAlign: 'center',
     },

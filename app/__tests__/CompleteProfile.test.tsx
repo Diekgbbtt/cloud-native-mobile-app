@@ -206,6 +206,7 @@ describe('CompleteProfileScreen — normal flow ignores denied location', () => 
       is_new_user: false,
       account_type: 'NORMAL',
       is_public: true,
+      username: 'alicesmith',
     });
     expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)');
   });
@@ -269,6 +270,7 @@ describe('CompleteProfileScreen — NORMAL calls complete-registration', () => {
         is_new_user: false,
         account_type: 'NORMAL',
         is_public: true,
+        username: 'alicesmith',
       });
     });
     expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)');

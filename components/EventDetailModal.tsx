@@ -545,7 +545,13 @@ export default function EventDetailModal({
                                         <Text style={styles.noParticipantsText}>NO PARTICIPANTS YET</Text>
                                     ) : (
                                         participants.map((p) => {
+                                            const rawUsername = p.username || '';
+                                            const cleanUsername = rawUsername.includes('@')
+                                                ? rawUsername.split('@')[0]
+                                                : rawUsername;
                                             const fullName = `${p.first_name || ''} ${p.last_name || ''}`.trim();
+                                            const primaryLabel = cleanUsername || fullName || p.user_id;
+                                            const secondaryLabel = cleanUsername && fullName ? fullName : null;
                                             return (
                                                 <TouchableOpacity
                                                     key={p.user_id}
@@ -566,7 +572,7 @@ export default function EventDetailModal({
                                                     <View style={{ flex: 1 }}>
                                                         <View style={styles.participantNameRow}>
                                                             <Text style={styles.participantName}>
-                                                                {(fullName || p.username || p.user_id).toUpperCase()}
+                                                                {primaryLabel.toUpperCase()}
                                                             </Text>
                                                             {p.isCreator ? (
                                                                 <View style={styles.creatorBadge}>
@@ -574,8 +580,8 @@ export default function EventDetailModal({
                                                                 </View>
                                                             ) : null}
                                                         </View>
-                                                        {p.username && fullName ? (
-                                                            <Text style={styles.participantUsername}>@{p.username}</Text>
+                                                        {secondaryLabel ? (
+                                                            <Text style={styles.participantUsername}>{secondaryLabel}</Text>
                                                         ) : null}
                                                     </View>
                                                     <Ionicons name="chevron-forward" size={14} color={COLORS.purple} />
