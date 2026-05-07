@@ -417,9 +417,11 @@ def test_create_ping_validation_and_storage(monkeypatch):
     import boto3
     from datetime import datetime, timezone, timedelta
     import pytest
+    from fastapi import BackgroundTasks
 
     ddb = boto3.resource("dynamodb", region_name="eu-west-3")
     events = ddb.Table("Events")
+    bg = BackgroundTasks()
 
     # Too long title
     payload = event_main.PingCreateRequest(
@@ -433,7 +435,7 @@ def test_create_ping_validation_and_storage(monkeypatch):
         event_type="SPONTANEOUS",
     )
     with pytest.raises(event_main.HTTPException):
-        event_main.create_ping(payload)
+        event_main.create_ping(payload, bg)
 
     # Valid creation
     payload2 = event_main.PingCreateRequest(
@@ -449,7 +451,7 @@ def test_create_ping_validation_and_storage(monkeypatch):
 
     # monkeypatch provisioning to avoid HTTP
     monkeypatch.setattr(event_main, "_provision_event_group_chat", lambda *a, **k: {"chat_id": "c1"})
-    out = event_main.create_ping(payload2, caller_id="u2")
+    out = event_main.create_ping(payload2, bg, caller_id="u2")
     assert out["event_id"]
     stored = events.get_item(Key={"PK": f"EVENT#{out['event_id']}", "SK": "METADATA"}).get("Item")
     assert stored and stored.get("title") == "Ok"
@@ -463,7 +465,7 @@ def test_create_ping_validation_and_storage(monkeypatch):
     payload3 = payload2.model_copy()
     payload3.user_id = "u3"
     with pytest.raises(event_main.HTTPException):
-        event_main.create_ping(payload3)
+        event_main.create_ping(payload3, bg)
 
 
 # ============================================================================

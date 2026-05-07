@@ -519,12 +519,16 @@ def toggle_close_friendship(req: ToggleCloseBody):
         if len(resp.get("Items", [])) >= 25:
             raise HTTPException(status_code=422, detail="Inner circle limit of 25 reached")
 
-    social_graph_table.update_item(
-        Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"},
-        UpdateExpression="SET #cl = :c",
-        ExpressionAttributeNames={"#cl": "close"},
-        ExpressionAttributeValues={":c": req.close},
-    )
+    for pk, sk in [
+        (req.user_id, req.friend_id),
+        (req.friend_id, req.user_id),
+    ]:
+        social_graph_table.update_item(
+            Key={"PK": f"USER#{pk}", "SK": f"FRIEND#{sk}"},
+            UpdateExpression="SET #cl = :c",
+            ExpressionAttributeNames={"#cl": "close"},
+            ExpressionAttributeValues={":c": req.close},
+        )
 
     return {"user_id": req.user_id, "friend_id": req.friend_id, "close": req.close}
 
