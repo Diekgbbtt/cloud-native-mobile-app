@@ -63,58 +63,62 @@ export default function FeedView({ posts, loading, hasPostedToday }: FeedViewPro
     }
 
     return (
-        <PostLockOverlay isLocked={!hasPostedToday}>
-            {posts.length === 0 ? (
-                <View style={styles.blockWrapper}>
-                    <View style={[styles.darkCard, { padding: 24 }]}>
-                        <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
-                        <Text style={[styles.headlineText, { fontSize: 20 }]}>NO DISPATCHES YET TODAY.</Text>
-                        <Text style={styles.articleBody}>Ask your friends to share their daily post with you.</Text>
+        <>
+            <PostLockOverlay isLocked={!hasPostedToday}>
+                {posts.length === 0 ? (
+                    <View style={styles.blockWrapper}>
+                        <View style={[styles.darkCard, { padding: 24 }]}>
+                            <Text style={styles.newsletterCategory}>DISPATCH // MORNING</Text>
+                            <Text style={[styles.headlineText, { fontSize: 20 }]}>NO DISPATCHES YET TODAY.</Text>
+                            <Text style={styles.articleBody}>Ask your friends to share their daily post with you.</Text>
+                        </View>
                     </View>
-                </View>
-            ) : (
-                posts.map((item) => (
-                    <View key={item.post_id} style={styles.blockWrapper}>
-                        <View style={[styles.darkCard, { backgroundColor: COLORS.offWhite }]}>
-                            {item.media_url ? (
-                                <Image source={{ uri: item.media_url }} style={styles.postImage} />
-                            ) : null}
-                            <View style={styles.postContent}>
-                                <View style={styles.bylineRow}>
-                                    {item.sender_picture_url ? (
-                                        <Image source={{ uri: item.sender_picture_url }} style={styles.avatarMini} />
-                                    ) : (
-                                        <View style={[styles.avatarMini, styles.avatarPlaceholder]}>
-                                            <Ionicons name="person" size={14} color={COLORS.lightText} />
-                                        </View>
-                                    )}
-                                    <Text style={[styles.authorName, { color: COLORS.black }]}>
-                                        {item.sender_id === 'you'
-                                            ? 'YOU'
-                                            : (item.sender_name ?? item.sender_id).toUpperCase()}
+                ) : (
+                    posts.map((item) => (
+                        <View key={item.post_id} style={styles.blockWrapper}>
+                            <View style={[styles.darkCard, { backgroundColor: COLORS.offWhite }]}>
+                                {item.media_url ? (
+                                    <Image source={{ uri: item.media_url }} style={styles.postImage} />
+                                ) : null}
+                                <View style={styles.postContent}>
+                                    <View style={styles.bylineRow}>
+                                        {item.sender_picture_url ? (
+                                            <Image source={{ uri: item.sender_picture_url }} style={styles.avatarMini} />
+                                        ) : (
+                                            <View style={[styles.avatarMini, styles.avatarPlaceholder]}>
+                                                <Ionicons name="person" size={14} color={COLORS.lightText} />
+                                            </View>
+                                        )}
+                                        <Text style={[styles.authorName, { color: COLORS.black }]}>
+                                            {item.sender_id === 'you'
+                                                ? 'YOU'
+                                                : (item.sender_name ?? item.sender_id).toUpperCase()}
+                                        </Text>
+                                        <Text style={styles.postTime}>
+                                            {' '}// {new Date(item.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })} UTC
+                                        </Text>
+                                    </View>
+                                    <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
+                                        {item.post.toUpperCase()}
                                     </Text>
-                                    <Text style={styles.postTime}>
-                                        {' '}// {new Date(item.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })} UTC
-                                    </Text>
-                                </View>
-                                <Text style={[styles.headlineText, { color: COLORS.black, fontSize: 20 }]}>
-                                    {item.post.toUpperCase()}
-                                </Text>
-                                <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
-                                    <Text style={[styles.authorName, { color: COLORS.black }]}>
-                                        POSTED // {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}
-                                    </Text>
+                                    <View style={[styles.editorialActions, { borderTopColor: '#DDDDDD' }]}>
+                                        <Text style={[styles.authorName, { color: COLORS.black }]}>
+                                            POSTED // {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toUpperCase()}
+                                        </Text>
+                                    </View>
                                 </View>
                             </View>
                         </View>
-                    </View>
-                ))
-            )}
+                    ))
+                )}
+            </PostLockOverlay>
 
-            <View style={styles.endOfFeed}>
-                <Text style={styles.endOfFeedText}>END OF DISPATCH.</Text>
-            </View>
-        </PostLockOverlay>
+            {hasPostedToday && posts.length > 0 && (
+                <View style={styles.endOfFeed}>
+                    <Text style={styles.endOfFeedText}>END OF DISPATCH.</Text>
+                </View>
+            )}
+        </>
     );
 }
 
@@ -133,24 +137,27 @@ const styles = StyleSheet.create({
     authorName: { fontSize: 12, fontWeight: '900', letterSpacing: 0.5 },
     postTime: { fontSize: 10, color: COLORS.lightText, fontWeight: '600' },
     newsletterCategory: {
-        fontSize: 10,
+        fontSize: 11,
         fontWeight: '900',
         letterSpacing: 2,
-        color: COLORS.lightText,
-        marginBottom: 8,
-    },
-    headlineText: {
-        fontSize: 20,
-        fontWeight: '900',
-        color: COLORS.white,
-        lineHeight: 24,
+        color: COLORS.greyText,
         marginBottom: 12,
     },
+    headlineText: {
+        fontSize: 24,
+        fontWeight: '900',
+        color: COLORS.white,
+        lineHeight: 32,
+        letterSpacing: -0.5,
+        marginBottom: 20,
+        textTransform: 'uppercase',
+    },
     articleBody: {
-        fontSize: 13,
+        fontSize: 15,
         fontWeight: '600',
-        color: COLORS.lightText,
-        lineHeight: 18,
+        color: '#333333',
+        lineHeight: 24,
+        marginBottom: 20,
     },
     editorialActions: {
         borderTopWidth: 1,

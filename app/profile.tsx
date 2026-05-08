@@ -189,7 +189,7 @@ export default function ProfileScreen() {
 
     useFocusEffect(
         React.useCallback(() => {
-            // Force refresh when coming back from INNER delete action.
+            fetchProfile();
             fetchMyEvents();
             loadParticipatingEventsFromStore();
         }, [user?.user_id, user?.token])
@@ -596,8 +596,12 @@ export default function ProfileScreen() {
                         {/* HERO SECTION - CENTERED IDENTITY */}
                         <View style={{ alignItems: 'center', paddingVertical: 24, paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: COLORS.borderColor }}>
                             {/* AVATAR */}
-                            {avatarUri && (
+                            {avatarUri ? (
                                 <Image source={{ uri: avatarUri }} style={{ width: 100, height: 100, borderRadius: 50, borderWidth: 3, borderColor: COLORS.purple, marginBottom: 16, resizeMode: 'cover' }} />
+                            ) : (
+                                <View style={{ width: 100, height: 100, borderRadius: 50, borderWidth: 3, borderColor: COLORS.borderColor, marginBottom: 16, backgroundColor: COLORS.cardDark, alignItems: 'center', justifyContent: 'center' }}>
+                                    <Ionicons name="person" size={48} color={COLORS.purple} />
+                                </View>
                             )}
                             
                             {/* NAME + VERIFIED BADGE INLINE */}

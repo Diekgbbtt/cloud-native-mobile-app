@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity, TextInput,
-    KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert, Image,
+    KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert, Image, Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -31,10 +31,7 @@ const MAX_TITLE_CHARS = 50;
 const MAX_DESC_WORDS = 50;
 const MIN_PARTICIPANT_LIMIT = 1;
 const MAX_PARTICIPANT_LIMIT = 999;
-const MIN_RADIUS = 1;
-const MAX_RADIUS = 100;
 const DEFAULT_PARTICIPANT_LIMIT = 5;
-const DEFAULT_RADIUS = 20;
 
 type EventType = 'SPONTANEOUS' | 'LONG_PLAN';
 
@@ -70,8 +67,11 @@ export default function CreateEventScreen() {
     const [selectedPlace, setSelectedPlace] = useState<import('./components/PlaceAutocomplete').SelectedPlace | null>(null);
     const [date, setDate] = useState('');
     const [time, setTime] = useState('');
+    const [showTimePicker, setShowTimePicker] = useState(false);
+    const [pickerHour, setPickerHour] = useState<number | null>(null);
+    const [pickerMinute, setPickerMinute] = useState<number | null>(null);
+    const [pickerStep, setPickerStep] = useState<'hour' | 'minute'>('hour');
     const [participantLimit, setParticipantLimit] = useState(DEFAULT_PARTICIPANT_LIMIT);
-    const [radius, setRadius] = useState(DEFAULT_RADIUS);
     const [coverImageUri, setCoverImageUri] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
 
@@ -209,7 +209,6 @@ export default function CreateEventScreen() {
                 start_time: startTime,
                 event_type: eventType,
                 participant_limit: participantLimit,
-                radius_km: radius,
                 visibility: eventVisibility,
             };
 
@@ -600,16 +599,25 @@ export default function CreateEventScreen() {
 
                                         {/* Time */}
                                         <View style={styles.fieldGroup}>
-                                            <Text style={styles.label}>Event Time (HH:MM UTC)</Text>
-                                            <TextInput
-                                                style={styles.input}
-                                                placeholder="E.G. 14:30"
-                                                placeholderTextColor={COLORS.greyText}
-                                                value={time}
-                                                onChangeText={setTime}
-                                                keyboardType="numbers-and-punctuation"
-                                                maxLength={5}
-                                            />
+                                            <Text style={styles.label}>Event Time (UTC)</Text>
+                                            <TouchableOpacity
+                                                style={[styles.input, styles.timePickerButton]}
+                                                onPress={() => {
+                                                    if (time && /^\d{2}:\d{2}$/.test(time)) {
+                                                        const [h, m] = time.split(':').map(Number);
+                                                        setPickerHour(h);
+                                                        setPickerMinute(m);
+                                                    }
+                                                    setPickerStep('hour');
+                                                    setShowTimePicker(true);
+                                                }}
+                                                activeOpacity={0.7}
+                                            >
+                                                <Ionicons name="time-outline" size={18} color={time ? COLORS.white : COLORS.greyText} style={{ marginRight: 10 }} />
+                                                <Text style={[styles.timePickerButtonText, !time && { color: COLORS.greyText }]}>
+                                                    {time || 'SELECT TIME'}
+                                                </Text>
+                                            </TouchableOpacity>
                                             {eventType === 'SPONTANEOUS' && /^\d{2}:\d{2}$/.test(time.trim()) && (() => {
                                                 const label = resolveSpotaneousDate(time.trim()) !== new Date().toISOString().slice(0, 10) ? 'TOMORROW' : 'TODAY';
                                                 return (
@@ -646,32 +654,6 @@ export default function CreateEventScreen() {
                                             </View>
                                         </View>
 
-                                        {/* Radius */}
-                                        <View style={styles.fieldGroup}>
-                                            <Text style={styles.label}>Event Radius (KM)</Text>
-                                            <View style={styles.stepperRow}>
-                                                <TouchableOpacity
-                                                    style={[styles.stepperButton, radius <= MIN_RADIUS && styles.stepperButtonDisabled]}
-                                                    onPress={() => setRadius((current) => Math.max(MIN_RADIUS, current - 1))}
-                                                    disabled={radius <= MIN_RADIUS}
-                                                >
-                                                    <Ionicons name="remove" size={20} color={COLORS.white} />
-                                                </TouchableOpacity>
-
-                                                <View style={styles.stepperValueBox}>
-                                                    <Text style={styles.stepperValue}>{radius}</Text>
-                                                </View>
-
-                                                <TouchableOpacity
-                                                    style={[styles.stepperButton, radius >= MAX_RADIUS && styles.stepperButtonDisabled]}
-                                                    onPress={() => setRadius((current) => Math.min(MAX_RADIUS, current + 1))}
-                                                    disabled={radius >= MAX_RADIUS}
-                                                >
-                                                    <Ionicons name="add" size={20} color={COLORS.white} />
-                                                </TouchableOpacity>
-                                            </View>
-                                        </View>
-
                                     </View>
                                 )}
                             </>
@@ -688,7 +670,12 @@ export default function CreateEventScreen() {
                                 disabled={!isReady || submitting}
                             >
                                 {submitting ? (
-                                    <ActivityIndicator color={COLORS.background} />
+                                    <>
+                                        <ActivityIndicator color={COLORS.white} size="small" style={{ marginRight: 10 }} />
+                                        <Text style={[styles.submitButtonText, { color: COLORS.white }]}>
+                                            {eventType === 'SPONTANEOUS' ? 'SENDING...' : 'SCHEDULING...'}
+                                        </Text>
+                                    </>
                                 ) : (
                                     <>
                                         <Ionicons name="flash" size={18} color={COLORS.background} style={{ marginRight: 8 }} />
@@ -703,6 +690,77 @@ export default function CreateEventScreen() {
 
                 </KeyboardAvoidingView>
             </View>
+
+            {/* Time Picker Modal */}
+            <Modal
+                visible={showTimePicker}
+                transparent
+                animationType="slide"
+                onRequestClose={() => setShowTimePicker(false)}
+            >
+                <View style={styles.timePickerOverlay}>
+                    <View style={styles.timePickerSheet}>
+                        <Text style={styles.timePickerTitle}>
+                            {pickerStep === 'hour' ? 'SELECT HOUR (UTC)' : 'SELECT MINUTE'}
+                        </Text>
+                        <Text style={styles.timePickerStepText}>
+                            STEP {pickerStep === 'hour' ? '1' : '2'} OF 2
+                        </Text>
+                        <ScrollView
+                            showsVerticalScrollIndicator={false}
+                            style={styles.timePickerScroll}
+                            contentContainerStyle={styles.timePickerGrid}
+                        >
+                            {pickerStep === 'hour'
+                                ? Array.from({ length: 24 }, (_, i) => i).map((h) => (
+                                    <TouchableOpacity
+                                        key={h}
+                                        style={[styles.timePickerCell, pickerHour === h && styles.timePickerCellActive]}
+                                        onPress={() => { setPickerHour(h); setPickerStep('minute'); }}
+                                    >
+                                        <Text style={[styles.timePickerCellText, pickerHour === h && styles.timePickerCellTextActive]}>
+                                            {String(h).padStart(2, '0')}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))
+                                : [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map((m) => (
+                                    <TouchableOpacity
+                                        key={m}
+                                        style={[styles.timePickerCell, pickerMinute === m && styles.timePickerCellActive]}
+                                        onPress={() => {
+                                            setPickerMinute(m);
+                                            const h = pickerHour ?? 0;
+                                            setTime(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
+                                            setShowTimePicker(false);
+                                        }}
+                                    >
+                                        <Text style={[styles.timePickerCellText, pickerMinute === m && styles.timePickerCellTextActive]}>
+                                            {String(m).padStart(2, '0')}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))
+                            }
+                        </ScrollView>
+                        <View style={styles.timePickerFooter}>
+                            {pickerStep === 'minute' && (
+                                <TouchableOpacity
+                                    style={styles.timePickerBackBtn}
+                                    onPress={() => setPickerStep('hour')}
+                                >
+                                    <Ionicons name="arrow-back" size={16} color={COLORS.purple} style={{ marginRight: 6 }} />
+                                    <Text style={styles.timePickerBackText}>BACK TO HOUR</Text>
+                                </TouchableOpacity>
+                            )}
+                            <TouchableOpacity
+                                style={styles.timePickerCancelBtn}
+                                onPress={() => setShowTimePicker(false)}
+                            >
+                                <Text style={styles.timePickerCancelText}>CANCEL</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </LocationGate>
     );
 }
@@ -857,7 +915,7 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.purple, borderRadius: 30, paddingVertical: 20,
         flexDirection: 'row', justifyContent: 'center', alignItems: 'center',
     },
-    submitButtonDisabled: { backgroundColor: COLORS.cardDark, opacity: 0.6 },
+    submitButtonDisabled: { backgroundColor: '#444444', opacity: 1 },
     submitButtonText: { fontSize: 15, fontWeight: '900', color: COLORS.background, letterSpacing: 2 },
 
     typeBubbleCompact: {
@@ -920,6 +978,104 @@ const styles = StyleSheet.create({
     dateLabelHint: {
         marginTop: 8,
         fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.lightText,
+        letterSpacing: 1.5,
+    },
+    timePickerButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    timePickerButtonText: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: COLORS.white,
+    },
+    timePickerOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.85)',
+        justifyContent: 'flex-end',
+    },
+    timePickerSheet: {
+        backgroundColor: COLORS.cardDark,
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        padding: 28,
+        paddingBottom: Platform.OS === 'ios' ? 48 : 28,
+        maxHeight: '75%',
+        borderTopWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    timePickerTitle: {
+        fontSize: 16,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 1.5,
+        marginBottom: 4,
+    },
+    timePickerStepText: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: COLORS.lightText,
+        letterSpacing: 1.5,
+        marginBottom: 20,
+    },
+    timePickerScroll: {
+        maxHeight: 320,
+    },
+    timePickerGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    timePickerCell: {
+        width: '22%',
+        paddingVertical: 14,
+        borderRadius: 12,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        backgroundColor: COLORS.background,
+        alignItems: 'center',
+    },
+    timePickerCellActive: {
+        backgroundColor: COLORS.purple,
+        borderColor: COLORS.purple,
+    },
+    timePickerCellText: {
+        fontSize: 15,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: 1,
+    },
+    timePickerCellTextActive: {
+        color: COLORS.white,
+    },
+    timePickerFooter: {
+        marginTop: 16,
+        gap: 8,
+    },
+    timePickerBackBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 12,
+        borderRadius: 16,
+        borderWidth: 2,
+        borderColor: COLORS.purple,
+        backgroundColor: 'rgba(139, 44, 255, 0.1)',
+    },
+    timePickerBackText: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.purple,
+        letterSpacing: 1.5,
+    },
+    timePickerCancelBtn: {
+        alignItems: 'center',
+        paddingVertical: 12,
+    },
+    timePickerCancelText: {
+        fontSize: 12,
         fontWeight: '900',
         color: COLORS.lightText,
         letterSpacing: 1.5,

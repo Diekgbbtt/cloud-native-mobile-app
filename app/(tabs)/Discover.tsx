@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
     View, Text, FlatList, RefreshControl, Image, StyleSheet,
-    TouchableOpacity, ActivityIndicator,
+    TouchableOpacity, ActivityIndicator, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -108,6 +108,8 @@ export default function Discover() {
     const router = useRouter();
     const { user } = useAuth();
     const { coords } = useLocation();
+    const { width: screenWidth } = useWindowDimensions();
+    const tabFontSize = screenWidth < 380 ? 30 : screenWidth < 410 ? 34 : 38;
 
     const [activeTab, setActiveTab] = useState<'local' | 'global'>('local');
     const [localEvents, setLocalEvents] = useState<DiscoverEvent[]>([]);
@@ -504,19 +506,19 @@ export default function Discover() {
                     disabled={searchPlace !== null && activeTab !== 'local'}
                     style={searchPlace !== null && activeTab !== 'local' ? styles.tabDisabled : undefined}
                 >
-                    <Text style={[styles.massiveTab, activeTab === 'local' && styles.massiveTabActive]}>
+                    <Text style={[styles.massiveTab, activeTab === 'local' && styles.massiveTabActive, { fontSize: tabFontSize }]}>
                         AROUND
                     </Text>
                 </TouchableOpacity>
 
-                <Text style={styles.slash}>/</Text>
+                <Text style={[styles.slash, { fontSize: tabFontSize }]}>/</Text>
 
                 <TouchableOpacity
                     onPress={() => setActiveTab('global')}
                     disabled={searchPlace !== null && activeTab !== 'global'}
                     style={searchPlace !== null && activeTab !== 'global' ? styles.tabDisabled : undefined}
                 >
-                    <Text style={[styles.massiveTab, activeTab === 'global' && styles.massiveTabActive]}>
+                    <Text style={[styles.massiveTab, activeTab === 'global' && styles.massiveTabActive, { fontSize: tabFontSize }]}>
                         BEYOND
                     </Text>
                 </TouchableOpacity>
