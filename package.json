@@ -16,7 +16,6 @@
     "test": "jest --coverage"
   },
   "dependencies": {
-    "@aws-sdk/client-cognito-identity-provider": "^3.1014.0",
     "@expo-google-fonts/playfair-display": "^0.4.2",
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "^2.2.0",
@@ -54,7 +53,6 @@
     "react-dom": "19.1.0",
     "react-native": "0.81.5",
     "react-native-gesture-handler": "~2.28.0",
-    "react-native-get-random-values": "^2.0.0",
     "react-native-maps": "1.20.1",
     "react-native-pager-view": "^8.0.0",
     "react-native-reanimated": "~4.1.1",
