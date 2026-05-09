@@ -22,12 +22,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(true);
         try {
             const { GoogleSignin } = require('@react-native-google-signin/google-signin');
+            GoogleSignin.configure({
+                iosClientId: '***REDACTED***',
+            });
             await GoogleSignin.hasPlayServices();
             const signInResult = await GoogleSignin.signIn();
             const idToken = signInResult.data?.idToken;
 
             if (!idToken) {
-                throw new Error('No ID token received from Google');
+                return { success: false };
             }
 
             const API_BASE_URL = getApiBaseUrl();

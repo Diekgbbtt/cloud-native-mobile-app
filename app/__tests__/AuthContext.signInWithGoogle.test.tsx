@@ -146,7 +146,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
   // -------------------------------------------------------------------------
   // 3. Missing idToken from Google
   // -------------------------------------------------------------------------
-  it('shows error alert when idToken is missing from Google sign-in result', async () => {
+  it('returns failure silently when idToken is missing (OAuth tab closed mid-flow)', async () => {
     mockGoogleSignIn.mockResolvedValueOnce({ data: { idToken: null, user: {} } });
 
     const { result } = renderHook(() => useAuth(), { wrapper });
@@ -157,10 +157,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
     });
 
     expect(returnValue).toEqual({ success: false });
-    expect(mockAlertAlert).toHaveBeenCalledWith(
-      'Google Sign-In Failed',
-      'No ID token received from Google',
-    );
+    expect(mockAlertAlert).not.toHaveBeenCalled();
   });
 
   // -------------------------------------------------------------------------

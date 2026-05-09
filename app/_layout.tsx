@@ -83,6 +83,20 @@ function RootLayoutNav() {
                 }
 
                 // ========================================
+                // CASE 2: Authenticated user on WELCOME screen → route to onboarding or feed
+                // ========================================
+                if (user && inWelcome) {
+                    if (user.is_new_user) {
+                        console.log('[FRONTEND] Routing: New user on welcome, going to complete-profile');
+                        router.replace('/complete-profile');
+                    } else {
+                        console.log('[FRONTEND] Routing: Returning user on welcome, going to feed');
+                        router.replace('/(tabs)');
+                    }
+                    return;
+                }
+
+                // ========================================
                 // CASE 3: Authenticated user on SUBSCRIPTION screen
                 // ALLOWED: This is part of the payment onboarding flow
                 // ========================================
