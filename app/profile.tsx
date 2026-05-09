@@ -495,7 +495,6 @@ export default function ProfileScreen() {
     const handleLogout = async () => {
         try {
             await signOut();
-            router.replace('/login');
         } catch (err) {
             console.error('Error signing out:', err);
         }
