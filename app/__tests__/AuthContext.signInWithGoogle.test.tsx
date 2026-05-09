@@ -1,20 +1,17 @@
 /**
  * Unit tests for AuthContext.signInWithGoogle — native build context
- * (appOwnership === 'standalone', i.e. isExpoGo === false)
+ * (appOwnership === 'standalone')
  *
  * Covers:
  * 1.  Happy path — calls GoogleSignin.hasPlayServices + signIn,
- *     POSTs to /auth/google with location, returns { success: true }
- * 2.  Fetch body shape — idToken + location_lat + location_lon all present
+ *     POSTs idToken to /auth/google, returns { success: true }
+ * 2.  Fetch body shape — only idToken sent (no location)
  * 3.  Missing idToken — throws error and shows alert
  * 4.  User cancellation (SIGN_IN_CANCELLED) — no alert shown
  * 5.  User cancellation (ERR_CANCELED) — no alert shown
  * 6.  Lambda error response (!response.ok) — shows alert with error field
  * 7.  Lambda error response — missing error field falls back to default message
- * 8.  Location granted — fetch body includes actual coords
- * 9.  Location permission denied — fetch body defaults to 0, 0
- * 10. Location getCurrentPositionAsync throws — fetch body defaults to 0, 0
- * 11. Enriched user state — all Lambda response fields stored on user object
+ * 8.  Enriched user state — all Lambda response fields stored on user object
  */
 
 import React from 'react';
@@ -26,14 +23,11 @@ import { Alert } from 'react-native';
 // ---------------------------------------------------------------------------
 
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
-import * as Location from 'expo-location';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 
 // ---------------------------------------------------------------------------
 // Module mocks — appOwnership set to 'standalone' (native build, isExpoGo = false)
 // ---------------------------------------------------------------------------
-
-jest.mock('react-native-get-random-values', () => {});
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -49,29 +43,11 @@ jest.mock('@react-native-google-signin/google-signin', () => ({
   },
 }));
 
-jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
-  CognitoIdentityProviderClient: jest.fn().mockImplementation(() => ({
-    send: jest.fn(),
-  })),
-  InitiateAuthCommand: jest.fn(),
-  SignUpCommand: jest.fn(),
-  AdminConfirmSignUpCommand: jest.fn(),
-}));
-
-jest.mock('expo-location', () => ({
-  hasServicesEnabledAsync: jest.fn(),
-  requestForegroundPermissionsAsync: jest.fn(),
-  getCurrentPositionAsync: jest.fn(),
-  Accuracy: { Balanced: 3 },
-}));
 
 process.env.EXPO_PUBLIC_API_BASE_URL = 'http://test-api.example.com';
 
 const mockGoogleSignIn = GoogleSignin.signIn as jest.Mock;
 const mockHasPlayServices = GoogleSignin.hasPlayServices as jest.Mock;
-const mockHasServicesEnabled = Location.hasServicesEnabledAsync as jest.Mock;
-const mockRequestForegroundPermissions = Location.requestForegroundPermissionsAsync as jest.Mock;
-const mockGetCurrentPosition = Location.getCurrentPositionAsync as jest.Mock;
 
 function wrapper({ children }: { children: React.ReactNode }) {
   return <AuthProvider>{children}</AuthProvider>;
@@ -116,14 +92,8 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockHasPlayServices.mockResolvedValue(true);
-    mockHasServicesEnabled.mockResolvedValue(true);
     mockAlertAlert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     global.fetch = jest.fn();
-
-    // Default location setup: permission denied → location_lat/lon default to
-    // 0, 0. Tests that need specific coordinates override this with their own
-    // mockResolvedValueOnce call, which is consumed first from the queue.
-    mockRequestForegroundPermissions.mockResolvedValue({ status: 'denied' });
   });
 
   afterEach(() => {
@@ -151,14 +121,9 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
   });
 
   // -------------------------------------------------------------------------
-  // 2. Fetch body shape — idToken + location coords both present
+  // 2. Fetch body shape — only idToken sent (no location)
   // -------------------------------------------------------------------------
-  it('posts idToken and location_lat/location_lon to /auth/google', async () => {
-    mockHasServicesEnabled.mockResolvedValueOnce(true);
-    // Override the default (denied) with granted + specific coords.
-    mockRequestForegroundPermissions.mockResolvedValueOnce({ status: 'granted' });
-    mockGetCurrentPosition.mockResolvedValueOnce({ coords: { latitude: 51.5, longitude: -0.1 } });
-
+  it('posts only idToken to /auth/google (location not included)', async () => {
     mockGoogleSignIn.mockResolvedValueOnce(buildSuccessfulGoogleResponse('google-id-token-abc'));
     (global.fetch as jest.Mock).mockResolvedValueOnce(buildLambdaSuccessResponse());
 
@@ -173,11 +138,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
       expect.objectContaining({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idToken: 'google-id-token-abc',
-          location_lat: 51.5,
-          location_lon: -0.1,
-        }),
+        body: JSON.stringify({ idToken: 'google-id-token-abc' }),
       }),
     );
   });
@@ -289,70 +250,7 @@ describe('signInWithGoogle — native build (appOwnership: standalone)', () => {
   });
 
   // -------------------------------------------------------------------------
-  // 8. Location granted — fetch body includes actual coords
-  // -------------------------------------------------------------------------
-  it('sends actual coordinates in POST body when location permission is granted', async () => {
-    mockRequestForegroundPermissions.mockResolvedValueOnce({ status: 'granted' });
-    mockGetCurrentPosition.mockResolvedValueOnce({
-      coords: { latitude: 40.7128, longitude: -74.006 },
-    });
-
-    mockGoogleSignIn.mockResolvedValueOnce(buildSuccessfulGoogleResponse('tok'));
-    (global.fetch as jest.Mock).mockResolvedValueOnce(buildLambdaSuccessResponse());
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-
-    await act(async () => {
-      await result.current.signInWithGoogle();
-    });
-
-    const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
-    expect(body.location_lat).toBe(40.7128);
-    expect(body.location_lon).toBe(-74.006);
-  });
-
-  // -------------------------------------------------------------------------
-  // 9. Location permission denied — fetch body defaults to 0, 0
-  // -------------------------------------------------------------------------
-  it('sends location_lat=0 and location_lon=0 in POST body when permission is denied', async () => {
-    // beforeEach already sets status: 'denied' — no extra mock needed here.
-    mockGoogleSignIn.mockResolvedValueOnce(buildSuccessfulGoogleResponse('tok'));
-    (global.fetch as jest.Mock).mockResolvedValueOnce(buildLambdaSuccessResponse());
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-
-    await act(async () => {
-      await result.current.signInWithGoogle();
-    });
-
-    const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
-    expect(body.location_lat).toBe(0);
-    expect(body.location_lon).toBe(0);
-  });
-
-  // -------------------------------------------------------------------------
-  // 10. Location getCurrentPositionAsync throws — fetch body defaults to 0, 0
-  // -------------------------------------------------------------------------
-  it('sends location_lat=0 and location_lon=0 when getCurrentPositionAsync throws an error', async () => {
-    mockRequestForegroundPermissions.mockResolvedValueOnce({ status: 'granted' });
-    mockGetCurrentPosition.mockRejectedValueOnce(new Error('Location unavailable'));
-
-    mockGoogleSignIn.mockResolvedValueOnce(buildSuccessfulGoogleResponse('tok'));
-    (global.fetch as jest.Mock).mockResolvedValueOnce(buildLambdaSuccessResponse());
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-
-    await act(async () => {
-      await result.current.signInWithGoogle();
-    });
-
-    const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
-    expect(body.location_lat).toBe(0);
-    expect(body.location_lon).toBe(0);
-  });
-
-  // -------------------------------------------------------------------------
-  // 11. Enriched user state — profile fields and Cognito tokens stored on user object
+  // 8. Enriched user state — profile fields and Cognito tokens stored on user object
   // -------------------------------------------------------------------------
   it('stores enriched user state without phone on the user object', async () => {
     mockGoogleSignIn.mockResolvedValueOnce(buildSuccessfulGoogleResponse());

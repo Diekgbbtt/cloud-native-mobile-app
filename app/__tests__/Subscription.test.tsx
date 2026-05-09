@@ -45,15 +45,6 @@ jest.mock('@/utils/apiClient', () => ({
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 
-jest.mock('react-native-get-random-values', () => {});
-
-jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
-  CognitoIdentityProviderClient: jest.fn().mockImplementation(() => ({ send: jest.fn() })),
-  InitiateAuthCommand: jest.fn(),
-  SignUpCommand: jest.fn(),
-  AdminConfirmSignUpCommand: jest.fn(),
-}));
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
