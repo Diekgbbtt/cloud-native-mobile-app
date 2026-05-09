@@ -11,6 +11,7 @@ from urllib.parse import quote
 from boto3.dynamodb.conditions import Attr, Key
 from fastapi import BackgroundTasks, FastAPI, APIRouter, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 import base64
 import httpx
@@ -1083,6 +1084,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(LatencyMiddleware, service_name="event")
 app.include_router(router)
 
 
@@ -1094,3 +1096,8 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/metrics")
+def metrics():
+    return metrics_response()

@@ -6,6 +6,7 @@ import json
 import os
 
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Body
+from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 from boto3.dynamodb.conditions import Key, Attr
 from ulid import ULID
@@ -684,6 +685,7 @@ def generate_upload_url(req: UploadUrlRequest) -> UploadUrlResponse:
 # =====================================================
 
 app = FastAPI(title="Chat Service")
+app.add_middleware(LatencyMiddleware, service_name="chat")
 app.include_router(router)
 
 
@@ -695,3 +697,8 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/metrics")
+def metrics():
+    return metrics_response()

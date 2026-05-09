@@ -7,6 +7,7 @@ import httpx
 from boto3.dynamodb.conditions import Attr, Key
 from fastapi import FastAPI, APIRouter, BackgroundTasks, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 from dynamo import (
     daily_posts_table,
@@ -569,6 +570,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(LatencyMiddleware, service_name="dailypost")
 app.include_router(router)
 
 
@@ -580,3 +582,8 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/metrics")
+def metrics():
+    return metrics_response()

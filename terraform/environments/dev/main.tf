@@ -173,6 +173,8 @@ resource "null_resource" "build_microservice_images" {
       filemd5("${path.root}/../../../microservices/location/Dockerfile"),
       filemd5("${path.root}/../../../microservices/location/requirements.txt")
     ]))
+    # Re-run when shared code changes (affects all images)
+    shared_hash = filemd5("${path.root}/../../../microservices/_shared/metrics.py")
     # Re-run when any image is absent from the host Docker daemon (e.g. after docker system prune).
     image_presence = data.external.microservice_image_presence.result.fingerprint
   }
@@ -184,7 +186,7 @@ resource "null_resource" "build_microservice_images" {
     # state that skips the build, causing ECS tasks to fail with CannotPullContainerError.
 
     interpreter = ["bash", "-c"]
-    
+
 
     command = <<-EOT
       set -e
@@ -539,6 +541,17 @@ module "microservice_location" {
 }
 
 # =====================================================
+# MONITORING — Prometheus, Grafana, Blackbox, cAdvisor
+# =====================================================
+
+module "monitoring" {
+  source    = "../../modules/monitoring"
+  repo_root = local.repo_root
+
+  depends_on = [null_resource.build_microservice_images]
+}
+
+# =====================================================
 # OUTPUTS - For Frontend & Testing
 # =====================================================
 
@@ -615,4 +628,19 @@ output "ws_api_id" {
 output "websocket_url" {
   description = "WebSocket URL for frontend clients"
   value       = "ws://localhost:4566/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
+}
+
+output "prometheus_url" {
+  description = "Prometheus UI"
+  value       = module.monitoring.prometheus_url
+}
+
+output "grafana_url" {
+  description = "Grafana UI (admin/admin)"
+  value       = module.monitoring.grafana_url
+}
+
+output "cadvisor_url" {
+  description = "cAdvisor container metrics UI"
+  value       = module.monitoring.cadvisor_url
 }
