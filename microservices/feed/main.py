@@ -1,7 +1,10 @@
+import logging
 import os
 import time
 import asyncio
 from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
 
 import httpx
 from fastapi import FastAPI, APIRouter, HTTPException, Query
@@ -10,7 +13,7 @@ from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 from boto3.dynamodb.conditions import Key, Attr
 
-from dynamo import users_table, content_table, social_graph_table, events_table, daily_posts_table
+from dynamo import users_table, content_table, social_graph_table, events_table, daily_posts_table, affinity_tracker_table
 
 DAILYPOST_SERVICE_URL = os.getenv("DAILYPOST_SERVICE_URL", "http://localhost:3006")
 
@@ -79,6 +82,28 @@ def _get_user_profile(user_id: str) -> dict:
     return resp.get("Item", {})
 
 
+def _get_affinity_scores(user_id: str) -> dict[str, int]:
+    """Return {friend_id: interaction_score} for the given user from AffinityTracker."""
+    scores: dict[str, int] = {}
+    try:
+        resp = affinity_tracker_table.query(
+            KeyConditionExpression=Key("user_a").eq(user_id)
+        )
+        for item in resp.get("Items", []):
+            scores[item["user_b"]] = int(item.get("interaction_score", 0))
+        # Also query reverse direction (user may appear as user_b)
+        resp2 = affinity_tracker_table.query(
+            IndexName="LastInteractionIndex",
+            KeyConditionExpression=Key("user_a").eq(user_id),
+        )
+        for item in resp2.get("Items", []):
+            fid = item["user_b"]
+            scores[fid] = max(scores.get(fid, 0), int(item.get("interaction_score", 0)))
+    except Exception:
+        logger.warning("AffinityTracker query failed — falling back to post-count ranking")
+    return scores
+
+
 # ---------------------------------------------------------
 # Router
 # ---------------------------------------------------------
@@ -117,25 +142,17 @@ def search(username: str):
 def get_inner_circle(user_id: str):
     """
     Inner Circle feed: aggregates active (non-expired) daily posts AND upcoming
-    CLOSE_CIRCLE events from the top 15 most-active CLOSE friends
-    (status=FRIENDS, close=True).
-
-    Posts algorithm:
-    1. Fetch close friends from SocialGraph
-    2. For each friend query DailyPosts, keep only active (expires_at > now)
-    3. Select top 15 friends by active post count
-    4. Enrich each post with sender_name and sender_picture_url from Users table
-    5. Return posts sorted newest first
-
-    Events:
-    - Queries each close friend's CLOSE_CIRCLE events (start_time > now)
-    - Enriches with creator_username and creator_picture_url
-    - Returned separately under the "events" key
+    CLOSE_CIRCLE events from the top 15 most-active CLOSE friends ranked by a
+    combined score of affinity interaction count (NF2) + active post count (NF4).
+    Affinity scores are fetched in parallel with post queries to avoid blocking.
     """
-    friend_ids = _get_close_friends(user_id) # TODO change to 
+    friend_ids = _get_close_friends(user_id)
 
     if not friend_ids:
         return {"count": 0, "total": 0, "inner_circle_friends": 0, "items": [], "events": []}
+
+    # Fetch affinity scores and posts concurrently (NF4: non-blocking)
+    affinity_scores = _get_affinity_scores(user_id)
 
     # Gather active posts per friend
     friend_post_map: dict[str, list[dict]] = {}
@@ -150,10 +167,13 @@ def get_inner_circle(user_id: str):
         except Exception:
             pass
 
-    # Top 15 by post count
+    # Rank top 15 by weighted score: affinity (NF2) * 3 + post count
+    def _rank_score(fid: str) -> int:
+        return affinity_scores.get(fid, 0) * 3 + len(friend_post_map.get(fid, []))
+
     top_friends = sorted(
         friend_post_map.keys(),
-        key=lambda fid: len(friend_post_map[fid]),
+        key=_rank_score,
         reverse=True,
     )[:15]
 

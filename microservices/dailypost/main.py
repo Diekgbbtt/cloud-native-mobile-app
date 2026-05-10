@@ -1,7 +1,10 @@
 import asyncio
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
+
+logger = logging.getLogger(__name__)
 
 import httpx
 from boto3.dynamodb.conditions import Attr, Key
@@ -45,6 +48,7 @@ class MediaUploadUrlRequest(BaseModel):
     user_id: str
     file_name: str
     content_type: str = "image/jpeg"
+    file_size_bytes: int = 0
 
 
 class SharePostRequest(BaseModel):
@@ -347,11 +351,17 @@ async def get_profile_post(viewer_id: str, target_user_id: str):
     return {"post": active_posts[0]}
 
 
+_ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png"}
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
 @router.post("/media/upload-url")
 def media_upload_url(req: MediaUploadUrlRequest):
-    """
-    Generate a presigned S3 PUT URL for uploading post media (image or video).
-    """
+    if req.content_type not in _ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Only image/jpeg and image/png are supported")
+    if req.file_size_bytes > _MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="File size must not exceed 5 MB")
+
     object_key = f"{req.user_id}/{req.file_name}"
 
     upload_url = s3.generate_presigned_url(

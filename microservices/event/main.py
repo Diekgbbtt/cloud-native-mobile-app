@@ -140,6 +140,7 @@ class EventMediaUploadUrlRequest(BaseModel):
     event_id: str
     file_name: str
     content_type: str = "image/jpeg"
+    file_size_bytes: int = 0
 
 
 # ---------------------------------------------------------
@@ -545,8 +546,16 @@ def create_global_event(req: PingCreateRequest, background_tasks: BackgroundTask
     return _decimal_to_number(item)
 
 
+def _join_event_group_chat(event_id: str, user_id: str) -> None:
+    try:
+        with httpx.Client(timeout=5) as client:
+            client.post(f"{CHAT_SERVICE_URL}/chat/group/{event_id}/join?user_id={user_id}")
+    except Exception:
+        logger.warning(f"Failed to add user {user_id} to group chat for event {event_id}")
+
+
 @router.post("/rsvp")
-def rsvp_event(req: RSVPRequest, caller_id: str = Depends(get_caller_id)):
+def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: str = Depends(get_caller_id)):
     """
     Record a user's RSVP for an event (ATTEND / MAYBE / DECLINE).
     - Storing the RSVP dismisses the event from both Feed and Newsletter for this user.
@@ -616,6 +625,9 @@ def rsvp_event(req: RSVPRequest, caller_id: str = Depends(get_caller_id)):
         events_table.delete_item(
             Key={"PK": f"EVENT#{req.event_id}", "SK": f"PARTICIPANT#{req.user_id}"}
         )
+
+    if req.response == "ATTEND":
+        background_tasks.add_task(_join_event_group_chat, req.event_id, req.user_id)
 
     return {"status": "ok", "event_id": req.event_id, "response": req.response}
 
@@ -1039,8 +1051,17 @@ def event_details(event_id: str):
     return _decimal_to_number(item)
 
 
+_ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png"}
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
 @router.post("/media/upload-url")
 def event_upload_url(req: EventMediaUploadUrlRequest, caller_id: str = Depends(get_caller_id)):
+    if req.content_type not in _ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Only image/jpeg and image/png are supported")
+    if req.file_size_bytes > _MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="File size must not exceed 5 MB")
+
     event_resp = events_table.get_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
     event_item = event_resp.get("Item")
     if not event_item:

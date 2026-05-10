@@ -20,6 +20,8 @@ resource "aws_dynamodb_table" "users" {
     hash_key        = "SK"
     projection_type = "ALL"
   }
+
+  point_in_time_recovery { enabled = true }
 }
 resource "aws_dynamodb_table" "social_graph" {
   name         = "SocialGraph"
@@ -37,6 +39,8 @@ resource "aws_dynamodb_table" "social_graph" {
     name = "SK"
     type = "S"
   }
+
+  point_in_time_recovery { enabled = true }
 }
 resource "aws_dynamodb_table" "events" {
   name         = "Events"
@@ -107,6 +111,8 @@ resource "aws_dynamodb_table" "events" {
     range_key       = "start_time"
     projection_type = "ALL"
   }
+
+  point_in_time_recovery { enabled = true }
 }
 
 resource "aws_dynamodb_table" "newsletters" {
@@ -130,6 +136,8 @@ resource "aws_dynamodb_table" "newsletters" {
     attribute_name = "expires_at"
     enabled        = true
   }
+
+  point_in_time_recovery { enabled = true }
 }
 resource "aws_dynamodb_table" "content" {
   name         = "Content"
@@ -147,6 +155,8 @@ resource "aws_dynamodb_table" "content" {
     name = "SK"
     type = "S"
   }
+
+  point_in_time_recovery { enabled = true }
 }
 resource "aws_dynamodb_table" "chat" {
   name         = "Chat"
@@ -164,6 +174,8 @@ resource "aws_dynamodb_table" "chat" {
     name = "SK"
     type = "S"
   }
+
+  point_in_time_recovery { enabled = true }
 }
 resource "aws_dynamodb_table" "daily_posts" {
   name         = "DailyPosts"
@@ -186,6 +198,8 @@ resource "aws_dynamodb_table" "daily_posts" {
     attribute_name = "expires_at"
     enabled        = true
   }
+
+  point_in_time_recovery { enabled = true }
 }
 
 resource "aws_dynamodb_table" "notifications" {
@@ -204,6 +218,8 @@ resource "aws_dynamodb_table" "notifications" {
     name = "SK"
     type = "S"
   }
+
+  point_in_time_recovery { enabled = true }
 }
 
 resource "aws_dynamodb_table" "connections" {
@@ -233,6 +249,8 @@ resource "aws_dynamodb_table" "connections" {
     hash_key        = "SK"
     projection_type = "ALL"
   }
+
+  point_in_time_recovery { enabled = true }
 }
 
 # =====================================================
@@ -273,6 +291,8 @@ resource "aws_dynamodb_table" "chats" {
     projection_type = "ALL"
   }
 
+  point_in_time_recovery { enabled = true }
+
   lifecycle {
     prevent_destroy = true
   }
@@ -312,6 +332,8 @@ resource "aws_dynamodb_table" "messages" {
     enabled        = true
   }
 
+  point_in_time_recovery { enabled = true }
+
   lifecycle {
     prevent_destroy = true
   }
@@ -345,4 +367,6 @@ resource "aws_dynamodb_table" "affinity_tracker" {
     range_key       = "last_interaction"
     projection_type = "ALL"
   }
+
+  point_in_time_recovery { enabled = true }
 }

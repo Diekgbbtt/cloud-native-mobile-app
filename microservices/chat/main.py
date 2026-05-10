@@ -300,6 +300,33 @@ def create_user_group_chat(
     return {"chat_id": chat_id}
 
 
+@router.post("/group/{event_id}/join")
+def join_event_group_chat(event_id: str, user_id: str = Query(...)) -> dict:
+    """Add a user to an existing event group chat (called on RSVP ATTEND)."""
+    resp = chats_table.query(
+        IndexName="EventIdIndex",
+        KeyConditionExpression=Key("event_id").eq(event_id),
+    )
+    items = resp.get("Items", [])
+    if not items:
+        raise HTTPException(status_code=404, detail="Group chat for this event not found")
+
+    chat = items[0]
+    chat_id = chat["chat_id"]
+    participants = chat.get("participants", [])
+
+    if user_id in participants:
+        return {"chat_id": chat_id, "joined": False}
+
+    chats_table.update_item(
+        Key={"chat_id": chat_id},
+        UpdateExpression="SET participants = list_append(participants, :u)",
+        ExpressionAttributeValues={":u": [user_id]},
+    )
+    logger.info(f"[/chat/group/{event_id}/join] User {user_id} joined chat {chat_id}")
+    return {"chat_id": chat_id, "joined": True}
+
+
 @router.post("/direct")
 def get_or_create_direct_chat(user_id: str = Query(...), req: DirectChatRequest = Body(...)) -> dict:
     """
