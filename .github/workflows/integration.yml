@@ -1,42 +1,32 @@
 name: Integration — Dev Branch
 
-# ─────────────────────────────────────────────
-# Triggers
-# ─────────────────────────────────────────────
 on:
   push:
     branches:
-      - dev                 # Only fires after a PR is merged into dev
+      - dev
 
-# Cancel redundant runs (e.g. rapid successive merges)
 concurrency:
   group: integration-dev
-  cancel-in-progress: false  # Don't cancel — let integration finish
+  cancel-in-progress: false
 
-# ─────────────────────────────────────────────
-# Jobs
-# ─────────────────────────────────────────────
 jobs:
 
-  # ── 1. SPIN UP LOCALSTACK + TERRAFORM ──────────────────────────
   integration-tests:
-    name: "🏗️ Full Integration Tests (LocalStack + Terraform)"
+    name: "🏗️ Integration Tests"
     runs-on: ubuntu-latest
-    timeout-minutes: 30      # Safety net — kill if something hangs
+    timeout-minutes: 30
 
     env:
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
       AWS_DEFAULT_REGION: eu-west-3
       TF_VAR_localstack_endpoint: "http://localhost:4566"
-      # Microservices inside Docker use the container name to reach LocalStack
       TF_VAR_localstack_internal_endpoint: "http://localstack-main:4566"
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # ── LocalStack ────────────────────────────────────────────
       - name: Create Docker network
         run: docker network create localstack-net || true
 
@@ -56,76 +46,48 @@ jobs:
             -v /var/run/docker.sock:/var/run/docker.sock \
             localstack/localstack-pro
 
-      - name: Wait for LocalStack to be healthy
+      - name: Wait for LocalStack
         run: |
-          echo "⏳ Waiting for LocalStack..."
           for i in {1..40}; do
-            STATUS=$(curl -s http://localhost:4566/_localstack/health 2>/dev/null || echo "{}")
-            DYNAMO=$(echo $STATUS | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('services',{}).get('dynamodb',''))" 2>/dev/null)
-            if [ "$DYNAMO" = "available" ]; then
-              echo "✅ LocalStack is ready"
-              break
-            fi
-            echo "  Attempt $i/40 — DynamoDB: '$DYNAMO', retrying in 3s..."
+            DYNAMO=$(curl -s http://localhost:4566/_localstack/health 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin).get('services',{}).get('dynamodb',''))" 2>/dev/null)
+            [ "$DYNAMO" = "available" ] && echo "LocalStack ready" && break
+            echo "Attempt $i/40 — DynamoDB: '$DYNAMO'..."
             sleep 3
           done
-          # Final check — fail the job if LocalStack never became ready
           curl -sf http://localhost:4566/_localstack/health | python3 -c "
-          import sys, json
-          h = json.load(sys.stdin)
-          dynamo = h.get('services', {}).get('dynamodb', '')
-          if dynamo != 'available':
-              print(f'❌ LocalStack not ready. DynamoDB: {dynamo}')
-              sys.exit(1)
-          print('✅ All checks passed')
+          import sys,json; h=json.load(sys.stdin)
+          sys.exit(0 if h.get('services',{}).get('dynamodb')=='available' else 1)
           "
 
-      # ── Terraform ─────────────────────────────────────────────
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "~1.0"
 
-      - name: Terraform Init
+      - name: Terraform Init & Apply
         working-directory: terraform/environments/dev
-        run: terraform init
-
-      - name: Terraform Validate
-        working-directory: terraform/environments/dev
-        run: terraform validate
-
-      - name: Terraform Apply
-        working-directory: terraform/environments/dev
-        run: terraform apply -auto-approve -var="repo_root=${{ github.workspace }}"
         env:
           AWS_ACCESS_KEY_ID: test
           AWS_SECRET_ACCESS_KEY: test
           AWS_DEFAULT_REGION: eu-west-3
-
-      # ── Wait for microservices ────────────────────────────────
-      - name: Wait for microservices to be ready
         run: |
-          echo "⏳ Waiting for microservices..."
-          SERVICES=("user:3001" "feed:3002" "newsletter:3003" "event:3004" "chat:3005")
-          for SERVICE in "${SERVICES[@]}"; do
-            NAME="${SERVICE%%:*}"
-            PORT="${SERVICE##*:}"
+          terraform init
+          terraform apply -auto-approve -var="repo_root=${{ github.workspace }}"
+
+      - name: Wait for microservices
+        run: |
+          for SERVICE in user:3001 feed:3002 newsletter:3003 event:3004 chat:3005 dailypost:3006 social:3007 location:3008; do
+            NAME="${SERVICE%%:*}"; PORT="${SERVICE##*:}"
             for i in {1..20}; do
-              if curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1; then
-                echo "  ✅ $NAME service ready"
-                break
-              fi
-              echo "  ⏳ $NAME ($i/20)..."
-              sleep 3
+              curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1 && echo "$NAME ready" && break
+              echo "$NAME ($i/20)..."; sleep 3
             done
           done
 
-      # ── Sync frontend env (needed for E2E API base URL) ───────
       - name: Sync frontend environment
         run: bash scripts/sync-frontend-env.sh
 
-      # ── End-to-End API Tests ──────────────────────────────────
-      - name: Setup Python for E2E tests
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -133,11 +95,9 @@ jobs:
           cache-dependency-path: microservices/test/requirements.txt
 
       - name: Install test dependencies
-        run: |
-          cd microservices/test
-          pip install -r requirements.txt
+        run: pip install -r microservices/test/requirements.txt
 
-      - name: Run integration test suite
+      - name: Run integration tests
         run: |
           cd microservices/test
           pytest -v \
@@ -146,11 +106,6 @@ jobs:
             --cov-report=xml:coverage.xml \
             --junitxml=integration-report.xml \
             --tb=short
-          # cd microservices/test #Comment out for the time being, until e2e tests are implemented.
-          # pytest -v \
-          #   --junitxml=integration-report.xml \
-          #   -m "integration" \      # only run tests marked @pytest.mark.integration
-          #   --tb=short
         env:
           API_BASE_URL: "http://localhost:4566/_aws/execute-api"
           AWS_ACCESS_KEY_ID: test
@@ -158,12 +113,9 @@ jobs:
           AWS_DEFAULT_REGION: eu-west-3
           DYNAMODB_ENDPOINT: "http://localhost:4566"
 
-      # ── Collect logs on failure ───────────────────────────────
       - name: Collect LocalStack logs on failure
         if: failure()
-        run: |
-          echo "=== LocalStack logs ==="
-          docker logs localstack-main 2>&1 | tail -200
+        run: docker logs localstack-main 2>&1 | tail -200
 
       - name: Upload test results
         if: always()
@@ -173,9 +125,16 @@ jobs:
           path: microservices/test/integration-report.xml
           retention-days: 14
 
-      # ── Cleanup ───────────────────────────────────────────────
+      - name: Remove prevent_destroy tables from state
+        if: always()
+        continue-on-error: true
+        working-directory: terraform/environments/dev
+        run: |
+          terraform state rm module.dynamodb.aws_dynamodb_table.chats || true
+          terraform state rm module.dynamodb.aws_dynamodb_table.messages || true
+
       - name: Terraform Destroy
-        if: always()          # always clean up even if tests fail
+        if: always()
         continue-on-error: true
         working-directory: terraform/environments/dev
         run: terraform destroy -auto-approve
@@ -184,9 +143,8 @@ jobs:
         if: always()
         run: docker stop localstack-main || true
 
-  # ── 2. AUTO BUG ISSUE ON INTEGRATION FAILURE ───────────────────
   open-bug-on-failure:
-    name: "🐛 Auto Bug Report (Integration)"
+    name: "🐛 Auto Bug Report"
     runs-on: ubuntu-latest
     needs: [integration-tests]
     if: failure()
@@ -196,35 +154,20 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            // Find the PR that was just merged into dev
             const mergedPRs = await github.rest.pulls.list({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: "closed",
-              base: "dev",
-              sort: "updated",
-              direction: "desc",
-              per_page: 1
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: "closed", base: "dev", sort: "updated", direction: "desc", per_page: 1
             });
-
             const lastPR = mergedPRs.data[0];
-            const prLink = lastPR
-              ? `\n- **Merged PR:** #${lastPR.number} — ${lastPR.title}`
-              : "";
-
+            const prLink = lastPR ? `\n- **Merged PR:** #${lastPR.number} — ${lastPR.title}` : "";
             const issue = await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
+              owner: context.repo.owner, repo: context.repo.repo,
               title: `🐛 Integration Failure on dev — ${context.sha.substring(0, 7)}`,
               body: `## Integration Pipeline Failure\n\n` +
-                    `The full LocalStack + Terraform integration tests failed after merging into \`dev\`.\n\n` +
-                    `- **Commit:** ${context.sha.substring(0, 7)}\n` +
-                    `- **Branch:** dev` +
-                    prLink + `\n\n` +
-                    `**Action required:** Investigate and fix before next merge.\n\n` +
-                    `[View workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
+                    `LocalStack + Terraform integration tests failed after merging into \`dev\`.\n\n` +
+                    `- **Commit:** ${context.sha.substring(0, 7)}\n- **Branch:** dev${prLink}\n\n` +
+                    `[View run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
               labels: ["bug", "integration-failure"],
               assignees: [context.actor]
             });
-
             console.log(`Bug issue created: #${issue.data.number}`);

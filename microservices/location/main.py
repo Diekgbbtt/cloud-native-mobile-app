@@ -1,5 +1,8 @@
+import logging
 from fastapi import FastAPI, APIRouter, HTTPException, Query
 from _shared.metrics import LatencyMiddleware, metrics_response
+
+logger = logging.getLogger(__name__)
 
 import geoapify_client
 

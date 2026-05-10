@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
@@ -8,6 +9,8 @@ from fastapi import FastAPI, APIRouter, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 from dynamo import (
     users_table,
     s3,
@@ -46,6 +49,7 @@ class ProfileMediaUploadUrlRequest(BaseModel):
     user_id: str
     file_name: str
     content_type: str = "image/jpeg"
+    file_size_bytes: int = 0
 
 
 class ProfilePatchRequest(BaseModel):
@@ -520,8 +524,17 @@ def public_profile(user_id: str):
         raise HTTPException(status_code=500, detail=f"Failed to fetch profile: {str(e)}")
 
 
+_ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png"}
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
 @router.post("/media/profile-upload-url")
 def profile_upload_url(req: ProfileMediaUploadUrlRequest):
+    if req.content_type not in _ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Only image/jpeg and image/png are supported")
+    if req.file_size_bytes > _MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="File size must not exceed 5 MB")
+
     object_key = f"{req.user_id}/{req.file_name}"
 
     upload_url = s3.generate_presigned_url(

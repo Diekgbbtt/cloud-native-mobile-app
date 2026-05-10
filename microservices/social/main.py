@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -12,6 +13,8 @@ import httpx
 import json
 import traceback
 import os
+
+logger = logging.getLogger(__name__)
 from dynamo import social_graph_table
 
 
