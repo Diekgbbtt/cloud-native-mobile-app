@@ -16,6 +16,7 @@ This document describes the current backend runtime in LocalStack for:
 - Auth model:
 	- Public route: `POST /user/register`
 	- Public route: `POST /user/media/profile-upload-url`
+	- Public route: `GET /user/check-username` (username availability check during onboarding, called before complete-registration)
 	- Cognito protected routes: all other routes (header `Authorization: Bearer <access_token>`)
 - Service runtime: ECS services in LocalStack, one service per domain
 - Data runtime: DynamoDB tables in LocalStack
@@ -108,6 +109,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 |---|---|---|---|---|---|
 | POST | `/user/register` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "username": string, "email": string, "location_lat": number, "location_lon": number, "event_discovery_radius_km": number, "account_type": string, "profile_picture_url": string, "created_at"?: string, "first_name"?: string, "last_name"?: string }` | `http://host.docker.internal:3001/user/register` |
 | POST | `/user/media/profile-upload-url` | None | `Content-Type: application/json` | Body: `{ "user_id": string, "file_name": string, "content_type"?: string }` | `http://host.docker.internal:3001/user/media/profile-upload-url` |
+| GET | `/user/check-username` | None | — | Query: `username` | `http://host.docker.internal:3001/user/check-username` |
 | GET | `/user/profile` | Cognito | `Authorization: Bearer <token>` | Query: `user_id` | `http://host.docker.internal:3001/user/profile` |
 | POST | `/user/complete-registration` | Cognito | `Authorization: Bearer <token>`, `Content-Type: application/json` | Body: TBD by user service | `http://host.docker.internal:3001/user/complete-registration` |
 | GET | `/user/search` | Cognito | `Authorization: Bearer <token>` | Query: any user profile attributes (`user_id`, `username`, `email`, `account_type`, etc.); optional `limit` | `http://host.docker.internal:3001/user/search` |
@@ -149,6 +151,7 @@ All paths below are relative to `http://localhost:4566/rest`.
 - Auth enforcement:
 - `POST /user/register`: `NONE`
 - `POST /user/media/profile-upload-url`: `NONE`
+- `GET /user/check-username`: `NONE` (called during the complete-profile onboarding screen before the user is registered)
 - `POST /auth/google`: `NONE` (Lambda AWS_PROXY, defined in dev environment)
 - `POST /user/complete-registration`: `COGNITO_USER_POOLS` (user already holds tokens from the Lambda step)
 - all others: `COGNITO_USER_POOLS` via header `Authorization`
@@ -412,7 +415,7 @@ cd terraform/modules/apigateway
 terraform test
 ```
 
-**Covered assertions**: REST API named `mvp-api`, stage defaults to `api`, Cognito authorizer type `COGNITO_USER_POOLS` with `Authorization` identity source, public routes (`user/register/POST` and `user/media_profile_upload_url/POST`) have `authorization=NONE` and no authorizer_id, all other routes use `COGNITO_USER_POOLS`, all integrations are `HTTP_PROXY`, integration URIs per service target the correct `host.docker.internal` port, all 6 outputs declared.
+**Covered assertions**: REST API named `mvp-api`, stage defaults to `api`, Cognito authorizer type `COGNITO_USER_POOLS` with `Authorization` identity source, public routes (`user/register/POST`, `user/media_profile_upload_url/POST`, and `user/check_username/GET`) have `authorization=NONE` and no authorizer_id, all other routes use `COGNITO_USER_POOLS`, all integrations are `HTTP_PROXY`, integration URIs per service target the correct `host.docker.internal` port, all 6 outputs declared.
 
 ### Integration tests — `POST /user/complete-registration`
 

@@ -127,6 +127,11 @@ Seed data files live in `environments/dev/seed/data/`. Each file contains newlin
 1. Edit or add a `.json` file under `seed/data/`.
 2. Register the table in `seed/seed.sh` by calling `seed_table <TableName> /seed/data/<file>.json`.
 
+Current dev fixtures intentionally include heterogeneous penetration-test coverage:
+- `users.json`: mixed `account_type` (`USER`, `INFLUENCER`, `BUSINESS`), mixed `visibility` (`public`, `private`), and mixed locations inside/outside Zurich.
+- `friendships.json`: mixed relationship density and status (`FRIENDS`, `CLOSE_FRIENDS`) so users can have none/friend/close-friend graphs.
+- `events.json`: mixed personal (`INNER_CIRCLE`, `FRIEND_CIRCLE`) and global (`GLOBAL_BUBBLE`) events, with both metadata and participant rows (`SK = PARTICIPANT#<user_id>`).
+
 The seeding runs automatically on every `terraform apply` — the `null_resource.seed_database` trigger uses `timestamp()`, which always produces a new value, so the seed provisioner is invoked unconditionally on each apply.
 
 ---

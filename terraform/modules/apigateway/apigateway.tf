@@ -322,7 +322,9 @@ locals {
 
   # Endpoints that must remain public in dev/test bootstrap flows.
   public_method_keys = toset([
+    "user/register/POST",
     "user/media_profile_upload_url/POST",
+    "user/check_username/GET",
     "user/send_verification_code/POST",
     "user/verify_code/POST",
     "user/send_password_reset/POST",

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import * as Location from 'expo-location';
 import { useAuth } from './AuthContext';
 import { patchUserLocation } from '../utils/locationApi';
@@ -33,7 +33,14 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 
         (async () => {
             const { status } = await Location.requestForegroundPermissionsAsync();
-            if (status !== 'granted' || cancelled) return;
+            if (status !== 'granted') {
+                Alert.alert(
+                    'Location Access Required',
+                    'Bubble uses your location to show nearby events. Please enable location access in Settings to use all features.',
+                );
+                return;
+            }
+            if (cancelled) return;
             const last = await Location.getLastKnownPositionAsync();
             if (last && !cancelled) push(last.coords.latitude, last.coords.longitude);
 
