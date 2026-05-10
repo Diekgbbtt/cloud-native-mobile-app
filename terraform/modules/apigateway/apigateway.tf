@@ -39,6 +39,14 @@ locals {
           path    = "location"
           methods = ["PATCH"]
         }
+        public_key = {
+          path    = "public-key"
+          methods = ["GET", "PUT"]
+        }
+        check_username = {
+          path    = "check-username"
+          methods = ["GET"]
+        }
       }
     }
     feed = {
@@ -181,6 +189,14 @@ locals {
         }
         create_group = {
           path    = "create-group"
+          methods = ["POST"]
+        }
+        group = {
+          path    = "group"
+          methods = ["POST"]
+        }
+        upload_url = {
+          path    = "upload-url"
           methods = ["POST"]
         }
       }

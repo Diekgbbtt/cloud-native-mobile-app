@@ -214,6 +214,7 @@ module "media_storage" {
   user_media_bucket      = "user-media"
   event_media_bucket     = "event-media"
   dailypost_media_bucket = "dailypost-media"
+  chat_media_bucket      = "chat-media"
 }
 
 module "cognito" {
@@ -465,11 +466,14 @@ module "microservice_chat" {
     SERVICE_NAME          = local.microservices.chat.service_name
     SERVICE_PORT          = tostring(local.microservices.chat.port)
     DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    S3_ENDPOINT           = "http://host.docker.internal:4566"
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     USERS_TABLE           = "Users"
     CHAT_TABLE            = "Chat"
+    CHAT_MEDIA_BUCKET     = module.media_storage.chat_media_bucket
+    MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
   }
 }
 
