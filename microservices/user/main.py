@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Attr
 from fastapi import FastAPI, APIRouter, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 from dynamo import (
     users_table,
@@ -703,6 +704,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(LatencyMiddleware, service_name="user")
 
 @router.patch("/location", status_code=204)
 def patch_location(payload: LocationPatchRequest, user_id: str):
@@ -741,3 +743,8 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/metrics")
+def metrics():
+    return metrics_response()

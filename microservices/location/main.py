@@ -1,8 +1,10 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Query
+from _shared.metrics import LatencyMiddleware, metrics_response
 
 import geoapify_client
 
 app = FastAPI()
+app.add_middleware(LatencyMiddleware, service_name="location")
 router = APIRouter(prefix="/location")
 
 
@@ -53,3 +55,13 @@ def footprint(place_id: str = Query(...)):
 
 
 app.include_router(router)
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/metrics")
+def metrics():
+    return metrics_response()

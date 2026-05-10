@@ -4,3 +4,4 @@ boto3==1.37.11
 python-dotenv==1.0.1
 httpx==0.25.2
 pygeohash==3.2.2
+prometheus-client==0.21.1

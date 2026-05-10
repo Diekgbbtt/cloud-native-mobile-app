@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Key, Attr
 from fastapi import FastAPI, APIRouter, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 import httpx
 import json
@@ -547,6 +548,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(LatencyMiddleware, service_name="social")
 
 app.include_router(router)
 
@@ -559,3 +561,8 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True, "service": "social"}
+
+
+@app.get("/metrics")
+def metrics():
+    return metrics_response()

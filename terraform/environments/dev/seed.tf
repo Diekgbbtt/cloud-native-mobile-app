@@ -71,7 +71,35 @@ resource "null_resource" "seed_cognito_test_user" {
         }" >/dev/null
     done
 
-    echo "Successfully seeded 31 users."
+    # Seed e2e test user (ID=999) used by e2e tests
+    awslocal cognito-idp admin-create-user \
+      --region eu-west-3 \
+      --user-pool-id "$POOL_ID" \
+      --username "test.user@example.com" \
+      --user-attributes Name=email,Value="test.user@example.com" Name=email_verified,Value=true \
+      --message-action SUPPRESS >/dev/null 2>&1 || true
+
+    awslocal cognito-idp admin-set-user-password \
+      --region eu-west-3 \
+      --user-pool-id "$POOL_ID" \
+      --username "test.user@example.com" \
+      --password "$PASSWORD" \
+      --permanent >/dev/null
+
+    awslocal dynamodb put-item \
+      --region eu-west-3 \
+      --table-name Users \
+      --item "{
+        \"PK\":{\"S\":\"USER#999\"},
+        \"SK\":{\"S\":\"PROFILE\"},
+        \"username\":{\"S\":\"testuser999\"},
+        \"email\":{\"S\":\"test.user@example.com\"},
+        \"account_type\":{\"S\":\"USER\"},
+        \"visibility\":{\"S\":\"public\"},
+        \"created_at\":{\"S\":\"2026-05-03T00:00:00Z\"}
+      }" >/dev/null
+
+    echo "Successfully seeded 31 users + e2e test user (ID=999)."
   '
 EOT
   }

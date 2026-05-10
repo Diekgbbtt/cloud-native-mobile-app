@@ -7,6 +7,7 @@ from typing import Any, Optional
 from boto3.dynamodb.conditions import Key
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 
 from dynamo import newsletters_table, users_table
@@ -250,6 +251,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(LatencyMiddleware, service_name="newsletter")
 app.include_router(router)
 
 
@@ -261,3 +263,8 @@ def root():
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/metrics")
+def metrics():
+    return metrics_response()

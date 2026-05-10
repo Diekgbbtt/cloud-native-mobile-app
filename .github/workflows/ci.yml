@@ -179,7 +179,7 @@ jobs:
 
     strategy:
       matrix:
-        service: [user, feed, chat, event, newsletter]
+        service: [user, feed, chat, event, newsletter, dailypost, social, location]
 
     steps:
       - name: Checkout code
@@ -202,12 +202,17 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            await github.rest.pulls.requestReviewers({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: context.payload.pull_request.number,
-              reviewers: ["stratidisgeorgios","Diekgbbtt"]
-            });
+            const requestedReviewers = ["stratidisgeorgios", "Diekgbbtt"]
+              .filter((reviewer) => reviewer !== context.payload.pull_request.user.login);
+
+            if (requestedReviewers.length > 0) {
+              await github.rest.pulls.requestReviewers({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.payload.pull_request.number,
+                reviewers: requestedReviewers
+              });
+            }
 
             // Also add a label so it's visible on the board
             await github.rest.issues.addLabels({

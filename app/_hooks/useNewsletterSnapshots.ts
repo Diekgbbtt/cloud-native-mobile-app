@@ -231,4 +231,3 @@ export async function loadNewsletterSnapshot({
   }
 }
 
-export default fetchLatestNewsletterSnapshot;
