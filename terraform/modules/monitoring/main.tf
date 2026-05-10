@@ -1,5 +1,5 @@
 locals {
-  config_dir = "${path.module}/config"
+  config_dir = abspath("${path.module}/config")
   prometheus = "bubble-prometheus"
   grafana    = "bubble-grafana"
   blackbox   = "bubble-blackbox"
