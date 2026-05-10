@@ -176,8 +176,9 @@ jobs:
       # ── Cleanup ───────────────────────────────────────────────
       - name: Terraform Destroy
         if: always()          # always clean up even if tests fail
+        continue-on-error: true
         working-directory: terraform/environments/dev
-        run: terraform destroy -auto-approve || true
+        run: terraform destroy -auto-approve
 
       - name: Stop LocalStack
         if: always()
