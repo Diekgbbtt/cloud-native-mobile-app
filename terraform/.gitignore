@@ -1,7 +1,6 @@
 .terraform/
 .terraform.lock.hcl
-terraform.tfstate
-dev/terraform.tfstate.*.backup
-prod/terraform.tfstate.*.backup
-terraform.tfstate.backup
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfstate.backup
 modules/notification_lambdas/build/
