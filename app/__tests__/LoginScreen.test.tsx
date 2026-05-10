@@ -16,7 +16,7 @@ const mockUseRouter = useRouter as jest.Mock;
 
 describe('LoginScreen', () => {
   const mockSignIn = jest.fn();
-  const mockVerifyAndSignIn = jest.fn();
+  const mockConfirmAndSignIn = jest.fn();
   const mockSignInWithGoogle = jest.fn();
   const mockNavigate = jest.fn();
   const mockReplace = jest.fn();
@@ -25,7 +25,7 @@ describe('LoginScreen', () => {
     jest.clearAllMocks();
     mockUseAuth.mockReturnValue({
       signIn: mockSignIn,
-      verifyAndSignIn: mockVerifyAndSignIn,
+      confirmAndSignIn: mockConfirmAndSignIn,
       signInWithGoogle: mockSignInWithGoogle,
       isLoading: false,
     });
@@ -207,7 +207,7 @@ describe('LoginScreen', () => {
       fireEvent.press(authenticateButton);
 
       await waitFor(() => {
-        expect(screen.getByText('VERIFY & ENTER')).toBeTruthy();
+        expect(screen.getByText('CONFIRM & ENTER')).toBeTruthy();
       });
     });
   });
