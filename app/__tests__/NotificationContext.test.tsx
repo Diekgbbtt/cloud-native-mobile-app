@@ -132,11 +132,8 @@ function buildAuthValue(userOverrides: Record<string, unknown> | null = {}) {
   return {
     user,
     isLoading: false,
-    signIn: jest.fn(),
     signOut: jest.fn(),
-    signUp: jest.fn(),
     signInWithGoogle: jest.fn(),
-    verifyAndSignIn: jest.fn(),
     updateUser: jest.fn(),
   };
 }

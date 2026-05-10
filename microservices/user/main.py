@@ -142,42 +142,6 @@ def _parse_query_value(value: str):
         return value
 
 
-@router.post("/register")
-def register(req: RegisterRequest):
-    """
-    Register a user profile.
-    PK = USER#<user_id>
-    SK = PROFILE
-    """
-    existing = users_table.get_item(
-        Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
-    ).get("Item")
-    if existing:
-        raise HTTPException(status_code=409, detail="User profile already exists")
-
-    created_at = req.created_at or datetime.now(timezone.utc).isoformat()
-
-    item = {
-        "PK": f"USER#{req.user_id}",
-        "SK": "PROFILE",
-        "username": req.username,
-        "email": req.email,
-        "location_lat": Decimal(str(req.location_lat)),
-        "location_lon": Decimal(str(req.location_lon)),
-        "event_discovery_radius_km": req.event_discovery_radius_km,
-        "account_type": req.account_type.value,
-        "profile_picture_url": _normalize_media_url(req.profile_picture_url),
-        "created_at": created_at,
-        "first_name": req.first_name,
-        "last_name": req.last_name,
-        "is_public": bool(req.is_public),
-        "visibility": "public" if bool(req.is_public) else "private",
-    }
-
-    users_table.put_item(Item=item)
-    return item
-
-
 @router.put("/profile")
 def update_profile(req: RegisterRequest):
     """
@@ -212,75 +176,6 @@ def update_profile(req: RegisterRequest):
     users_table.put_item(Item=item)
     print(f"[USER_SVC] ✓ Profile upserted successfully")
     return item
-
-
-@router.post("/ensure-profile")
-def ensure_profile(user_id: str, email: str = "", first_name: str = "", last_name: str = ""):
-    """
-    Ensure a DISABLED profile stub exists for a Cognito user.
-    Called after Cognito signup/login to initialize a profile if one doesn't exist.
-    Returns: { "user_id": str, "is_new_user": bool, "profile": dict }
-    
-    Query parameters:
-    - user_id: The user's Cognito sub (required)
-    - email: User's email (optional)
-    - first_name: User's first name (optional)
-    - last_name: User's last name (optional)
-    """
-    if not user_id:
-        raise HTTPException(status_code=400, detail="user_id query parameter is required")
-    
-    print(f"[USER_SVC] Ensuring profile exists for Cognito user: {user_id}")
-    
-    try:
-        # Check if profile already exists
-        existing = users_table.get_item(
-            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
-        ).get("Item")
-        
-        if existing:
-            is_new_user = existing.get("status") != "ENABLED"
-            print(f"[USER_SVC] Profile already exists, status={existing.get('status')}, is_new_user={is_new_user}")
-            return {
-                "user_id": user_id,
-                "is_new_user": is_new_user,
-                "profile": existing,
-            }
-        
-        # Create DISABLED stub for new Cognito user
-        print(f"[USER_SVC] Creating DISABLED profile stub for new Cognito user")
-        import time
-        item = {
-            "PK": f"USER#{user_id}",
-            "SK": "PROFILE",
-            "username": email.split("@")[0] if email else f"user_{user_id[:8]}",
-            "email": email,
-            "first_name": first_name,
-            "last_name": last_name,
-            "location_lat": Decimal("0"),
-            "location_lon": Decimal("0"),
-            "event_discovery_radius_km": 20,
-            "account_type": "NORMAL",
-            "is_public": True,
-            "visibility": "public",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "auth_provider": "cognito",
-            "status": "DISABLED",
-            "ttl": int(time.time()) + 3600,  # 1 hour TTL for DISABLED stub
-        }
-        
-        users_table.put_item(Item=item)
-        print(f"[USER_SVC] DISABLED profile stub created for user: {user_id}")
-        
-        return {
-            "user_id": user_id,
-            "is_new_user": True,
-            "profile": item,
-        }
-    
-    except Exception as e:
-        print(f"[USER_SVC] Error ensuring profile: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to ensure profile: {str(e)}")
 
 
 @router.post("/complete-registration")

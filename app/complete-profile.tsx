@@ -14,6 +14,7 @@ import {
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 import { useAuth } from '@/app/context/AuthContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 
@@ -184,8 +185,22 @@ export default function CompleteProfileScreen() {
                 throw new Error('User authentication data not available');
             }
 
+            // Request location — hard gate: denial cancels registration
+            const { status } = await Location.requestForegroundPermissionsAsync();
+            if (status !== 'granted') {
+                setIsLoading(false);
+                Alert.alert(
+                    'Location Required',
+                    'Location permission is required to join Bubble.',
+                    [{ text: 'OK', onPress: () => router.replace('/welcome') }]
+                );
+                return;
+            }
+            const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+            const location_lat = loc.coords.latitude;
+            const location_lon = loc.coords.longitude;
+
             // PAYMENT GATE: For BUSINESS and INFLUENCER, require payment first
-            // Do NOT create the profile until after payment succeeds
             if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
                 console.log('[CompleteProfile] User selected paid tier, routing to subscription...');
                 router.push({
@@ -195,16 +210,15 @@ export default function CompleteProfileScreen() {
                         username,
                         account_type: accountType,
                         visibility: visibility.toLowerCase(),
-                        location_lat: null,
-                        location_lon: null,
+                        location_lat,
+                        location_lon,
                         ...(profilePicturePublicUrl ? { profile_picture_url: profilePicturePublicUrl } : {}),
-                        role: accountType,
                     },
                 });
                 return;
             }
 
-            // For NORMAL users: Create profile immediately (no payment required)
+            // NORMAL users: Create profile immediately
             console.log('[CompleteProfile] Creating profile for NORMAL user...');
             const body: Record<string, unknown> = {
                 user_id: user.user_id,
@@ -212,10 +226,10 @@ export default function CompleteProfileScreen() {
                 account_type: accountType,
                 visibility: visibility.toLowerCase(),
                 is_public: visibility === 'PUBLIC',
-                location_lat: null,
-                location_lon: null,
+                location_lat,
+                location_lon,
             };
-            
+
             if (profilePicturePublicUrl) body.profile_picture_url = profilePicturePublicUrl;
 
             await authenticatedFetch('/user/complete-registration', user.token, {

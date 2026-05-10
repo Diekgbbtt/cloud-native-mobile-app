@@ -33,61 +33,11 @@ class TestHealth:
         assert r.json() == {"ok": True}
 
 
-# ── registration ─────────────────────────────────────────
-
-class TestRegister:
-    def test_register_success(self, user_client):
-        r = user_client.post("/user/register", json=_register_payload())
-        assert r.status_code == 200
-        data = r.json()
-        assert data["PK"] == "USER#u1"
-        assert data["SK"] == "PROFILE"
-        assert data["username"] == "alice"
-
-    def test_register_duplicate(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
-        r = user_client.post("/user/register", json=_register_payload())
-        assert r.status_code == 409
-
-    def test_register_normalizes_s3_url(self, user_client):
-        payload = _register_payload(
-            profile_picture_url="s3://user-media/u1/pic.jpg"
-        )
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-        assert "localhost:4566" in r.json()["profile_picture_url"]
-        assert "s3://" not in r.json()["profile_picture_url"]
-
-    def test_register_sets_created_at(self, user_client):
-        r = user_client.post("/user/register", json=_register_payload())
-        assert "created_at" in r.json()
-
-    def test_register_custom_created_at(self, user_client):
-        payload = _register_payload(created_at="2024-01-01T00:00:00Z")
-        r = user_client.post("/user/register", json=payload)
-        assert r.json()["created_at"] == "2024-01-01T00:00:00Z"
-
-    def test_register_response_does_not_include_phone(self, user_client):
-        r = user_client.post("/user/register", json=_register_payload())
-        assert r.status_code == 200
-        assert "phone" not in r.json()
-
-    def test_register_response_does_not_include_is_verified(self, user_client):
-        """The register schema no longer exposes is_verified in responses or stored profiles."""
-        r = user_client.post("/user/register", json=_register_payload(user_id="u15"))
-        assert r.status_code == 200
-        data = r.json()
-        assert "is_verified" not in data
-
-        profile = user_client.get("/user/profile", params={"user_id": "u15"}).json()
-        assert "is_verified" not in profile
-
-
 # ── profile ──────────────────────────────────────────────
 
 class TestProfile:
     def test_get_profile(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
+        user_client.put("/user/profile", json=_register_payload())
         r = user_client.get("/user/profile", params={"user_id": "u1"})
         assert r.status_code == 200
         assert r.json()["username"] == "alice"
@@ -100,7 +50,7 @@ class TestProfile:
         payload = _register_payload(
             profile_picture_url="s3://user-media/u1/pic.jpg"
         )
-        user_client.post("/user/register", json=payload)
+        user_client.put("/user/profile", json=payload)
         r = user_client.get("/user/profile", params={"user_id": "u1"})
         assert "s3://" not in r.json()["profile_picture_url"]
 
@@ -185,7 +135,7 @@ class TestMediaUpload:
 
 class TestSearch:
     def test_search_by_username(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
+        user_client.put("/user/profile", json=_register_payload())
         r = user_client.get("/user/search", params={"q": "alice"})  # ← was "username"
         assert r.status_code == 200
         data = r.json()
@@ -201,12 +151,12 @@ class TestSearch:
         assert r.json()["count"] == 0
 
     def test_search_by_account_type(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
+        user_client.put("/user/profile", json=_register_payload())
         r = user_client.get("/user/search", params={"q": "alice"})  # ← handler has no account_type filter
         assert r.json()["count"] == 1
 
     def test_search_by_user_id(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
+        user_client.put("/user/profile", json=_register_payload())
         r = user_client.get("/user/search", params={"q": "alice"})  # handler searches username/first/last name
         assert r.json()["count"] == 1
 
@@ -286,52 +236,6 @@ class TestSearch:
 #             json={"action": "block", "user_id": "u1", "friend_id": "u2"},
 #         )
 #         assert r.status_code == 400
-
-
-# ── new optional registration fields ─────────────────────
-
-class TestRegisterNewFields:
-    def test_register_with_first_last_name(self, user_client):
-        """first_name and last_name supplied — both must be stored and returned via GET /user/profile."""
-        payload = _register_payload(user_id="u10", first_name="John", last_name="Doe")
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-        assert r.json()["first_name"] == "John"
-        assert r.json()["last_name"] == "Doe"
-
-        profile = user_client.get("/user/profile", params={"user_id": "u10"}).json()
-        assert profile["first_name"] == "John"
-        assert profile["last_name"] == "Doe"
-
-    def test_register_default_first_last_name_empty(self, user_client):
-        """Omitting first_name / last_name must default to empty string in stored profile."""
-        payload = _register_payload(user_id="u11")
-        # ensure the keys are absent from the payload
-        payload.pop("first_name", None)
-        payload.pop("last_name", None)
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-
-        profile = user_client.get("/user/profile", params={"user_id": "u11"}).json()
-        assert profile.get("first_name", None) == ""
-        assert profile.get("last_name", None) == ""
-
-    def test_register_with_all_new_fields(self, user_client):
-        """The optional registration fields must round-trip correctly."""
-        payload = _register_payload(
-            user_id="u14",
-            first_name="Jane",
-            last_name="Smith",
-        )
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-        data = r.json()
-        assert data["first_name"] == "Jane"
-        assert data["last_name"] == "Smith"
-
-        profile = user_client.get("/user/profile", params={"user_id": "u14"}).json()
-        assert profile["first_name"] == "Jane"
-        assert profile["last_name"] == "Smith"
 
 
 # ── complete-registration helpers ────────────────────────
@@ -494,64 +398,6 @@ class TestUserHelpers:
         assert user_main._parse_query_value("FALSE") is False
         assert str(user_main._parse_query_value("12.5")) == "12.5"
         assert user_main._parse_query_value("hello") == "hello"
-
-
-class TestEnsureProfile:
-    def test_creates_disabled_stub_for_new_user(self):
-        user_main = _load_user_main()
-
-        result = user_main.ensure_profile(
-            user_id="new-user",
-            email="new.user@example.com",
-            first_name="New",
-            last_name="User",
-        )
-
-        assert result["is_new_user"] is True
-        assert result["profile"]["status"] == "DISABLED"
-        assert result["profile"]["username"] == "new.user"
-        assert result["profile"]["auth_provider"] == "cognito"
-        assert result["profile"]["ttl"] > 0
-
-    def test_existing_profile_reports_not_new_when_enabled(self):
-        user_main = _load_user_main()
-        _seed_profile("existing-user", status="ENABLED", username="existing")
-
-        result = user_main.ensure_profile(user_id="existing-user")
-
-        assert result["is_new_user"] is False
-        assert result["profile"]["status"] == "ENABLED"
-
-    def test_existing_profile_reports_new_when_disabled(self):
-        user_main = _load_user_main()
-        _seed_profile("disabled-user", status="DISABLED", username="disabled")
-
-        result = user_main.ensure_profile(user_id="disabled-user")
-
-        assert result["is_new_user"] is True
-        assert result["profile"]["status"] == "DISABLED"
-
-    def test_missing_user_id_returns_400(self):
-        user_main = _load_user_main()
-
-        with pytest.raises(user_main.HTTPException) as exc_info:
-            user_main.ensure_profile("")
-
-        assert exc_info.value.status_code == 400
-
-    def test_internal_error_returns_500(self, monkeypatch):
-        user_main = _load_user_main()
-
-        class BrokenUsersTable:
-            def get_item(self, *args, **kwargs):
-                raise RuntimeError("boom")
-
-        monkeypatch.setattr(user_main, "users_table", BrokenUsersTable())
-
-        with pytest.raises(user_main.HTTPException) as exc_info:
-            user_main.ensure_profile("broken")
-
-        assert exc_info.value.status_code == 500
 
 
 class TestUpdateProfile:

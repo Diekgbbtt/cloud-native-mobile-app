@@ -1,33 +1,14 @@
 /**
  * Unit tests for AuthContext.signInWithGoogle — Expo Go context
- * (appOwnership === 'expo', i.e. isExpoGo === true)
  *
- * Covers:
- * 7. Expo Go guard — signInWithGoogle returns { success: false } without calling any
- *    GoogleSignin methods and without calling fetch
- * 8. Expo Go guard — shows 'Not Available' alert
- *
- * Runs in its own file so the module-level `isExpoGo` constant in
- * AuthContext.tsx is evaluated with appOwnership === 'expo' for this entire
- * test file's module registry.
+ * The Expo Go guard has been removed. signInWithGoogle now attempts the Google
+ * flow regardless of appOwnership. These tests verify that behaviour.
  */
 
 import React from 'react';
 import { renderHook, act } from '@testing-library/react-native';
 import { Alert } from 'react-native';
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
-import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { AuthProvider, useAuth } from '../context/AuthContext';
-
-// ---------------------------------------------------------------------------
-// Module mocks — appOwnership set to 'expo' (Expo Go, isExpoGo = true)
-// ---------------------------------------------------------------------------
-
-jest.mock('react-native-get-random-values', () => {});
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -38,28 +19,9 @@ jest.mock('expo-constants', () => ({
 jest.mock('@react-native-google-signin/google-signin', () => ({
   GoogleSignin: {
     configure: jest.fn(),
-    hasPlayServices: jest.fn(),
-    signIn: jest.fn(),
+    hasPlayServices: jest.fn().mockResolvedValue(true),
+    signIn: jest.fn().mockResolvedValue({ data: { idToken: 'mock-token' } }),
   },
-}));
-
-jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
-  CognitoIdentityProviderClient: jest.fn().mockImplementation(() => ({
-    send: jest.fn(),
-  })),
-  InitiateAuthCommand: jest.fn(),
-  SignUpCommand: jest.fn(),
-  AdminConfirmSignUpCommand: jest.fn(),
-}));
-
-// expo-location must be mocked to prevent native module import errors.
-// signInWithGoogle early-returns before any location code runs in Expo Go,
-// so the mock implementations are never actually invoked in these tests.
-jest.mock('expo-location', () => ({
-  hasServicesEnabledAsync: jest.fn(),
-  requestForegroundPermissionsAsync: jest.fn(),
-  getCurrentPositionAsync: jest.fn(),
-  Accuracy: { Balanced: 3 },
 }));
 
 process.env.EXPO_PUBLIC_API_BASE_URL = 'http://test-api.example.com';
@@ -68,67 +30,46 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return <AuthProvider>{children}</AuthProvider>;
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-describe('signInWithGoogle — Expo Go guard (appOwnership: expo)', () => {
-  let mockAlertAlert: jest.SpyInstance;
-
+describe('signInWithGoogle — Expo Go environment (appOwnership: expo)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockAlertAlert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    global.fetch = jest.fn();
+    global.fetch = jest.fn().mockResolvedValue({
+      text: async () => JSON.stringify({
+        user_id: 'u1', email: 'a@b.com', first_name: 'A', last_name: 'B',
+        profile_picture_url: '', IdToken: 'id', AccessToken: 'acc',
+        RefreshToken: 'ref', is_new_user: false,
+      }),
+      ok: true,
+    });
   });
 
-  afterEach(() => {
-    mockAlertAlert.mockRestore();
+  it('calls GoogleSignin.signIn() even when appOwnership is expo', async () => {
+    const { GoogleSignin } = require('@react-native-google-signin/google-signin');
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => { await result.current.signInWithGoogle(); });
+
+    expect(GoogleSignin.signIn).toHaveBeenCalled();
   });
 
-  it('returns { success: false } immediately without calling GoogleSignin.hasPlayServices', async () => {
+  it('returns success when backend responds with valid tokens', async () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
 
     let returnValue: any;
-    await act(async () => {
-      returnValue = await result.current.signInWithGoogle();
-    });
+    await act(async () => { returnValue = await result.current.signInWithGoogle(); });
 
-    expect(returnValue).toEqual({ success: false });
-    expect(GoogleSignin.hasPlayServices).not.toHaveBeenCalled();
+    expect(returnValue.success).toBe(true);
+    expect(returnValue.is_new_user).toBe(false);
   });
 
-  it('returns { success: false } immediately without calling GoogleSignin.signIn', async () => {
+  it('calls fetch with /auth/google endpoint', async () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
 
-    let returnValue: any;
-    await act(async () => {
-      returnValue = await result.current.signInWithGoogle();
-    });
+    await act(async () => { await result.current.signInWithGoogle(); });
 
-    expect(returnValue).toEqual({ success: false });
-    expect(GoogleSignin.signIn).not.toHaveBeenCalled();
-  });
-
-  it('does NOT call fetch when running in Expo Go', async () => {
-    const { result } = renderHook(() => useAuth(), { wrapper });
-
-    await act(async () => {
-      await result.current.signInWithGoogle();
-    });
-
-    expect(global.fetch).not.toHaveBeenCalled();
-  });
-
-  it('shows the Not Available alert informing the user to use a native build', async () => {
-    const { result } = renderHook(() => useAuth(), { wrapper });
-
-    await act(async () => {
-      await result.current.signInWithGoogle();
-    });
-
-    expect(mockAlertAlert).toHaveBeenCalledWith(
-      'Not Available',
-      'Google Sign-In requires a native build. Use email/password to sign in.',
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/google'),
+      expect.any(Object),
     );
   });
 });

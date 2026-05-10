@@ -63,11 +63,9 @@ function RootLayoutNav() {
         if (isLoading || isBooting || !navigationState?.key) return;
 
             const inWelcome = segments[0] === 'welcome';
-            const inLogin = segments[0] === 'login';
-            const inSignup = segments[0] === 'signup';
             const inSubscription = segments[0] === 'subscription';
             const inCompleteProfile = segments[0] === 'complete-profile';
-            const inAuthGroup = inWelcome || inLogin || inSignup || inSubscription;
+            const inAuthGroup = inWelcome || inSubscription;
             const inOnboarding = inAuthGroup || inCompleteProfile;
             const inValidAppScreen = segments[0] === '(tabs)' || [
                 'profile', 'edit-profile', 'create-post', 'create-event',
@@ -85,16 +83,14 @@ function RootLayoutNav() {
                 }
 
                 // ========================================
-                // CASE 2: Authenticated user on LOGIN or SIGNUP screen
-                // TRAP PREVENTION: Never allow authenticated users to stay on login/signup
+                // CASE 2: Authenticated user on WELCOME screen → route to onboarding or feed
                 // ========================================
-                if (user && (inLogin || inSignup)) {
-                    console.warn('[FRONTEND] Routing: ⚠️ TRAP PREVENTION - Authenticated user on auth screen, redirecting');
+                if (user && inWelcome) {
                     if (user.is_new_user) {
-                        console.log('[FRONTEND] Routing: User is new, going to complete-profile');
+                        console.log('[FRONTEND] Routing: New user on welcome, going to complete-profile');
                         router.replace('/complete-profile');
                     } else {
-                        console.log('[FRONTEND] Routing: User is returning, going to feed');
+                        console.log('[FRONTEND] Routing: Returning user on welcome, going to feed');
                         router.replace('/(tabs)');
                     }
                     return;
@@ -150,8 +146,6 @@ function RootLayoutNav() {
             {/* ALWAYS render the Stack so Expo Router mounts it instantly! */}
             <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
                 <Stack.Screen name="welcome" />
-                <Stack.Screen name="login" />
-                <Stack.Screen name="signup" />
                 <Stack.Screen name="complete-profile" />
                 <Stack.Screen name="subscription" />
                 <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

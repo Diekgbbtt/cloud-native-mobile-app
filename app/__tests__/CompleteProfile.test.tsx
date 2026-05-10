@@ -63,15 +63,6 @@ jest.mock('expo-image', () => {
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 
-jest.mock('react-native-get-random-values', () => {});
-
-jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
-  CognitoIdentityProviderClient: jest.fn().mockImplementation(() => ({ send: jest.fn() })),
-  InitiateAuthCommand: jest.fn(),
-  SignUpCommand: jest.fn(),
-  AdminConfirmSignUpCommand: jest.fn(),
-}));
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -186,29 +177,31 @@ describe('CompleteProfileScreen — username validation invalid chars', () => {
   });
 });
 
-describe('CompleteProfileScreen — normal flow ignores denied location', () => {
-  it('still completes NORMAL registration when location is denied', async () => {
+describe('CompleteProfileScreen — location permission denied (hard gate)', () => {
+  it('shows alert and navigates to /welcome when location permission is denied', async () => {
     deniedLocation();
-    (authenticatedFetch as jest.Mock).mockResolvedValue({});
+    jest.spyOn(Alert, 'alert');
 
     const { getByPlaceholderText, getByText } = renderScreen();
     fireEvent.changeText(getByPlaceholderText('Enter your username'), 'alicesmith');
     fireEvent.press(getByText('Continue to Bubble'));
 
     await waitFor(() => {
-      expect(authenticatedFetch).toHaveBeenCalledWith(
-        '/user/complete-registration',
-        'tok',
-        expect.objectContaining({ method: 'POST' }),
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Location Required',
+        'Location permission is required to join Bubble.',
+        expect.any(Array),
       );
     });
-    expect(mockUpdateUser).toHaveBeenCalledWith({
-      is_new_user: false,
-      account_type: 'NORMAL',
-      is_public: true,
-      username: 'alicesmith',
-    });
-    expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)');
+
+    // Trigger the OK callback from the alert
+    const alertCalls = (Alert.alert as jest.Mock).mock.calls;
+    const lastCall = alertCalls[alertCalls.length - 1];
+    const okButton = lastCall[2][0];
+    okButton.onPress();
+
+    expect(mockRouterReplace).toHaveBeenCalledWith('/welcome');
+    expect(authenticatedFetch).not.toHaveBeenCalled();
   });
 });
 
@@ -229,8 +222,8 @@ describe('CompleteProfileScreen — INFLUENCER routes to subscription', () => {
             username: 'alicesmith',
             account_type: 'INFLUENCER',
             visibility: 'public',
-            location_lat: null,
-            location_lon: null,
+            location_lat: 47.3769,
+            location_lon: 8.5417,
           }),
         }),
       );
