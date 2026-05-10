@@ -221,6 +221,14 @@ def aws_mocks():
         # Notifications table (plain PK/SK)
         _create_table(dynamodb, "Notifications")
 
+        # VerificationCodes table — PK: username (email or RESET:{email})
+        dynamodb.create_table(
+            TableName="VerificationCodes",
+            KeySchema=[{"AttributeName": "username", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "username", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+
         # Create S3 buckets
         for bucket in ("user-media", "event-media"):
             s3.create_bucket(

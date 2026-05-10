@@ -66,8 +66,9 @@ function RootLayoutNav() {
             const inLogin = segments[0] === 'login';
             const inSignup = segments[0] === 'signup';
             const inSubscription = segments[0] === 'subscription';
+            const inForgotPassword = segments[0] === 'forgot-password';
             const inCompleteProfile = segments[0] === 'complete-profile';
-            const inAuthGroup = inWelcome || inLogin || inSignup || inSubscription;
+            const inAuthGroup = inWelcome || inLogin || inSignup || inSubscription || inForgotPassword;
             const inOnboarding = inAuthGroup || inCompleteProfile;
             const inValidAppScreen = segments[0] === '(tabs)' || [
                 'profile', 'edit-profile', 'create-post', 'create-event',
@@ -152,6 +153,7 @@ function RootLayoutNav() {
                 <Stack.Screen name="welcome" />
                 <Stack.Screen name="login" />
                 <Stack.Screen name="signup" />
+                <Stack.Screen name="forgot-password" />
                 <Stack.Screen name="complete-profile" />
                 <Stack.Screen name="subscription" />
                 <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

@@ -107,6 +107,16 @@ class VerifyCodeRequest(BaseModel):
     code: str
 
 
+class SendPasswordResetRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
+
 # ---------------------------------------------------------
 # Router
 # ---------------------------------------------------------
@@ -585,34 +595,41 @@ def delete_profile(user_id: str):
     print(f"[USER_SVC] Deleting account for user_id: {user_id}")
     
     try:
-        # Step 1: Delete from DynamoDB
+        # Step 1: Fetch profile first so we have the email (Cognito username) before deletion
+        import os
+        existing = users_table.get_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+        ).get("Item")
+        cognito_username = (existing or {}).get("email") or user_id
+
+        # Step 2: Delete from DynamoDB — frees the username for re-use
         print(f"[USER_SVC] Deleting DynamoDB profile: USER#{user_id}")
         users_table.delete_item(
             Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
         )
         print(f"[USER_SVC] ✓ DynamoDB profile deleted")
-        
-        # Step 2: Delete from Cognito
-        # In production, we would get the Cognito username from the Lambda context or JWT
-        # For now, we'll use user_id as the username
-        import os
+
+        # Step 3: Delete from Cognito using the email as username — frees the email for re-use
         cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID")
-        
+
         if cognito_user_pool_id:
-            try:
-                print(f"[USER_SVC] Deleting Cognito user: {user_id}")
-                cognito_client.admin_delete_user(
-                    UserPoolId=cognito_user_pool_id,
-                    Username=user_id
-                )
-                print(f"[USER_SVC] ✓ Cognito user deleted")
-            except ClientError as ce:
-                # If user is not found in Cognito, that's OK (already deleted or never existed)
-                if ce.response["Error"]["Code"] == "UserNotFoundException":
-                    print(f"[USER_SVC] User not found in Cognito (already deleted or never existed)")
-                else:
+            for username_attempt in [cognito_username, user_id]:
+                try:
+                    print(f"[USER_SVC] Deleting Cognito user: {username_attempt}")
+                    cognito_client.admin_delete_user(
+                        UserPoolId=cognito_user_pool_id,
+                        Username=username_attempt,
+                    )
+                    print(f"[USER_SVC] ✓ Cognito user deleted")
+                    break
+                except ClientError as ce:
+                    code = ce.response["Error"]["Code"]
+                    if code == "UserNotFoundException":
+                        if username_attempt == user_id:
+                            print(f"[USER_SVC] User not found in Cognito — already deleted or never existed")
+                        continue
                     print(f"[USER_SVC] Cognito deletion warning: {ce}")
-                    # Don't fail the deletion just because Cognito failed
+                    break
         
         return {
             "message": "Account deleted successfully",
@@ -810,6 +827,124 @@ def verify_code(req: VerifyCodeRequest):
     verification_codes_table.delete_item(Key={"username": req.username})
 
     print(f"[USER_SVC] Account verified for user {req.username}")
+    return {"success": True}
+
+
+@router.post("/send-password-reset")
+def send_password_reset(req: SendPasswordResetRequest):
+    import os, time, random, smtplib
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+
+    cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+
+    # Resolve the Cognito username for the given email
+    cognito_username = None
+    try:
+        # When email is used as Cognito username this resolves directly
+        user_resp = cognito_client.admin_get_user(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.email,
+        )
+        cognito_username = user_resp["Username"]
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "UserNotFoundException":
+            # Fall back to searching by email attribute
+            try:
+                list_resp = cognito_client.list_users(
+                    UserPoolId=cognito_user_pool_id,
+                    Filter=f'email = "{req.email}"',
+                    Limit=1,
+                )
+                users = list_resp.get("Users", [])
+                if users:
+                    cognito_username = users[0]["Username"]
+            except ClientError:
+                pass
+        else:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    if not cognito_username:
+        raise HTTPException(status_code=404, detail="No account found with that email address.")
+
+    code = str(random.randint(100000, 999999))
+    expires_at = int(time.time()) + 600  # 10-minute TTL
+    reset_key = f"RESET:{req.email}"
+
+    verification_codes_table.put_item(Item={
+        "username": reset_key,
+        "code": code,
+        "cognito_username": cognito_username,
+        "expires_at": expires_at,
+    })
+
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "")
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = smtp_user
+        msg["To"] = req.email
+        msg["Subject"] = "Reset Your Bubble Password"
+        msg.attach(MIMEText(
+            f"Your Bubble password reset code is: {code}\n\n"
+            "This code expires in 10 minutes.\n\n"
+            "If you did not request a password reset, please ignore this email.",
+            "plain",
+        ))
+        with smtplib.SMTP(smtp_host, smtp_port) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+    except Exception as e:
+        print(f"[USER_SVC] Failed to send reset email to {req.email}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to send reset email")
+
+    print(f"[USER_SVC] Password reset code sent to {req.email}")
+    return {"success": True}
+
+
+@router.post("/reset-password")
+def reset_password(req: ResetPasswordRequest):
+    import os, time
+
+    cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+    reset_key = f"RESET:{req.email}"
+
+    try:
+        item = verification_codes_table.get_item(
+            Key={"username": reset_key}
+        ).get("Item")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if not item:
+        raise HTTPException(status_code=400, detail="No reset code found. Request a new one.")
+
+    if int(time.time()) > int(item.get("expires_at", 0)):
+        verification_codes_table.delete_item(Key={"username": reset_key})
+        raise HTTPException(status_code=400, detail="Reset code expired. Request a new one.")
+
+    if item.get("code") != req.code:
+        raise HTTPException(status_code=400, detail="Invalid reset code.")
+
+    cognito_username = item.get("cognito_username", req.email)
+
+    try:
+        cognito_client.admin_set_user_password(
+            UserPoolId=cognito_user_pool_id,
+            Username=cognito_username,
+            Password=req.new_password,
+            Permanent=True,
+        )
+    except ClientError as e:
+        raise HTTPException(status_code=500, detail=f"Failed to reset password: {str(e)}")
+
+    verification_codes_table.delete_item(Key={"username": reset_key})
+
+    print(f"[USER_SVC] Password reset successful for {req.email}")
     return {"success": True}
 
 

@@ -787,21 +787,22 @@ class TestPatchProfile:
 class TestDeleteProfile:
     def test_deletes_profile_and_cognito_user(self, monkeypatch):
         user_main = _load_user_main()
-        _seed_profile("u-delete")
+        _seed_profile("u-delete", email="alice@example.com")
 
-        called = {}
+        calls = []
 
         class FakeCognito:
             def admin_delete_user(self, **kwargs):
-                called.update(kwargs)
+                calls.append(kwargs)
 
         monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
         monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
 
         result = user_main.delete_profile("u-delete")
         assert result["user_id"] == "u-delete"
-        assert called["UserPoolId"] == "pool-1"
-        assert called["Username"] == "u-delete"
+        # The first attempt uses the email from the profile (now the Cognito username)
+        assert calls[0]["UserPoolId"] == "pool-1"
+        assert calls[0]["Username"] == "alice@example.com"
 
         import boto3
 
@@ -809,6 +810,27 @@ class TestDeleteProfile:
             Key={"PK": "USER#u-delete", "SK": "PROFILE"}
         ).get("Item")
         assert item is None
+
+    def test_deletes_falls_back_to_user_id_when_email_missing(self, monkeypatch):
+        user_main = _load_user_main()
+        # Seed profile without email so fallback to user_id is triggered
+        _seed_profile("u-delete-noemail", email="")
+
+        calls = []
+
+        from botocore.exceptions import ClientError
+
+        class FakeCognito:
+            def admin_delete_user(self, **kwargs):
+                # First call (with user_id since email is empty) succeeds
+                calls.append(kwargs)
+
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
+
+        result = user_main.delete_profile("u-delete-noemail")
+        assert result["user_id"] == "u-delete-noemail"
+        assert calls[0]["Username"] == "u-delete-noemail"
 
     def test_ignores_user_not_found_cognito_error(self, monkeypatch):
         user_main = _load_user_main()

@@ -24,7 +24,7 @@ export default function LoginScreen() {
     const { signIn, confirmAndSignIn, signInWithGoogle, isLoading } = useAuth();
     const router = useRouter();
 
-    const [username, setUsername] = useState('');
+    const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
 
     // UI State
@@ -34,14 +34,14 @@ export default function LoginScreen() {
     const [verificationCode, setVerificationCode] = useState('');
 
     const handleSignIn = async () => {
-        if (!username.trim() || !password.trim()) {
+        if (!email.trim() || !password.trim()) {
             Alert.alert('Error', 'Please enter both an email and password.');
             setErrorMessage("CREDENTIALS MISSING. INPUT REQUIRED.");
             return;
         }
 
         setErrorMessage('');
-        const result = await signIn(username, password);
+        const result = await signIn(email, password);
 
         if (result?.needsVerification) {
             setNeedsVerification(true);
@@ -62,7 +62,7 @@ export default function LoginScreen() {
             return;
         }
         setErrorMessage('');
-        const result = await confirmAndSignIn(username, password, verificationCode.trim());
+        const result = await confirmAndSignIn(email, password, verificationCode.trim());
         if (!result?.success) {
             setErrorMessage("INVALID CODE. CHECK YOUR EMAIL AND TRY AGAIN.");
         } else if (result.is_new_user) {
@@ -158,15 +158,16 @@ export default function LoginScreen() {
                 {/* SOLID INPUT BLOCKS */}
                 <View style={styles.formSection}>
                     <View style={styles.fieldGroup}>
-                        <Text style={styles.fieldLabel}>USERNAME</Text>
+                        <Text style={styles.fieldLabel}>EMAIL</Text>
                         <TextInput
                             style={styles.input}
-                            placeholder="Username"
+                            placeholder="user@example.com"
                             placeholderTextColor={COLORS.greyText}
                             autoCapitalize="none"
-                            value={username}
+                            keyboardType="email-address"
+                            value={email}
                             onChangeText={(text) => {
-                                setUsername(text);
+                                setEmail(text);
                                 setErrorMessage('');
                             }}
                         />
@@ -205,8 +206,8 @@ export default function LoginScreen() {
                 {/* HEAVY CTA BUTTON */}
                 <TouchableOpacity
                     onPress={handleSignIn}
-                    style={[styles.button, (!username || !password) ? styles.buttonDisabled : null]}
-                    disabled={isLoading || !username || !password}
+                    style={[styles.button, (!email || !password) ? styles.buttonDisabled : null]}
+                    disabled={isLoading || !email || !password}
                 >
                     {isLoading ? (
                         <ActivityIndicator color={COLORS.background} size="small" />
@@ -239,7 +240,7 @@ export default function LoginScreen() {
 
                 {/* LEFT-ALIGNED LINKS */}
                 <View style={styles.linksContainer}>
-                    <TouchableOpacity>
+                    <TouchableOpacity onPress={() => router.push('/forgot-password')}>
                         <Text style={styles.linkText}>FORGET PASSWORD?</Text>
                     </TouchableOpacity>
                     <View style={styles.linkDivider} />

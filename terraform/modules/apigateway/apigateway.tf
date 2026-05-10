@@ -47,6 +47,18 @@ locals {
           path    = "verify-code"
           methods = ["POST"]
         }
+        check_username = {
+          path    = "check-username"
+          methods = ["GET"]
+        }
+        send_password_reset = {
+          path    = "send-password-reset"
+          methods = ["POST"]
+        }
+        reset_password = {
+          path    = "reset-password"
+          methods = ["POST"]
+        }
       }
     }
     feed = {
@@ -304,7 +316,9 @@ locals {
     "user/register/POST",
     "user/media_profile_upload_url/POST",
     "user/send_verification_code/POST",
-    "user/verify_code/POST"
+    "user/verify_code/POST",
+    "user/send_password_reset/POST",
+    "user/reset_password/POST"
   ])
 
   integration_base_urls = merge(
