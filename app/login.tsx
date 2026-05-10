@@ -21,7 +21,7 @@ const COLORS = {
 
 export default function LoginScreen() {
     const isNativeBuild = Constants.appOwnership !== 'expo';
-    const { signIn, verifyAndSignIn, signInWithGoogle, isLoading } = useAuth();
+    const { signIn, confirmAndSignIn, signInWithGoogle, isLoading } = useAuth();
     const router = useRouter();
 
     const [username, setUsername] = useState('');
@@ -31,6 +31,7 @@ export default function LoginScreen() {
     const [showPassword, setShowPassword] = useState(false);
     const [errorMessage, setErrorMessage] = useState('');
     const [needsVerification, setNeedsVerification] = useState(false);
+    const [verificationCode, setVerificationCode] = useState('');
 
     const handleSignIn = async () => {
         if (!username.trim() || !password.trim()) {
@@ -43,41 +44,38 @@ export default function LoginScreen() {
         const result = await signIn(username, password);
 
         if (result?.needsVerification) {
-            console.log('[Login] User account not verified, showing verification UI');
             setNeedsVerification(true);
         } else if (result?.success === false) {
-            console.error('[Login] Authentication failed');
             setErrorMessage("ACCESS DENIED. INCORRECT CREDENTIALS.");
         } else if (result?.success === true) {
-            // ✅ AUTHENTICATION SUCCESSFUL - Route based on is_new_user flag
-            console.log('[Login] ✓ Authentication successful, user is_new_user:', result.is_new_user);
             if (result.is_new_user) {
-                console.log('[Login] New user detected, routing to complete-profile');
                 router.replace('/complete-profile');
             } else {
-                console.log('[Login] Returning user detected, routing to feed');
                 router.replace('/(tabs)');
             }
         }
     };
 
     const handleVerify = async () => {
-        if (!username.trim() || !password.trim()) {
-            Alert.alert('Error', 'Please enter both an email and password.');
-            setErrorMessage("CREDENTIALS MISSING. INPUT REQUIRED.");
+        if (!verificationCode.trim()) {
+            setErrorMessage("ENTER THE CODE FROM YOUR EMAIL.");
             return;
         }
-
         setErrorMessage('');
-        const success = await verifyAndSignIn(username, password);
-        if (!success) {
-            console.error('[Login] Verification failed');
-            setErrorMessage("VERIFICATION FAILED. CHECK CONNECTION.");
+        const result = await confirmAndSignIn(username, password, verificationCode.trim());
+        if (!result?.success) {
+            setErrorMessage("INVALID CODE. CHECK YOUR EMAIL AND TRY AGAIN.");
+        } else if (result.is_new_user) {
+            router.replace('/complete-profile');
         } else {
-            // ✅ VERIFICATION & SIGN-IN SUCCESSFUL - Route to appropriate screen
-            console.log('[Login] ✓ Verification successful');
             router.replace('/(tabs)');
         }
+    };
+
+    const handleCancelVerification = () => {
+        setNeedsVerification(false);
+        setVerificationCode('');
+        setErrorMessage('');
     };
 
     // ==========================================
@@ -85,18 +83,34 @@ export default function LoginScreen() {
     // ==========================================
     if (needsVerification) {
         return (
-            <View style={styles.container}>
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.container}>
                 <View style={styles.verifyContainer}>
                     <View style={styles.iconBox}>
                         <Ionicons name="mail" size={40} color={COLORS.purple} />
                     </View>
                     <Text style={styles.title}>VERIFY /</Text>
                     <Text style={styles.titleHighlight}>ACCOUNT</Text>
-                    
+
                     <Text style={styles.subtitle}>
-                        STATUS: UNCONFIRMED.{"\n"}
-                        ACTION: VERIFY IDENTITY FOR [{username.toUpperCase()}] TO ENTER BUBBLE.
+                        A VERIFICATION CODE HAS BEEN SENT TO YOUR REGISTERED EMAIL ADDRESS.{"\n"}
+                        ENTER IT BELOW TO CONFIRM YOUR IDENTITY.
                     </Text>
+
+                    <View style={[styles.fieldGroup, { width: '100%', marginTop: 30 }]}>
+                        <Text style={styles.fieldLabel}>VERIFICATION CODE</Text>
+                        <TextInput
+                            style={styles.input}
+                            placeholder="000000"
+                            placeholderTextColor={COLORS.greyText}
+                            keyboardType="number-pad"
+                            maxLength={6}
+                            value={verificationCode}
+                            onChangeText={(text) => {
+                                setVerificationCode(text);
+                                setErrorMessage('');
+                            }}
+                        />
+                    </View>
 
                     {errorMessage ? (
                         <View style={styles.errorBox}>
@@ -106,14 +120,24 @@ export default function LoginScreen() {
                     ) : null}
 
                     <TouchableOpacity
-                        style={[styles.button, { marginTop: 40, width: '100%' }]}
+                        style={[styles.button, { width: '100%' }, (!verificationCode.trim() || isLoading) ? styles.buttonDisabled : null]}
                         onPress={handleVerify}
+                        disabled={isLoading || !verificationCode.trim()}
+                    >
+                        {isLoading
+                            ? <ActivityIndicator color={COLORS.background} />
+                            : <Text style={styles.buttonText}>CONFIRM & ENTER</Text>}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={styles.cancelButton}
+                        onPress={handleCancelVerification}
                         disabled={isLoading}
                     >
-                        {isLoading ? <ActivityIndicator color={COLORS.background} /> : <Text style={styles.buttonText}>VERIFY & ENTER</Text>}
+                        <Text style={styles.cancelButtonText}>CANCEL</Text>
                     </TouchableOpacity>
                 </View>
-            </View>
+            </KeyboardAvoidingView>
         );
     }
 
@@ -443,5 +467,20 @@ const styles = StyleSheet.create({
     },
     linkDivider: {
         display: 'none'
-    }
+    },
+
+    cancelButton: {
+        width: '100%',
+        paddingVertical: 18,
+        borderRadius: 30,
+        alignItems: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    cancelButtonText: {
+        color: COLORS.lightText,
+        fontSize: 15,
+        fontWeight: '900',
+        letterSpacing: 2,
+    },
 });

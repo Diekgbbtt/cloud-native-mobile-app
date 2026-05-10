@@ -20,6 +20,12 @@ resource "aws_cognito_user_pool" "users_pool" {
     email_sending_account = "COGNITO_DEFAULT"
   }
 
+  verification_message_template {
+    default_email_option = "CONFIRM_WITH_CODE"
+    email_subject        = "Confirm Your Account for Bubble"
+    email_message        = "Welcome to Bubble! Your verification code is {####}. If you didn't sign up for a Bubble account, please ignore this email."
+  }
+
   # Enable MFA (optional but recommended)
   mfa_configuration = "OPTIONAL"
 
@@ -108,8 +114,8 @@ resource "aws_cognito_identity_provider" "google" {
   provider_type = "Google"
 
   provider_details = {
-    client_id        = "***REDACTED***" # Replace with actual Google client ID
-    client_secret    = "***REDACTED***"                                       # Replace with actual Google client secret
+    client_id        = "***REDACTED***"
+    client_secret    = var.google_client_secret
     authorize_scopes = "openid email profile"
   }
 

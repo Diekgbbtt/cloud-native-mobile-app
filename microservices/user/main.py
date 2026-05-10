@@ -13,6 +13,7 @@ from pydantic import BaseModel
 logger = logging.getLogger(__name__)
 from dynamo import (
     users_table,
+    verification_codes_table,
     s3,
     cognito_client,
     user_media_bucket,
@@ -95,6 +96,15 @@ class LocationPatchRequest(BaseModel):
     lat: float
     lon: float
     captured_at: str
+
+
+class SendVerificationCodeRequest(BaseModel):
+    username: str
+
+
+class VerifyCodeRequest(BaseModel):
+    username: str
+    code: str
 
 
 # ---------------------------------------------------------
@@ -701,6 +711,106 @@ def search_users(q: str = "", limit: int = 50):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
 
+
+
+@router.post("/send-verification-code")
+def send_verification_code(req: SendVerificationCodeRequest):
+    import os, time, random, smtplib
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+
+    cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+
+    try:
+        user_resp = cognito_client.admin_get_user(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.username,
+        )
+        email = next(
+            (a["Value"] for a in user_resp.get("UserAttributes", []) if a["Name"] == "email"),
+            None,
+        )
+        if not email:
+            raise HTTPException(status_code=404, detail="User email not found in Cognito")
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "UserNotFoundException":
+            raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=500, detail=str(e))
+
+    code = str(random.randint(100000, 999999))
+    expires_at = int(time.time()) + 600  # 10-minute TTL
+
+    verification_codes_table.put_item(Item={
+        "username": req.username,
+        "code": code,
+        "expires_at": expires_at,
+    })
+
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "")
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = smtp_user
+        msg["To"] = email
+        msg["Subject"] = "Confirm Your Account for Bubble"
+        msg.attach(MIMEText(
+            f"Your Bubble verification code is: {code}\n\n"
+            "This code expires in 10 minutes.\n\n"
+            "If you did not create a Bubble account, please ignore this email.",
+            "plain",
+        ))
+        with smtplib.SMTP(smtp_host, smtp_port) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+    except Exception as e:
+        print(f"[USER_SVC] Failed to send verification email to {email}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to send verification email")
+
+    print(f"[USER_SVC] Verification code sent to {email} for user {req.username}")
+    return {"success": True}
+
+
+@router.post("/verify-code")
+def verify_code(req: VerifyCodeRequest):
+    import os, time
+
+    cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+
+    try:
+        item = verification_codes_table.get_item(
+            Key={"username": req.username}
+        ).get("Item")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if not item:
+        raise HTTPException(status_code=400, detail="No verification code found. Request a new one.")
+
+    if int(time.time()) > int(item.get("expires_at", 0)):
+        verification_codes_table.delete_item(Key={"username": req.username})
+        raise HTTPException(status_code=400, detail="Verification code expired. Request a new one.")
+
+    if item.get("code") != req.code:
+        raise HTTPException(status_code=400, detail="Invalid verification code.")
+
+    try:
+        cognito_client.admin_confirm_sign_up(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.username,
+        )
+    except ClientError as e:
+        # NotAuthorizedException fires when the user is already confirmed — safe to ignore
+        if e.response["Error"]["Code"] != "NotAuthorizedException":
+            raise HTTPException(status_code=500, detail=f"Cognito confirmation failed: {str(e)}")
+
+    verification_codes_table.delete_item(Key={"username": req.username})
+
+    print(f"[USER_SVC] Account verified for user {req.username}")
+    return {"success": True}
 
 
 # ---------------------------------------------------------

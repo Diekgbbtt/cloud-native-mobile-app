@@ -18,6 +18,7 @@ resource "null_resource" "monitoring_stack" {
   }
 
   provisioner "local-exec" {
+    interpreter = ["bash", "-c"]
     command = <<-EOT
       set -e
 
@@ -61,30 +62,37 @@ resource "null_resource" "monitoring_stack" {
         prom/blackbox-exporter:latest \
         --config.file=/etc/blackbox_exporter/config.yml
 
-      # cAdvisor (whitebox container CPU + RAM)
-      docker run -d \
-        --name ${local.cadvisor} \
-        -p ${var.cadvisor_port}:8080 \
-        --volume /:/rootfs:ro \
-        --volume /var/run:/var/run:ro \
-        --volume /sys:/sys:ro \
-        --volume /var/lib/docker/:/var/lib/docker:ro \
-        --volume /dev/disk/:/dev/disk:ro \
-        --privileged \
-        --device /dev/kmsg \
-        gcr.io/cadvisor/cadvisor:latest
+      # cAdvisor requires direct Linux kernel access — only runs on Linux.
+      # Docker Desktop on Windows and macOS blocks the required kernel mounts,
+      # so it is skipped there automatically.
+      if [ "$(uname -s)" = "Linux" ]; then
+        docker run -d \
+          --name ${local.cadvisor} \
+          -p ${var.cadvisor_port}:8080 \
+          --volume /:/rootfs:ro \
+          --volume /var/run:/var/run:ro \
+          --volume /sys:/sys:ro \
+          --volume /var/lib/docker/:/var/lib/docker:ro \
+          --volume /dev/disk/:/dev/disk:ro \
+          --privileged \
+          --device /dev/kmsg \
+          gcr.io/cadvisor/cadvisor:latest
+        echo "  cAdvisor   : http://localhost:${var.cadvisor_port}"
+      else
+        echo "  cAdvisor   : SKIPPED (requires Linux — detected $(uname -s))"
+      fi
 
       echo "Monitoring stack started:"
       echo "  Prometheus : http://localhost:${var.prometheus_port}"
       echo "  Grafana    : http://localhost:${var.grafana_port}  (admin/admin)"
       echo "  Blackbox   : http://localhost:${var.blackbox_port}"
-      echo "  cAdvisor   : http://localhost:${var.cadvisor_port}"
     EOT
   }
 
   # Destroy-time provisioners cannot reference locals — use literal names
   provisioner "local-exec" {
-    when    = destroy
+    when        = destroy
+    interpreter = ["bash", "-c"]
     command = <<-EOT
       docker stop bubble-prometheus bubble-grafana bubble-blackbox bubble-cadvisor 2>/dev/null || true
       docker rm   bubble-prometheus bubble-grafana bubble-blackbox bubble-cadvisor 2>/dev/null || true

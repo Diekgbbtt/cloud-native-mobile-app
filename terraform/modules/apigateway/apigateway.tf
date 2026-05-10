@@ -39,6 +39,14 @@ locals {
           path    = "location"
           methods = ["PATCH"]
         }
+        send_verification_code = {
+          path    = "send-verification-code"
+          methods = ["POST"]
+        }
+        verify_code = {
+          path    = "verify-code"
+          methods = ["POST"]
+        }
       }
     }
     feed = {
@@ -294,7 +302,9 @@ locals {
   # Endpoints that must remain public in dev/test bootstrap flows.
   public_method_keys = toset([
     "user/register/POST",
-    "user/media_profile_upload_url/POST"
+    "user/media_profile_upload_url/POST",
+    "user/send_verification_code/POST",
+    "user/verify_code/POST"
   ])
 
   integration_base_urls = merge(

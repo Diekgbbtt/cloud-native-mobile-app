@@ -5,7 +5,6 @@ import {
     CognitoIdentityProviderClient,
     InitiateAuthCommand,
     SignUpCommand,
-    AdminConfirmSignUpCommand
 } from "@aws-sdk/client-cognito-identity-provider";
 import Constants from 'expo-constants';
 import * as Location from 'expo-location';
@@ -25,7 +24,6 @@ function decodeJwtPayload(token: string): Record<string, any> {
 }
 
 const CLIENT_ID = process.env.EXPO_PUBLIC_COGNITO_CLIENT_ID;
-const USER_POOL_ID = process.env.EXPO_PUBLIC_COGNITO_USER_POOL_ID;
 
 // Android emulator cannot reach the host machine via 'localhost' — must use 10.0.2.2.
 // iOS simulator shares the host network so 'localhost' works as-is.
@@ -58,7 +56,7 @@ export const AuthContext = createContext<any>({
     isLoading: false,
     signIn: async () => ({ success: false }),
     signUp: async () => false,
-    verifyAndSignIn: async () => false,
+    confirmAndSignIn: async () => ({ success: false }),
     signInWithGoogle: async () => ({ success: false }),
     signOut: () => {},
     updateUser: () => {},
@@ -117,10 +115,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 token,
                 is_new_user,
             });
-            return { success: true };
+            return { success: true, is_new_user };
 
         } catch (error: any) {
-            // Expected: unconfirmed user — handled silently, UI shows verification screen
+            // Expected: unconfirmed user — send code via backend then show verification screen
             if (
                 error.name === "UserNotConfirmedException" ||
                 (error.name === "NotAuthorizedException" && (
@@ -128,6 +126,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     error.message?.includes("Invalid status")
                 ))
             ) {
+                try {
+                    await fetch(`${getApiBaseUrl()}/user/send-verification-code`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: usernameOrEmail }),
+                    });
+                } catch (sendError: any) {
+                    console.warn("Could not send verification code:", sendError.message);
+                }
                 return { success: false, needsVerification: true };
             }
 
@@ -160,22 +167,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     };
 
-    const verifyAndSignIn = async (usernameOrEmail: string, password: string) => {
+    const confirmAndSignIn = async (usernameOrEmail: string, password: string, code: string) => {
         setIsLoading(true);
         try {
-            const confirmCmd = new AdminConfirmSignUpCommand({
-                UserPoolId: USER_POOL_ID,
-                Username: usernameOrEmail,
+            const res = await fetch(`${getApiBaseUrl()}/user/verify-code`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: usernameOrEmail, code }),
             });
-            await cognitoClient.send(confirmCmd);
-
-            // Re-run the sign in now that they are confirmed!
-            await signIn(usernameOrEmail, password);
-            return true;
+            const data = await res.json();
+            if (!res.ok) {
+                Alert.alert("Verification Failed", data.detail || "Invalid code.");
+                return { success: false };
+            }
+            return await signIn(usernameOrEmail, password);
         } catch (error: any) {
-            console.error("Verification failed:", error);
-            Alert.alert("Verification Failed", error.message);
-            return false;
+            console.error("Confirmation failed:", error);
+            Alert.alert("Confirmation Failed", error.message);
+            return { success: false };
         } finally {
             setIsLoading(false);
         }
@@ -229,9 +238,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // FIX: FRONTEND SAFEGUARD LOGIC
             // ==========================================
             const rawText = await response.text();
-            console.log("RAW BACKEND RESPONSE:", rawText);
-            console.log("Response Status:", response.status);
-            console.log("Response Headers:", response.headers);
 
             if (!rawText || rawText.trim() === "") {
                 throw new Error(`Backend returned a completely empty 0-byte response (Status: ${response.status}). The Lambda may not be returning a body.`);
@@ -284,7 +290,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     return (
-        <AuthContext.Provider value={{ user, isLoading, signIn, signUp, verifyAndSignIn, signInWithGoogle, signOut, updateUser }}>
+        <AuthContext.Provider value={{ user, isLoading, signIn, signUp, confirmAndSignIn, signInWithGoogle, signOut, updateUser }}>
             {children}
         </AuthContext.Provider>
     );
