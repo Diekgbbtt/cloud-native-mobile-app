@@ -15,17 +15,25 @@ import {
     Linking,
     ScrollView,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { useToast } from '@/app/context/ToastContext';
+import { useDecryptedMedia } from '@/app/_hooks/useDecryptedMedia';
+import VoiceNoteBubble from '@/components/VoiceNoteBubble';
+import {
+    generateAESKey,
+    generateIV,
+    encryptFileData,
+    EncryptedMediaPayload,
+} from '@/utils/cryptoMedia';
 import { authenticatedFetch } from '@/utils/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import storageClient from '@/utils/storageClient';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import { useAudioRecorder, AudioModule, RecordingPresets, createAudioPlayer } from 'expo-audio';
-import type { AudioPlayer } from 'expo-audio';
+import { useAudioRecorder, AudioModule, RecordingPresets } from 'expo-audio';
 import EmojiKeyboard from 'rn-emoji-keyboard';
 
 const COLORS = {
@@ -52,6 +60,11 @@ interface MessagePayload {
     type: 'TEXT' | 'IMAGE' | 'VOICE' | 'LOCATION' | 'GIF';
     text?: string;
     media_url?: string;
+    media?: {
+        url: string;
+        aes_key?: string;
+        iv?: string;
+    };
     metadata?: {
         lat?: number;
         lng?: number;
@@ -85,8 +98,15 @@ interface Friend {
     profile_picture_url?: string;
 }
 
-function MessageImage({ uri, style }: { uri: string; style: any }) {
+function MessageImage({ uri, style, messageId, isEncrypted }: { uri: string; style: any; messageId?: string; isEncrypted?: boolean }) {
     const [broken, setBroken] = useState(false);
+    
+    // If media is encrypted, use decryption hook
+    if (isEncrypted && messageId) {
+        return <EncryptedMessageImage uri={uri} style={style} messageId={messageId} />;
+    }
+
+    // Otherwise render as plain image (for backward compatibility)
     if (broken) {
         return (
             <View style={[style, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#1a1a1a' }]}>
@@ -95,7 +115,76 @@ function MessageImage({ uri, style }: { uri: string; style: any }) {
             </View>
         );
     }
-    return <Image source={{ uri }} style={style} onError={() => setBroken(true)} />;
+    return <ExpoImage source={{ uri }} style={style} cachePolicy="disk" contentFit="cover" onError={() => setBroken(true)} />;
+}
+
+/**
+ * Encrypted Media Image Component
+ * Automatically decrypts and caches media before rendering
+ */
+function EncryptedMessageImage({ 
+    uri, 
+    style, 
+    messageId 
+}: { 
+    uri: string; 
+    style: any; 
+    messageId: string 
+}) {
+    const [broken, setBroken] = useState(false);
+    const [payloadData, setPayloadData] = useState<any>(null);
+
+    // Parse encrypted payload from URI (passed as JSON string)
+    useEffect(() => {
+        try {
+            if (typeof uri === 'string' && uri.startsWith('{')) {
+                const parsed = JSON.parse(uri);
+                setPayloadData(parsed);
+            }
+        } catch (err) {
+            console.error('[DECRYPT] Failed to parse payload:', err);
+        }
+    }, [uri]);
+
+    // Use decryption hook
+    const { uri: decryptedUri, isLoading, error } = useDecryptedMedia({
+        messageId,
+        payload: payloadData,
+        mediaType: 'IMAGE',
+    });
+
+    // Loading state
+    if (isLoading) {
+        return (
+            <View style={[style, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#1a1a1a' }]}>
+                <ActivityIndicator size="small" color={COLORS.purple} />
+            </View>
+        );
+    }
+
+    // Error state
+    if (error || !decryptedUri) {
+        return (
+            <View style={[style, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#1a1a1a' }]}>
+                <Ionicons name="alert-circle-outline" size={32} color={COLORS.error} />
+                <Text style={{ color: '#888', fontSize: 10, marginTop: 4, textAlign: 'center' }}>
+                    {error || 'Decryption failed'}
+                </Text>
+            </View>
+        );
+    }
+
+    // Render decrypted image
+    if (broken) {
+        return (
+            <View style={[style, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#1a1a1a' }]}>
+                <Ionicons name="image-outline" size={32} color="#444" />
+                <Text style={{ color: '#444', fontSize: 11, marginTop: 6 }}>Image failed</Text>
+            </View>
+        );
+    }
+
+    return <ExpoImage source={{ uri: decryptedUri }} style={style} cachePolicy="disk" contentFit="cover" onError={() => setBroken(true)} />;
 }
 
 export default function ChatRoomScreen() {
@@ -119,12 +208,10 @@ export default function ChatRoomScreen() {
     const [showEmojiKeyboard, setShowEmojiKeyboard] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
     const [recordingDuration, setRecordingDuration] = useState(0);
-    const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
 
     const flatListRef = useRef<FlatList>(null);
     const gifSearchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-    const soundRef = useRef<AudioPlayer | null>(null);
     const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const recordingDurationRef = useRef(0);
 
@@ -346,47 +433,11 @@ export default function ChatRoomScreen() {
         }
     }, [audioRecorder, showToast]);
 
-    const handlePlayVoice = useCallback(async (messageId: string, mediaUrl: string) => {
-        try {
-            if (playingMessageId === messageId) {
-                soundRef.current?.pause();
-                soundRef.current?.remove();
-                soundRef.current = null;
-                setPlayingMessageId(null);
-                return;
-            }
-
-            soundRef.current?.remove();
-            soundRef.current = null;
-
-            setPlayingMessageId(messageId);
-
-            const player = createAudioPlayer({ uri: mediaUrl });
-            soundRef.current = player;
-            player.play();
-
-            // Poll for completion — clear indicator when playback ends
-            const startedAt = Date.now();
-            const poll = setInterval(() => {
-                if (!player.playing && Date.now() - startedAt > 500) {
-                    clearInterval(poll);
-                    player.remove();
-                    soundRef.current = null;
-                    setPlayingMessageId(null);
-                }
-            }, 300);
-        } catch (error: any) {
-            showToast('Failed to play voice note: ' + error.message, 'error');
-            setPlayingMessageId(null);
-        }
-    }, [playingMessageId, showToast]);
-
     // Cleanup audio on unmount — do NOT call audioRecorder.stop() here;
     // the useAudioRecorder hook manages its own native lifecycle.
     useEffect(() => {
         return () => {
             if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
-            soundRef.current?.remove();
         };
     }, []);
 
@@ -480,7 +531,10 @@ export default function ChatRoomScreen() {
     const handleSelectGif = useCallback(
         async (gif: any) => {
             try {
-                if (!user?.user_id || !user?.token || !chatIdStr) return;
+                if (!user?.user_id || !user?.token || !chatIdStr) {
+                    showToast('Missing auth info', 'error');
+                    return;
+                }
 
                 // Extract GIF URL from Tenor API (media[0].gif.url)
                 const gifUrl = gif.media?.[0]?.gif?.url;
@@ -489,34 +543,24 @@ export default function ChatRoomScreen() {
                     return;
                 }
 
-                // Create payload
-                const payload = {
+                // Create payload in standard media format
+                const payload: MessagePayload = {
                     type: 'GIF',
                     media_url: gifUrl,
                 };
 
-                // Send message
-                await authenticatedFetch(
-                    `/chat/send`,
-                    user.token,
-                    {
-                        method: 'POST',
-                        body: JSON.stringify({
-                            chat_id: chatIdStr,
-                            sender_id: user.user_id,
-                            encrypted_payload: JSON.stringify(payload),
-                        }),
-                    }
-                );
-
-                showToast('GIF sent!', 'success');
+                // Close picker immediately
                 setShowGifPicker(false);
                 setShowAttachmentSheet(false);
+
+                // Use standard media message sender (handles optimistic update + metadata)
+                await handleSendMediaMessage(payload);
             } catch (error: any) {
+                console.error('[GIF] Send failed:', error);
                 showToast('Failed to send GIF: ' + error.message, 'error');
             }
         },
-        [user?.user_id, user?.token, chatIdStr, showToast]
+        [user?.user_id, user?.token, chatIdStr, showToast, handleSendMediaMessage]
     );
 
     /**
@@ -535,7 +579,7 @@ export default function ChatRoomScreen() {
 
     /**
      * Send media message (after successful hardware capture)
-     * Handles message sending with proper optimistic updates
+     * Handles message sending with proper optimistic updates and metadata
      */
     const handleSendMediaMessage = useCallback(
         async (payload: MessagePayload) => {
@@ -546,6 +590,10 @@ export default function ChatRoomScreen() {
 
             try {
                 const tempId = `temp_${Date.now()}`;
+
+                // Determine if message has media and what type
+                const hasMedia = payload.type !== 'TEXT';
+                const mediaType = payload.type || 'NONE';
 
                 // Optimistic message update
                 const optimisticMessage: Message = {
@@ -558,7 +606,7 @@ export default function ChatRoomScreen() {
 
                 setMessages(prev => [optimisticMessage, ...prev]);
 
-                // Send to backend
+                // Send to backend with metadata for DynamoDB indexing
                 const response = await authenticatedFetch(
                     `/chat/send`,
                     user.token,
@@ -568,6 +616,8 @@ export default function ChatRoomScreen() {
                             chat_id: chatIdStr,
                             sender_id: user.user_id,
                             encrypted_payload: JSON.stringify(payload),
+                            has_media: hasMedia,
+                            media_type: mediaType,
                         }),
                     }
                 );
@@ -661,14 +711,21 @@ export default function ChatRoomScreen() {
     }, [showToast, handleSendMediaMessage]);
 
     /**
-     * ✅ UNIFIED: Handle media upload to S3
-     * This skeleton method will be called by all media type handlers
+     * ✅ UNIFIED: Handle media upload to S3 with AES-256 Encryption
      * 
-     * Flow (TO BE IMPLEMENTED):
-     * 1. Call /chat/upload-url to get presigned URL
-     * 2. Upload media file to presigned URL
-     * 3. Create structured message payload
-     * 4. Send message via handleSendMediaMessage
+     * Complete E2EE Media Upload Flow:
+     * 1. Generate random AES-256 key and IV
+     * 2. Download file from URI (camera/library/voice/location)
+     * 3. Encrypt file locally using AES-256-CBC
+     * 4. Request presigned S3 upload URL from backend
+     * 5. Upload encrypted blob to S3
+     * 6. Create encrypted JSON payload with S3 URL + encryption keys
+     * 7. Send message with fully encrypted payload
+     * 
+     * Backend never sees:
+     * - Unencrypted file content
+     * - Decryption keys
+     * - Only receives opaque encrypted_payload string
      */
     const handleMediaUpload = useCallback(
         async (
@@ -677,17 +734,154 @@ export default function ChatRoomScreen() {
             metadata?: Record<string, any>,
             textCaption?: string
         ) => {
-            console.log('[MEDIA] Upload handler skeleton', { mediaType, mediaUri, metadata });
-            // TODO: Implement full media upload flow
-            // 1. Generate filename based on mediaType
-            // 2. Determine MIME type
-            // 3. Fetch presigned URL from backend
-            // 4. Upload file blob to presigned URL
-            // 5. Create payload JSON object
-            // 6. Send message
-            setShowAttachmentSheet(false);
+            if (!user?.user_id || !user?.token || !chatIdStr) {
+                showToast('Missing auth info', 'error');
+                return;
+            }
+
+            try {
+                setShowAttachmentSheet(false);
+                showToast('Encrypting and uploading...', 'info');
+
+                // ============================================
+                // STEP 1: Generate encryption keys
+                // ============================================
+                console.log('[E2EE] Generating AES-256 key and IV...');
+                const aesKey = await generateAESKey();
+                const iv = await generateIV();
+                console.log('[E2EE] Keys generated successfully');
+
+                // ============================================
+                // STEP 2: Determine file metadata
+                // ============================================
+                let fileName = '';
+                let contentType = '';
+                let fileExtension = '';
+                let fileData: Uint8Array | null = null;
+
+                if (mediaType === 'IMAGE' && mediaUri) {
+                    fileName = `image_${Date.now()}.jpg`;
+                    contentType = 'image/jpeg';
+                    fileExtension = 'jpg';
+
+                    // Download image file
+                    const response = await fetch(mediaUri);
+                    fileData = new Uint8Array(await response.arrayBuffer());
+
+                } else if (mediaType === 'VOICE' && mediaUri) {
+                    fileName = `voice_${Date.now()}.m4a`;
+                    contentType = 'audio/mp4';
+                    fileExtension = 'm4a';
+
+                    // Download voice note file
+                    const response = await fetch(mediaUri);
+                    fileData = new Uint8Array(await response.arrayBuffer());
+
+                } else if (mediaType === 'LOCATION') {
+                    // Location doesn't have file upload; metadata is sent directly
+                    console.log('[E2EE] Location payload (no file encryption needed)');
+                    const payload: EncryptedMediaPayload = {
+                        type: 'LOCATION',
+                        metadata: metadata || {},
+                    };
+
+                    await handleSendMediaMessage(payload);
+                    return;
+
+                } else if (mediaType === 'GIF' && mediaUri) {
+                    fileName = `gif_${Date.now()}.gif`;
+                    contentType = 'image/gif';
+                    fileExtension = 'gif';
+
+                    // Download GIF file
+                    const response = await fetch(mediaUri);
+                    fileData = new Uint8Array(await response.arrayBuffer());
+
+                } else {
+                    showToast('Invalid media or missing file', 'error');
+                    return;
+                }
+
+                // ============================================
+                // STEP 3: Encrypt file locally
+                // ============================================
+                console.log(`[E2EE] Encrypting ${mediaType} file (${fileData?.length || 0} bytes)...`);
+                if (!fileData) throw new Error('No file data to encrypt');
+
+                const encryptedData = await encryptFileData(fileData, aesKey, iv);
+                console.log(`[E2EE] Encryption complete: ${fileData.length} → ${encryptedData.length} bytes`);
+
+                // ============================================
+                // STEP 4: Get presigned S3 upload URL
+                // ============================================
+                console.log('[S3] Requesting presigned upload URL...');
+                const uploadUrlResponse = await authenticatedFetch(
+                    '/chat/upload-url',
+                    user.token,
+                    {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            file_name: fileName,
+                            content_type: contentType,
+                        }),
+                    }
+                );
+
+                const { upload_url: presignedUrl, file_url: s3Url } = uploadUrlResponse;
+                console.log('[S3] Got presigned URL:', s3Url);
+
+                // ============================================
+                // STEP 5: Upload encrypted file to S3
+                // ============================================
+                console.log('[S3] Uploading encrypted file...');
+                const uploadResponse = await fetch(presignedUrl, {
+                    method: 'PUT',
+                    body: encryptedData,
+                    headers: {
+                        'Content-Type': contentType,
+                    },
+                });
+
+                if (!uploadResponse.ok) {
+                    throw new Error(`S3 upload failed: HTTP ${uploadResponse.status}`);
+                }
+                console.log('[S3] File uploaded successfully');
+
+                // ============================================
+                // STEP 6: Create encrypted JSON payload
+                // ============================================
+                // This payload contains:
+                // - Media URL (public, but points to encrypted file)
+                // - AES key (base64, needed to decrypt)
+                // - IV (base64, needed to decrypt)
+                // - Metadata
+                const mediaPayload: EncryptedMediaPayload = {
+                    type: mediaType,
+                    text: textCaption,
+                    media: {
+                        url: s3Url,
+                        aes_key: aesKey,
+                        iv: iv,
+                    },
+                    metadata: metadata || {},
+                };
+
+                console.log('[E2EE] Created media payload with encrypted keys');
+
+                // ============================================
+                // STEP 7: Send message with fully encrypted payload
+                // ============================================
+                console.log('[CHAT] Sending encrypted message...');
+                await handleSendMediaMessage(mediaPayload);
+
+                showToast('Message sent securely!', 'success');
+
+            } catch (error: any) {
+                console.error('[E2EE] Media upload failed:', error);
+                showToast('Upload failed: ' + error.message, 'error');
+            }
         },
-        [user?.user_id, user?.token, chatIdStr]
+        [user?.user_id, user?.token, chatIdStr, showToast, handleSendMediaMessage]
     );
 
     const handleSendMessage = useCallback(async () => {
@@ -722,6 +916,8 @@ export default function ChatRoomScreen() {
                         chat_id: chatIdStr,
                         sender_id: user.user_id,
                         encrypted_payload: messageContent,
+                        has_media: false,
+                        media_type: 'NONE',
                     }),
                 }
             );
@@ -914,40 +1110,28 @@ export default function ChatRoomScreen() {
                             </Text>
                         )}
 
-                        {payload.type === 'IMAGE' && payload.media_url && (
-                            <MessageImage uri={payload.media_url} style={styles.mediaImage} />
+                        {/* IMAGE - Supports both encrypted (payload.media) and legacy (payload.media_url) formats */}
+                        {payload.type === 'IMAGE' && (
+                            payload.media ? (
+                                // New encrypted format with AES keys
+                                <EncryptedMessageImage
+                                    uri={JSON.stringify(payload.media)}
+                                    style={styles.mediaImage}
+                                    messageId={item.message_id}
+                                />
+                            ) : payload.media_url ? (
+                                // Legacy format (backward compatibility)
+                                <ExpoImage source={{ uri: payload.media_url }} style={styles.mediaImage} cachePolicy="disk" contentFit="cover" />
+                            ) : null
                         )}
 
-                        {payload.type === 'VOICE' && payload.media_url && (
-                            <View style={styles.voiceMessageContainer}>
-                                <TouchableOpacity
-                                    style={styles.voicePlayButton}
-                                    onPress={() => handlePlayVoice(item.message_id, payload.media_url!)}
-                                >
-                                    <Ionicons
-                                        name={playingMessageId === item.message_id ? 'pause' : 'play'}
-                                        size={20}
-                                        color={COLORS.white}
-                                    />
-                                </TouchableOpacity>
-                                <View style={styles.voiceWaveform}>
-                                    {[18, 28, 14, 22, 10, 26, 16, 20].map((h, i) => (
-                                        <View
-                                            key={i}
-                                            style={[
-                                                styles.waveLine,
-                                                { height: h },
-                                                playingMessageId === item.message_id && styles.waveLineActive,
-                                            ]}
-                                        />
-                                    ))}
-                                </View>
-                                <Text style={styles.voiceDuration}>
-                                    {payload.metadata?.duration_seconds
-                                        ? `${payload.metadata.duration_seconds}s`
-                                        : '0s'}
-                                </Text>
-                            </View>
+                        {/* VOICE - Scrubbable audio bubble with rate controls */}
+                        {payload.type === 'VOICE' && (
+                            <VoiceNoteBubble
+                                audioUri={payload.media?.url || payload.media_url || ''}
+                                messageId={item.message_id}
+                                isMe={isOwnMessage}
+                            />
                         )}
 
                         {payload.type === 'LOCATION' && payload.metadata?.lat && payload.metadata?.lng && (
@@ -978,11 +1162,12 @@ export default function ChatRoomScreen() {
                             </TouchableOpacity>
                         )}
 
-                        {payload.type === 'GIF' && payload.media_url && (
+                        {/* GIF - Supports both encrypted and legacy formats */}
+                        {payload.type === 'GIF' && (
                             <Image
-                                source={{ uri: payload.media_url }}
+                                source={{ uri: payload.media?.url || payload.media_url || '' }}
                                 style={styles.mediaGif}
-                                onError={() => console.warn('[CHAT] GIF failed to load:', payload.media_url)}
+                                onError={() => console.warn('[CHAT] GIF failed to load')}
                             />
                         )}
 

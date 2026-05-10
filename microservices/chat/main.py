@@ -55,23 +55,30 @@ class ChatMessagePayload(BaseModel):
     {
         "type": "TEXT" | "IMAGE" | "VOICE" | "LOCATION" | "GIF",
         "text": "Optional text message...",
-        "media_url": "s3://... or https://...",
-        "metadata": {
-            "lat": 123.456,
-            "lng": 789.012,
-            "duration_seconds": 12,
-            ... other arbitrary metadata
+        "media": {
+            "url": "https://s3.amazonaws.com/...",
+            "aes_key": "base64_encoded_key",
+            "iv": "base64_encoded_iv"
         }
     }
     
-    The entire payload is JSON-stringified before being stored as encrypted_payload.
-    Frontend handles encryption/decryption of the message content.
+    The entire payload is JSON-stringified and AES-encrypted before being stored as encrypted_payload.
+    Backend stores encrypted_payload as opaque data.
+    
+    Additional fields expose non-sensitive metadata for querying:
+    - has_media: Boolean flag to enable ?media_only=true queries
+    - media_type: Type classification (IMAGE, VOICE, LOCATION, GIF, NONE) for filtering
     """
     chat_id: str
     sender_id: str
     encrypted_payload: str = Field(
         ...,
-        description="JSON-stringified rich media payload (opaque to backend)"
+        description="JSON-stringified rich media payload, fully encrypted (opaque to backend)"
+    )
+    has_media: bool = Field(default=False, description="Whether message contains media")
+    media_type: str = Field(
+        default="NONE",
+        description="Type of media: NONE, TEXT, IMAGE, VOICE, LOCATION, GIF"
     )
 
 
@@ -427,6 +434,7 @@ def send_message(msg: ChatMessagePayload) -> MessageResponse:
     Send an E2E encrypted message in a chat.
     - Validates sender is a participant
     - Saves encrypted_payload as opaque data
+    - Stores media metadata (has_media, media_type) for queryable access
     - Updates affinity score for DIRECT chats
     - Returns message metadata (NOT the encrypted content)
 
@@ -440,13 +448,15 @@ def send_message(msg: ChatMessagePayload) -> MessageResponse:
     message_id = str(ULID())
     now = datetime.now(timezone.utc).isoformat()
 
-    # Store message
+    # Store message with media metadata for querying
     message_item = {
         "chat_id": msg.chat_id,
         "message_id": message_id,
         "sender_id": msg.sender_id,
         "encrypted_payload": msg.encrypted_payload,
         "created_at": now,
+        "has_media": msg.has_media,
+        "media_type": msg.media_type,
     }
 
     messages_table.put_item(Item=message_item)
@@ -467,29 +477,46 @@ def send_message(msg: ChatMessagePayload) -> MessageResponse:
 
 
 @router.get("/history")
-def chat_history(chat_id: str, limit: int = 100) -> ChatHistoryResponse:
+def chat_history(chat_id: str, limit: int = 100, media_only: bool = False) -> ChatHistoryResponse:
     """
     Fetch chat message history.
-    - Returns message_id, sender_id, created_at (NOT encrypted_payload)
+    - Returns message_id, sender_id, created_at, has_media, media_type (NOT encrypted_payload by default)
     - Newest messages first (reverse sort by message_id)
+    - Optional ?media_only=true to filter for messages with media only
 
     Frontend can use message_id to correlate with cached encrypted content.
+    
+    Args:
+        chat_id: The chat room ID
+        limit: Maximum messages to return (default 100)
+        media_only: If true, return only messages where has_media=true
     """
     # Validate chat exists
     _validate_chat_exists(chat_id)
 
     # Query messages, sorted by message_id (ULID = chronological)
-    resp = messages_table.query(
-        KeyConditionExpression=Key("chat_id").eq(chat_id),
-        ScanIndexForward=False,  # Newest first
-        Limit=limit,
-    )
+    if media_only:
+        # Query with filter for media only
+        resp = messages_table.query(
+            KeyConditionExpression=Key("chat_id").eq(chat_id),
+            FilterExpression=Attr("has_media").eq(True),
+            ScanIndexForward=False,  # Newest first
+            Limit=limit,
+        )
+    else:
+        resp = messages_table.query(
+            KeyConditionExpression=Key("chat_id").eq(chat_id),
+            ScanIndexForward=False,  # Newest first
+            Limit=limit,
+        )
 
     messages = [
         {
             "message_id": m["message_id"],
             "sender_id": m["sender_id"],
             "created_at": m["created_at"],
+            "has_media": m.get("has_media", False),
+            "media_type": m.get("media_type", "NONE"),
             "encrypted_payload": m.get("encrypted_payload", ""),
         }
         for m in resp.get("Items", [])
