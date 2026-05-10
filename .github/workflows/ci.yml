@@ -179,7 +179,7 @@ jobs:
 
     strategy:
       matrix:
-        service: [user, feed, chat, event, newsletter]
+        service: [user, feed, chat, event, newsletter, dailypost, social, location]
 
     steps:
       - name: Checkout code
