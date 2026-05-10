@@ -10,6 +10,7 @@ import {
 import Constants from 'expo-constants';
 import * as Location from 'expo-location';
 import { getApiBaseUrl } from '@/constants/apiUrl';
+import { initKeyInfrastructure } from '@/utils/cryptoKeys';
 
 const isExpoGo = Constants.appOwnership === 'expo';
 
@@ -117,6 +118,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 token,
                 is_new_user,
             });
+
+            // Fire-and-forget: generate + register key pair on first login.
+            // Runs in the background so it never delays navigation.
+            // The private key is quarantined in the device's secure enclave;
+            // only the public key is sent to the backend.
+            initKeyInfrastructure(sub, token).catch(err =>
+                console.error('[E2EE] Key init failed (will retry next login):', err)
+            );
+
             return { success: true };
 
         } catch (error: any) {
@@ -261,6 +271,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 refreshToken: data.RefreshToken,
                 is_new_user: data.is_new_user || false,
             });
+
+            // Fire-and-forget: same key init as Cognito sign-in.
+            initKeyInfrastructure(data.user_id, data.IdToken).catch(err =>
+                console.error('[E2EE] Key init failed (will retry next login):', err)
+            );
+
             return { success: true, is_new_user: data.is_new_user || false };
 
         } catch (error: any) {

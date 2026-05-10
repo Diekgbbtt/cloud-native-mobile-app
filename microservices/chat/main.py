@@ -111,6 +111,12 @@ class CreateUserGroupChatRequest(BaseModel):
     chat_name: str = Field(..., min_length=1, max_length=50)
 
 
+class CreateChatRequest(BaseModel):
+    """Generic request to create a chat. Caller is added automatically if missing."""
+    participant_ids: list[str] = Field(..., description="User IDs to include in the chat (may exclude caller)")
+    chat_name: str | None = None
+
+
 class UploadUrlRequest(BaseModel):
     """Request for S3 presigned upload URL."""
     file_name: str = Field(..., description="Name of file to upload (e.g., 'image_1234.jpg')")
@@ -375,6 +381,58 @@ def get_or_create_direct_chat(user_id: str = Query(...), req: DirectChatRequest 
     logger.info(f"[/chat/direct] Created new direct chat {chat_id} between {user_id} and {target_user_id}")
     
     return {"chat_id": chat_id}
+
+
+@router.post("/create")
+def create_chat(user_id: str = Query(...), req: CreateChatRequest = Body(...)) -> ChatResponse:
+    """
+    Create a chat with arbitrary participants. Behavior:
+    - If resulting participant set length == 2 -> DIRECT (chat_name cleared)
+    - If >2 -> GROUP (chat_name used or defaults to 'New Group')
+
+    The caller (user_id) is automatically included in the participants list.
+    If a DIRECT chat already exists between two users, return the existing chat.
+    """
+    # Build canonical participant list (unique)
+    participants = list(dict.fromkeys([user_id] + req.participant_ids))
+
+    if len(participants) < 2:
+        raise HTTPException(status_code=400, detail="A chat requires at least two participants")
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    if len(participants) == 2:
+        # Check for existing direct chat
+        existing_chat_id = _get_direct_chat_id(participants[0], participants[1])
+        if existing_chat_id:
+            chat = _validate_chat_exists(existing_chat_id)
+            return ChatResponse(**chat)
+
+        chat_id = str(uuid.uuid4())
+        chat_item = {
+            "chat_id": chat_id,
+            "type": ChatType.DIRECT.value,
+            "participants": participants,
+            "chat_name": None,
+            "created_at": now,
+        }
+
+        chats_table.put_item(Item=chat_item)
+        # Persist routing/affinity if desired (no-op here)
+        return ChatResponse(**chat_item)
+
+    # GROUP chat
+    chat_id = str(uuid.uuid4())
+    chat_item = {
+        "chat_id": chat_id,
+        "type": ChatType.GROUP.value,
+        "participants": participants,
+        "chat_name": req.chat_name or "New Group",
+        "created_at": now,
+    }
+
+    chats_table.put_item(Item=chat_item)
+    return ChatResponse(**chat_item)
 
 
 def _send_push_notifications(chat_id: str, sender_id: str, recipient_ids: list[str]) -> None:
@@ -715,11 +773,17 @@ def generate_upload_url(req: UploadUrlRequest) -> UploadUrlResponse:
             ExpiresIn=3600,  # 1 hour expiration
         )
         
-        # Construct the final publicly accessible file URL
-        # Adjust domain based on environment
-        s3_domain = os.getenv("S3_DOMAIN", f"s3.{_region}.amazonaws.com")
-        file_url = f"https://{s3_domain}/{_s3_bucket}/{file_key}"
-        
+        # Rewrite internal docker hostname so iOS simulator can reach LocalStack
+        upload_url = upload_url.replace("host.docker.internal", "localhost")
+
+        # Construct the final publicly accessible file URL using the public base URL
+        media_public_base = os.getenv("MEDIA_PUBLIC_BASE_URL", "").rstrip("/")
+        if media_public_base:
+            file_url = f"{media_public_base}/{_s3_bucket}/{file_key}"
+        else:
+            s3_domain = os.getenv("S3_DOMAIN", f"s3.{_region}.amazonaws.com")
+            file_url = f"https://{s3_domain}/{_s3_bucket}/{file_key}"
+
         logger.info(f"[S3] Generated presigned URL for {file_key} (expires in 1 hour)")
         
         return UploadUrlResponse(

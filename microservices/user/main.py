@@ -8,7 +8,7 @@ from boto3.dynamodb.conditions import Attr
 from fastapi import FastAPI, APIRouter, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.metrics import LatencyMiddleware, metrics_response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 from dynamo import (
@@ -95,6 +95,15 @@ class LocationPatchRequest(BaseModel):
     lat: float
     lon: float
     captured_at: str
+
+
+class PublicKeyRequest(BaseModel):
+    """JWK-encoded RSA-OAEP public key uploaded from the device after keygen."""
+    public_key: str = Field(
+        ...,
+        description="JSON-serialised JWK of the user's RSA-OAEP-2048 public key",
+        min_length=10,
+    )
 
 
 # ---------------------------------------------------------
@@ -701,6 +710,63 @@ def search_users(q: str = "", limit: int = 50):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
 
+
+
+# ---------------------------------------------------------
+# Public Key Infrastructure (E2EE — Sprint 1)
+# ---------------------------------------------------------
+
+@router.put("/public-key", status_code=204)
+def upsert_public_key(user_id: str, req: PublicKeyRequest):
+    """
+    Store the caller's RSA-OAEP public key.  Called once after first login
+    (or when the device regenerates a key pair).  The private key never
+    leaves the device; only the JWK-encoded public key is stored here.
+
+    Query parameter:  user_id  (the authenticated user's Cognito sub)
+    Body:             { "public_key": "<JWK JSON string>" }
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+
+    existing = users_table.get_item(
+        Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+    ).get("Item")
+    if not existing:
+        raise HTTPException(status_code=404, detail="User profile not found")
+
+    users_table.put_item(Item={
+        "PK": f"USER#{user_id}",
+        "SK": "PUBLIC_KEY",
+        "public_key": req.public_key,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+    logger.info("[E2EE] Public key upserted for user %s", user_id)
+    return Response(status_code=204)
+
+
+@router.get("/public-key")
+def get_public_key(user_id: str):
+    """
+    Retrieve any user's RSA-OAEP public key so the caller can encrypt a
+    message AES key for that recipient.  Accessible to any authenticated user.
+
+    Query parameter:  user_id  (the target user whose public key is needed)
+    Returns:          { "user_id": str, "public_key": str }
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+
+    resp = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PUBLIC_KEY"})
+    item = resp.get("Item")
+    if not item:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No public key registered for user {user_id}. "
+                   "The recipient may not have upgraded to the E2EE client yet.",
+        )
+
+    return {"user_id": user_id, "public_key": item["public_key"]}
 
 
 # ---------------------------------------------------------
