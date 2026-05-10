@@ -49,7 +49,8 @@ jobs:
       - name: Wait for LocalStack
         run: |
           for i in {1..40}; do
-            DYNAMO=$(curl -s http://localhost:4566/_localstack/health 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin).get('services',{}).get('dynamodb',''))" 2>/dev/null)
+            STATUS=$(curl -s http://localhost:4566/_localstack/health 2>/dev/null || echo "{}")
+            DYNAMO=$(echo "$STATUS" | python3 -c "import sys,json; print(json.load(sys.stdin).get('services',{}).get('dynamodb',''))" 2>/dev/null || echo "")
             [ "$DYNAMO" = "available" ] && echo "LocalStack ready" && break
             echo "Attempt $i/40 — DynamoDB: '$DYNAMO'..."
             sleep 3
