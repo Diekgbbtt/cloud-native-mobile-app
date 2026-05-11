@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { generateAESKey, generateIV, encryptFileData, decryptFileData } from '../cryptoMedia';
 import CryptoJS from 'crypto-js';
 
@@ -8,7 +8,7 @@ jest.mock('expo-crypto', () => ({
   getRandomValues: jest.fn(),
 }));
 
-jest.mock('expo-file-system', () => ({
+const mockFileSystemModule = {
   readAsStringAsync: jest.fn(),
   writeAsStringAsync: jest.fn(),
   getInfoAsync: jest.fn(),
@@ -20,7 +20,10 @@ jest.mock('expo-file-system', () => ({
   EncodingType: {
     Base64: 'base64',
   },
-}));
+};
+
+jest.mock('expo-file-system', () => mockFileSystemModule);
+jest.mock('expo-file-system/legacy', () => mockFileSystemModule);
 
 describe('cryptoMedia', () => {
   beforeEach(() => {
@@ -41,52 +44,50 @@ describe('cryptoMedia', () => {
   });
 
   describe('encryptFileData', () => {
-    it('should read file, encrypt with CryptoJS, and write to temp file', async () => {
+    it('should read file, encrypt with CryptoJS, and return ciphertext string', async () => {
       const mockFileUri = 'file:///test.jpg';
       const mockBase64 = 'SGVsbG8='; // "Hello"
       const mockKey = CryptoJS.enc.Base64.stringify(CryptoJS.lib.WordArray.random(32));
       const mockIv = CryptoJS.enc.Base64.stringify(CryptoJS.lib.WordArray.random(16));
 
       (FileSystem.readAsStringAsync as jest.Mock).mockResolvedValue(mockBase64);
-      (FileSystem.writeAsStringAsync as jest.Mock).mockResolvedValue(undefined);
 
-      const tempUri = await encryptFileData(mockFileUri, mockKey, mockIv);
+      const ciphertext = await encryptFileData(mockFileUri, mockKey, mockIv);
 
       expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith(mockFileUri, {
-        encoding: FileSystem.EncodingType.Base64,
+        encoding: 'base64',
       });
-      expect(FileSystem.writeAsStringAsync).toHaveBeenCalled();
-      expect(tempUri).toContain('file:///mock-cache/encrypted_');
+      // encryptFileData returns a ciphertext string, it does not write a file
+      expect(typeof ciphertext).toBe('string');
+      expect(ciphertext.length).toBeGreaterThan(0);
     });
   });
 
   describe('decryptFileData', () => {
-    it('should decrypt valid ciphertext and write to temp file', async () => {
-      // 1. Create valid encrypted data
-      const originalData = 'Hello World';
+    it('should decrypt valid ciphertext string and write recovered data to temp file', async () => {
+      const originalData = 'SGVsbG8='; // a base64 string (as the function would receive from encryptFileData)
       const key = CryptoJS.lib.WordArray.random(32);
       const iv = CryptoJS.lib.WordArray.random(16);
-      const encrypted = CryptoJS.AES.encrypt(originalData, key, { iv: iv });
-      
-      // Convert to Uint8Array as decryptFileData expects
-      const encryptedBase64 = encrypted.toString();
-      const binaryString = atob(encryptedBase64);
-      const encryptedBytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        encryptedBytes[i] = binaryString.charCodeAt(i);
-      }
+
+      // Encrypt the same way encryptFileData does: AES-CBC-PKCS7 on a UTF-8 string
+      const ciphertextString = CryptoJS.AES.encrypt(originalData, key, {
+        iv,
+        mode: CryptoJS.mode.CBC,
+        padding: CryptoJS.pad.Pkcs7,
+      }).toString();
 
       const keyBase64 = CryptoJS.enc.Base64.stringify(key);
       const ivBase64 = CryptoJS.enc.Base64.stringify(iv);
 
       (FileSystem.writeAsStringAsync as jest.Mock).mockResolvedValue(undefined);
 
-      const tempUri = await decryptFileData(encryptedBytes, keyBase64, ivBase64);
+      const tempUri = await decryptFileData(ciphertextString, keyBase64, ivBase64);
 
+      // The function decrypts to a UTF-8 string and writes it as base64-encoded content
       expect(FileSystem.writeAsStringAsync).toHaveBeenCalledWith(
         expect.stringContaining('decrypted_'),
-        btoa(originalData), // Since originalData is text, its base64 should be written
-        { encoding: FileSystem.EncodingType.Base64 }
+        originalData,
+        { encoding: 'base64' }
       );
       expect(tempUri).toContain('file:///mock-cache/decrypted_');
     });
