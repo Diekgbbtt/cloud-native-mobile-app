@@ -501,8 +501,9 @@ module "microservice_location" {
 # =====================================================
 
 module "monitoring" {
-  source    = "../../modules/monitoring"
-  repo_root = local.repo_root
+  source         = "../../modules/monitoring"
+  repo_root      = local.repo_root
+  image_build_id = null_resource.build_microservice_images.id
 
   depends_on = [null_resource.build_microservice_images]
 }

@@ -15,6 +15,7 @@ resource "null_resource" "monitoring_stack" {
     grafana_ds_config    = filemd5("${local.config_dir}/grafana/provisioning/datasources/prometheus.yml")
     grafana_db_config    = filemd5("${local.config_dir}/grafana/provisioning/dashboards/dashboards.yml")
     grafana_dashboard    = filemd5("${local.config_dir}/grafana/provisioning/dashboards/bubble_dashboard.json")
+    image_build_id       = var.image_build_id
   }
 
   provisioner "local-exec" {
