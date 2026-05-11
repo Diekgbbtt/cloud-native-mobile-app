@@ -1,28 +1,64 @@
-resource "null_resource" "run" {
-  triggers = {
-    service_name   = var.service_name
-    image_build_id = var.image_build_id
-    env_hash       = md5(jsonencode(var.environment))
-    port           = tostring(var.port)
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+
+resource "aws_ecs_task_definition" "service" {
+  family                   = var.service_name
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+
+  cpu    = "256"
+  memory = "512"
+
+  container_definitions = jsonencode([
+    {
+      name  = var.service_name
+      image = var.image
+
+      portMappings = [
+        {
+          containerPort = var.port
+          hostPort      = var.port
+        }
+      ]
+
+      environment = [
+        for key, value in var.environment :
+        {
+          name  = key
+          value = value
+        }
+      ]
+    }
+  ])
+}
+
+resource "aws_ecs_service" "service" {
+  name            = var.service_name
+  cluster         = var.cluster_id
+  task_definition = aws_ecs_task_definition.service.arn
+  desired_count   = 1
+  launch_type     = "FARGATE"
+
+  wait_for_steady_state = false
+
+  dynamic "service_registries" {
+    for_each = var.service_registry_arn == null ? [] : [var.service_registry_arn]
+    content {
+      registry_arn = service_registries.value
+      port         = var.port
+    }
   }
 
-  provisioner "local-exec" {
-    interpreter = ["bash", "-c"]
-    command     = <<-EOT
-      docker stop ${var.service_name} 2>/dev/null || true
-      docker rm   ${var.service_name} 2>/dev/null || true
-      docker run -d \
-        --name ${var.service_name} \
-        --add-host host.docker.internal:host-gateway \
-        -p ${var.port}:${var.port} \
-        ${join(" ", [for k, v in var.environment : "-e '${k}=${v}'"])} \
-        ${var.image}
-    EOT
-  }
-
-  provisioner "local-exec" {
-    when        = destroy
-    interpreter = ["bash", "-c"]
-    command     = "docker stop ${self.triggers.service_name} 2>/dev/null || true; docker rm ${self.triggers.service_name} 2>/dev/null || true"
+  network_configuration {
+    subnets          = var.subnets
+    security_groups  = var.security_groups
+    assign_public_ip = true
   }
 }
