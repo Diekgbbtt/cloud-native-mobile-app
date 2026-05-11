@@ -180,6 +180,7 @@ describe('CompleteProfileScreen — username validation invalid chars', () => {
 describe('CompleteProfileScreen — location permission denied (hard gate)', () => {
   it('shows alert and navigates to /welcome when location permission is denied', async () => {
     deniedLocation();
+    (authenticatedFetch as jest.Mock).mockResolvedValue({ available: true });
     jest.spyOn(Alert, 'alert');
 
     const { getByPlaceholderText, getByText } = renderScreen();
@@ -201,7 +202,12 @@ describe('CompleteProfileScreen — location permission denied (hard gate)', () 
     okButton.onPress();
 
     expect(mockRouterReplace).toHaveBeenCalledWith('/welcome');
-    expect(authenticatedFetch).not.toHaveBeenCalled();
+    // Username check fires automatically from useEffect — only assert no profile creation call
+    expect(authenticatedFetch).not.toHaveBeenCalledWith(
+      expect.stringContaining('complete-registration'),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 });
 

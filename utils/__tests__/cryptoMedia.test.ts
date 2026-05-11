@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { generateAESKey, generateIV, encryptFileData, decryptFileData } from '../cryptoMedia';
 import CryptoJS from 'crypto-js';
 
@@ -8,7 +8,7 @@ jest.mock('expo-crypto', () => ({
   getRandomValues: jest.fn(),
 }));
 
-jest.mock('expo-file-system', () => ({
+jest.mock('expo-file-system/legacy', () => ({
   readAsStringAsync: jest.fn(),
   writeAsStringAsync: jest.fn(),
   getInfoAsync: jest.fn(),
