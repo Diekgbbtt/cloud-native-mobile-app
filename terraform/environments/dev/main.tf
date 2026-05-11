@@ -309,55 +309,14 @@ resource "null_resource" "api_gateway_redeploy_trigger" {
 
 
 
-resource "aws_ecs_cluster" "dev" {
-  name = "dev-local-cluster"
-}
-
-resource "aws_vpc" "dev" {
-  cidr_block = local.microservice_network.vpc_cidr
-}
-
-resource "aws_subnet" "dev_a" {
-  vpc_id            = aws_vpc.dev.id
-  cidr_block        = local.microservice_network.subnet_a_cidr
-  availability_zone = "eu-west-3a"
-}
-
-resource "aws_subnet" "dev_b" {
-  vpc_id            = aws_vpc.dev.id
-  cidr_block        = local.microservice_network.subnet_b_cidr
-  availability_zone = "eu-west-3b"
-}
-
-resource "aws_security_group" "microservices" {
-  name   = "dev-microservices"
-  vpc_id = aws_vpc.dev.id
-
-  ingress {
-    from_port   = 0
-    to_port     = 65535
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-}
-
 module "microservice_user" {
-  source     = "../../modules/microservices/user"
-  depends_on = [null_resource.build_microservice_images]
+  source         = "../../modules/microservices/user"
+  depends_on     = [null_resource.build_microservice_images]
+  image_build_id = null_resource.build_microservice_images.id
 
-  service_name    = local.microservices.user.service_name
-  image           = local.microservices.user.image
-  port            = local.microservices.user.port
-  cluster_id      = aws_ecs_cluster.dev.name
-  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
-  security_groups = [aws_security_group.microservices.id]
+  service_name = local.microservices.user.service_name
+  image        = local.microservices.user.image
+  port         = local.microservices.user.port
   environment = {
     SERVICE_NAME             = local.microservices.user.service_name
     SERVICE_PORT             = tostring(local.microservices.user.port)
@@ -381,15 +340,13 @@ module "microservice_user" {
 }
 
 module "microservice_feed" {
-  source     = "../../modules/microservices/feed"
-  depends_on = [null_resource.build_microservice_images]
+  source         = "../../modules/microservices/feed"
+  depends_on     = [null_resource.build_microservice_images]
+  image_build_id = null_resource.build_microservice_images.id
 
-  service_name    = local.microservices.feed.service_name
-  image           = local.microservices.feed.image
-  port            = local.microservices.feed.port
-  cluster_id      = aws_ecs_cluster.dev.name
-  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
-  security_groups = [aws_security_group.microservices.id]
+  service_name = local.microservices.feed.service_name
+  image        = local.microservices.feed.image
+  port         = local.microservices.feed.port
   environment = {
     SERVICE_NAME          = local.microservices.feed.service_name
     SERVICE_PORT          = tostring(local.microservices.feed.port)
@@ -407,15 +364,13 @@ module "microservice_feed" {
 }
 
 module "microservice_newsletter" {
-  source     = "../../modules/microservices/newsletter"
-  depends_on = [null_resource.build_microservice_images]
+  source         = "../../modules/microservices/newsletter"
+  depends_on     = [null_resource.build_microservice_images]
+  image_build_id = null_resource.build_microservice_images.id
 
-  service_name    = local.microservices.newsletter.service_name
-  image           = local.microservices.newsletter.image
-  port            = local.microservices.newsletter.port
-  cluster_id      = aws_ecs_cluster.dev.name
-  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
-  security_groups = [aws_security_group.microservices.id]
+  service_name = local.microservices.newsletter.service_name
+  image        = local.microservices.newsletter.image
+  port         = local.microservices.newsletter.port
   environment = {
     SERVICE_NAME          = local.microservices.newsletter.service_name
     SERVICE_PORT          = tostring(local.microservices.newsletter.port)
@@ -431,15 +386,13 @@ module "microservice_newsletter" {
 }
 
 module "microservice_event" {
-  source     = "../../modules/microservices/event"
-  depends_on = [null_resource.build_microservice_images]
+  source         = "../../modules/microservices/event"
+  depends_on     = [null_resource.build_microservice_images]
+  image_build_id = null_resource.build_microservice_images.id
 
-  service_name    = local.microservices.event.service_name
-  image           = local.microservices.event.image
-  port            = local.microservices.event.port
-  cluster_id      = aws_ecs_cluster.dev.name
-  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
-  security_groups = [aws_security_group.microservices.id]
+  service_name = local.microservices.event.service_name
+  image        = local.microservices.event.image
+  port         = local.microservices.event.port
   environment = {
     SERVICE_NAME                  = local.microservices.event.service_name
     SERVICE_PORT                  = tostring(local.microservices.event.port)
@@ -460,15 +413,13 @@ module "microservice_event" {
 }
 
 module "microservice_chat" {
-  source     = "../../modules/microservices/chat"
-  depends_on = [null_resource.build_microservice_images]
+  source         = "../../modules/microservices/chat"
+  depends_on     = [null_resource.build_microservice_images]
+  image_build_id = null_resource.build_microservice_images.id
 
-  service_name    = local.microservices.chat.service_name
-  image           = local.microservices.chat.image
-  port            = local.microservices.chat.port
-  cluster_id      = aws_ecs_cluster.dev.name
-  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
-  security_groups = [aws_security_group.microservices.id]
+  service_name = local.microservices.chat.service_name
+  image        = local.microservices.chat.image
+  port         = local.microservices.chat.port
   environment = {
     SERVICE_NAME          = local.microservices.chat.service_name
     SERVICE_PORT          = tostring(local.microservices.chat.port)
@@ -485,15 +436,13 @@ module "microservice_chat" {
 }
 
 module "microservice_dailypost" {
-  source     = "../../modules/microservices/dailypost"
-  depends_on = [null_resource.build_microservice_images]
+  source         = "../../modules/microservices/dailypost"
+  depends_on     = [null_resource.build_microservice_images]
+  image_build_id = null_resource.build_microservice_images.id
 
-  service_name    = local.microservices.dailypost.service_name
-  image           = local.microservices.dailypost.image
-  port            = local.microservices.dailypost.port
-  cluster_id      = aws_ecs_cluster.dev.name
-  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
-  security_groups = [aws_security_group.microservices.id]
+  service_name = local.microservices.dailypost.service_name
+  image        = local.microservices.dailypost.image
+  port         = local.microservices.dailypost.port
   environment = {
     SERVICE_NAME           = local.microservices.dailypost.service_name
     SERVICE_PORT           = tostring(local.microservices.dailypost.port)
@@ -512,15 +461,13 @@ module "microservice_dailypost" {
 }
 
 module "microservice_social" {
-  source     = "../../modules/microservices/social"
-  depends_on = [null_resource.build_microservice_images]
+  source         = "../../modules/microservices/social"
+  depends_on     = [null_resource.build_microservice_images]
+  image_build_id = null_resource.build_microservice_images.id
 
-  service_name    = local.microservices.social.service_name
-  image           = local.microservices.social.image
-  port            = local.microservices.social.port
-  cluster_id      = aws_ecs_cluster.dev.name
-  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
-  security_groups = [aws_security_group.microservices.id]
+  service_name = local.microservices.social.service_name
+  image        = local.microservices.social.image
+  port         = local.microservices.social.port
   environment = {
     SERVICE_NAME          = local.microservices.social.service_name
     SERVICE_PORT          = tostring(local.microservices.social.port)
@@ -534,15 +481,13 @@ module "microservice_social" {
 }
 
 module "microservice_location" {
-  source     = "../../modules/microservices/location"
-  depends_on = [null_resource.build_microservice_images]
+  source         = "../../modules/microservices/location"
+  depends_on     = [null_resource.build_microservice_images]
+  image_build_id = null_resource.build_microservice_images.id
 
-  service_name    = local.microservices.location.service_name
-  image           = local.microservices.location.image
-  port            = local.microservices.location.port
-  cluster_id      = aws_ecs_cluster.dev.name
-  subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
-  security_groups = [aws_security_group.microservices.id]
+  service_name = local.microservices.location.service_name
+  image        = local.microservices.location.image
+  port         = local.microservices.location.port
   environment = {
     SERVICE_NAME     = local.microservices.location.service_name
     SERVICE_PORT     = tostring(local.microservices.location.port)

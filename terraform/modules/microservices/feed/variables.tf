@@ -1,5 +1,5 @@
 variable "service_name" {
-  description = "Name of the microservice"
+  description = "Name of the microservice (used as the Docker container name)"
   type        = string
 }
 
@@ -9,33 +9,17 @@ variable "image" {
 }
 
 variable "port" {
-  description = "Port exposed by the container"
+  description = "Port exposed by the container (bound to the same host port)"
   type        = number
 }
 
-variable "cluster_id" {
-  description = "ECS cluster ID"
-  type        = string
-}
-
-variable "subnets" {
-  description = "Subnets for networking"
-  type        = list(string)
-}
-
-variable "security_groups" {
-  description = "Security groups for the service"
-  type        = list(string)
-}
-
 variable "environment" {
-  description = "Environment variables for container"
+  description = "Environment variables for the container"
   type        = map(string)
   default     = {}
 }
 
-variable "service_registry_arn" {
-  description = "Optional Cloud Map service registry ARN for ECS service discovery."
+variable "image_build_id" {
+  description = "ID of the image-build null_resource; forces container restart whenever images are rebuilt"
   type        = string
-  default     = null
 }
