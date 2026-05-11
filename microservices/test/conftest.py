@@ -51,6 +51,9 @@ os.environ.update(
         "CHATS_TABLE": "Chats",
         "MESSAGES_TABLE": "Messages",
         "AFFINITY_TRACKER_TABLE": "AffinityTracker",
+        "AVP_ENABLED": "false",
+        "AVP_POLICY_STORE_ID": "test-policy-store",
+        "AVP_ENDPOINT_URL": "http://localhost:4566",
     }
 )
 
@@ -283,6 +286,27 @@ def _make_client(service_dir, app_attr="app"):
     importlib.reload(main_mod)
 
     app = getattr(main_mod, app_attr)
+    if hasattr(main_mod, "get_caller_id"):
+        from fastapi import Request
+
+        async def _test_get_caller_id(request: Request) -> str:
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            params = request.query_params
+            return (
+                body.get("user_id")
+                or body.get("from_user_id")
+                or body.get("sender_id")
+                or body.get("viewer_id")
+                or params.get("user_id")
+                or params.get("viewer_id")
+                or params.get("creator_id")
+                or "test-user"
+            )
+
+        app.dependency_overrides[main_mod.get_caller_id] = _test_get_caller_id
     return TestClient(app)
 
 
@@ -303,22 +327,7 @@ def feed_client():
 
 @pytest.fixture()
 def event_client():
-    from fastapi import Request
-    client = _make_client("event")
-    # Override JWT auth for tests: extract user_id from request body so all
-    # existing tests work without needing real tokens.  In production the
-    # real dependency validates the JWT via API Gateway.
-    import sys
-    main_mod = sys.modules.get("main")
-    if main_mod and hasattr(main_mod, "get_caller_id"):
-        async def _test_get_caller_id(request: Request) -> str:
-            try:
-                body = await request.json()
-                return body.get("user_id") or "test-user"
-            except Exception:
-                return "test-user"
-        main_mod.app.dependency_overrides[main_mod.get_caller_id] = _test_get_caller_id
-    return client
+    return _make_client("event")
 
 
 @pytest.fixture()
@@ -334,3 +343,19 @@ def social_client():
 @pytest.fixture()
 def location_client():
     return _make_client("location")
+
+
+def _jwt_payload(sub: str) -> str:
+    import base64
+    import json
+
+    payload = json.dumps({"sub": sub}).encode()
+    return base64.urlsafe_b64encode(payload).decode().rstrip("=")
+
+
+@pytest.fixture()
+def auth_header_for():
+    def _factory(sub: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer header.{_jwt_payload(sub)}.sig"}
+
+    return _factory

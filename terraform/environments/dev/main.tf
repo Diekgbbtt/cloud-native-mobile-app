@@ -35,6 +35,8 @@ provider "aws" {
     sqs                     = "http://localhost:4566"
     eventbridge             = "http://localhost:4566"
     cloudwatch              = "http://localhost:4566"
+    wafv2                   = "http://localhost:4566"
+    verifiedpermissions      = "http://localhost:4566"
   }
 }
 
@@ -221,6 +223,12 @@ module "cognito" {
   source = "../../modules/cognito"
 }
 
+module "verifiedpermissions" {
+  source = "../../modules/verifiedpermissions"
+
+  policy_store_description = "Bubble AVP policy store"
+}
+
 module "apigateway" {
   source = "../../modules/apigateway"
 
@@ -373,6 +381,9 @@ module "microservice_user" {
     MEDIA_PUBLIC_BASE_URL    = module.media_storage.media_public_base_url
     COGNITO_USER_POOL_ID     = module.cognito.cognito_user_pool_id
     COGNITO_ENDPOINT         = "http://host.docker.internal:4566"
+    AVP_ENABLED              = "true"
+    AVP_POLICY_STORE_ID      = module.verifiedpermissions.policy_store_id
+    AVP_ENDPOINT_URL         = "http://host.docker.internal:4566"
     SMTP_HOST                = "smtp.gmail.com"
     SMTP_PORT                = "587"
     SMTP_USER                = "bubbleapp001.noreply@gmail.com"
@@ -403,6 +414,7 @@ module "microservice_feed" {
     EVENTS_TABLE          = "Events"
     DAILY_POSTS_TABLE     = "DailyPosts"
     DAILYPOST_SERVICE_URL = "http://host.docker.internal:${local.microservices.dailypost.port}"
+    AVP_ENABLED           = "false"
   }
 }
 
@@ -456,6 +468,9 @@ module "microservice_event" {
     EVENTS_NOTIFICATION_QUEUE_URL = module.notification_lambdas.events_notification_queue_url
     SQS_ENDPOINT                  = "http://host.docker.internal:4566"
     LOCATION_SERVICE_URL          = "http://host.docker.internal:${local.microservices.location.port}"
+    AVP_ENABLED                   = "true"
+    AVP_POLICY_STORE_ID           = module.verifiedpermissions.policy_store_id
+    AVP_ENDPOINT_URL              = "http://host.docker.internal:4566"
   }
 }
 
@@ -508,6 +523,9 @@ module "microservice_dailypost" {
     EVENT_SERVICE_URL      = "http://host.docker.internal:${local.microservices.event.port}"
     SOCIAL_SERVICE_URL     = "http://host.docker.internal:${local.microservices.social.port}"
     USER_SERVICE_URL       = "http://host.docker.internal:${local.microservices.user.port}"
+    AVP_ENABLED            = "true"
+    AVP_POLICY_STORE_ID    = module.verifiedpermissions.policy_store_id
+    AVP_ENDPOINT_URL       = "http://host.docker.internal:4566"
   }
 }
 
@@ -530,6 +548,9 @@ module "microservice_social" {
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     SOCIAL_GRAPH_TABLE    = "SocialGraph"
     USER_SERVICE_URL      = "http://host.docker.internal:${local.microservices.user.port}"
+    AVP_ENABLED           = "true"
+    AVP_POLICY_STORE_ID   = module.verifiedpermissions.policy_store_id
+    AVP_ENDPOINT_URL      = "http://host.docker.internal:4566"
   }
 }
 
