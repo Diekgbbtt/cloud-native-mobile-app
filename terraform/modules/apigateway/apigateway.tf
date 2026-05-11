@@ -27,10 +27,6 @@ locals {
           path    = "complete-registration"
           methods = ["POST"]
         }
-        ensure_profile = {
-          path    = "ensure-profile"
-          methods = ["POST"]
-        }
         subscription_mock_pay = {
           path    = "subscription/mock-pay"
           methods = ["POST"]
@@ -46,6 +42,10 @@ locals {
         verify_code = {
           path    = "verify-code"
           methods = ["POST"]
+        }
+        public_key = {
+          path    = "public-key"
+          methods = ["GET", "PUT"]
         }
         check_username = {
           path    = "check-username"
@@ -203,8 +203,17 @@ locals {
           path    = "create-group"
           methods = ["POST"]
         }
+        group = {
+          path    = "group"
+          methods = ["POST"]
+        }
+        upload_url = {
+          path    = "upload-url"
+          methods = ["POST"]
+        }
       }
     }
+
     social = {
       path = "social"
       endpoints = {
@@ -313,7 +322,6 @@ locals {
 
   # Endpoints that must remain public in dev/test bootstrap flows.
   public_method_keys = toset([
-    "user/register/POST",
     "user/media_profile_upload_url/POST",
     "user/send_verification_code/POST",
     "user/verify_code/POST",

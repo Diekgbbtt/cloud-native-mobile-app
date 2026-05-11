@@ -1,4 +1,3 @@
-import 'react-native-get-random-values';
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Alert, Platform } from 'react-native';
 import {
@@ -7,8 +6,8 @@ import {
     SignUpCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import Constants from 'expo-constants';
-import * as Location from 'expo-location';
 import { getApiBaseUrl } from '@/constants/apiUrl';
+import { initKeyInfrastructure } from '@/utils/cryptoKeys';
 
 const isExpoGo = Constants.appOwnership === 'expo';
 
@@ -83,29 +82,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const payload = decodeJwtPayload(token);
             const sub = payload.sub as string;
 
-            // Ensure profile exists for Cognito user (creates DISABLED stub if needed)
             let is_new_user = false;
             try {
-                const ensureRes = await fetch(
-                    `${getApiBaseUrl()}/user/ensure-profile?user_id=${sub}&email=${encodeURIComponent(usernameOrEmail)}`,
-                    { 
-                        method: 'POST',
-                        headers: { Authorization: `Bearer ${token}` }
-                    }
+                const profileRes = await fetch(
+                    `${getApiBaseUrl()}/user/profile?user_id=${sub}`,
+                    { headers: { Authorization: `Bearer ${token}` } }
                 );
-                const ensureData = await ensureRes.json();
-                is_new_user = ensureData.is_new_user || false;
-            } catch (e) {
-                // If profile initialization fails, check if profile exists
-                try {
-                    const profileRes = await fetch(
-                        `${getApiBaseUrl()}/user/profile?user_id=${sub}`,
-                        { headers: { Authorization: `Bearer ${token}` } }
-                    );
-                    is_new_user = !profileRes.ok;
-                } catch {
-                    is_new_user = true; // Assume new user if check fails
-                }
+                is_new_user = !profileRes.ok;
+            } catch {
+                is_new_user = true;
             }
 
             setUser({
@@ -115,6 +100,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 token,
                 is_new_user,
             });
+            initKeyInfrastructure(sub, token).catch(err =>
+                console.error('[E2EE] Key init failed (will retry next login):', err)
+            );
+
             return { success: true, is_new_user };
 
         } catch (error: any) {
@@ -191,70 +180,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     const signInWithGoogle = async () => {
-        if (isExpoGo) {
-            Alert.alert('Not Available', 'Google Sign-In requires a native build. Use email/password to sign in.');
-            return { success: false };
-        }
-        if (Platform.OS === 'web') {
-            Alert.alert('Not Available', 'Google Sign-In is not available on web. Please use email/password to sign in.');
-            return { success: false };
-        }
-        
         setIsLoading(true);
         try {
             const { GoogleSignin } = require('@react-native-google-signin/google-signin');
+            GoogleSignin.configure({
+                iosClientId: '***REDACTED***',
+            });
             await GoogleSignin.hasPlayServices();
             const signInResult = await GoogleSignin.signIn();
             const idToken = signInResult.data?.idToken;
-            
-            if (!idToken) {
-                throw new Error('No ID token received from Google');
-            }
 
-            let location_lat = 0;
-            let location_lon = 0;
-            try {
-                const enabled = await Location.hasServicesEnabledAsync();
-                if (enabled) {
-                    const { status } = await Location.requestForegroundPermissionsAsync();
-                    if (status === 'granted') {
-                        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-                        location_lat = loc.coords.latitude;
-                        location_lon = loc.coords.longitude;
-                    }
-                }
-            } catch (_locationError) {
-                // Default to 0, 0 if location services unavailable or permission denied
+            if (!idToken) {
+                return { success: false };
             }
 
             const API_BASE_URL = getApiBaseUrl();
             const response = await fetch(`${API_BASE_URL}/auth/google`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ idToken, location_lat, location_lon }),
+                body: JSON.stringify({ idToken }),
             });
 
-            // ==========================================
-            // FIX: FRONTEND SAFEGUARD LOGIC
-            // ==========================================
             const rawText = await response.text();
-
-            if (!rawText || rawText.trim() === "") {
-                throw new Error(`Backend returned a completely empty 0-byte response (Status: ${response.status}). The Lambda may not be returning a body.`);
+            if (!rawText || rawText.trim() === '') {
+                throw new Error(`Backend returned empty response (Status: ${response.status}).`);
             }
 
             let data;
             try {
                 data = JSON.parse(rawText);
-            } catch (parseError) {
-                const preview = rawText ? rawText.substring(0, 200) : "(null)";
-                throw new Error(`Backend returned invalid JSON: ${preview}`);
+            } catch {
+                throw new Error(`Backend returned invalid JSON: ${rawText.substring(0, 200)}`);
             }
 
             if (!response.ok) {
                 throw new Error(data.error || 'Google sign-in failed on the backend');
             }
-            // ==========================================
 
             setUser({
                 user_id: data.user_id,
@@ -267,10 +228,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 refreshToken: data.RefreshToken,
                 is_new_user: data.is_new_user || false,
             });
+
+            // Fire-and-forget: same key init as Cognito sign-in.
+            initKeyInfrastructure(data.user_id, data.IdToken).catch(err =>
+                console.error('[E2EE] Key init failed (will retry next login):', err)
+            );
+
             return { success: true, is_new_user: data.is_new_user || false };
 
         } catch (error: any) {
-            console.error('Google sign-in failed:', error);
             if (error.code !== 'SIGN_IN_CANCELLED' && error.code !== 'ERR_CANCELED') {
                 Alert.alert('Google Sign-In Failed', error.message);
             }
@@ -283,10 +249,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const signOut = () => { setUser(null); };
 
     const updateUser = (updates: Partial<typeof user>) => {
-        setUser((prevUser: any) => ({
-            ...prevUser,
-            ...updates,
-        }));
+        setUser((prevUser: any) => ({ ...prevUser, ...updates }));
     };
 
     return (

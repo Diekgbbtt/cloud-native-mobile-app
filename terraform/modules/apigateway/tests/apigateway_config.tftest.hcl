@@ -8,7 +8,7 @@
 #   - REST API is named mvp-api.
 #   - Stage name defaults to 'api'.
 #   - Cognito authorizer is of type COGNITO_USER_POOLS and reads the Authorization header.
-#   - Public routes (user/register/POST, user/media_profile_upload_url/POST) have auth NONE.
+#   - Public routes (user/send_verification_code/POST, user/send_password_reset/POST, user/media_profile_upload_url/POST) have auth NONE.
 #   - All other routes have COGNITO_USER_POOLS authorization.
 #   - Integrations are HTTP_PROXY type.
 #   - All required outputs are declared.
@@ -59,20 +59,6 @@ run "cognito_authorizer_type_and_identity_source" {
   assert {
     condition     = aws_api_gateway_authorizer.cognito_authorizer.name == "cognito-authorizer"
     error_message = "Authorizer must be named 'cognito-authorizer'"
-  }
-}
-
-run "public_route_user_register_has_no_auth" {
-  command = plan
-
-  assert {
-    condition     = aws_api_gateway_method.endpoint_method["user/register/POST"].authorization == "NONE"
-    error_message = "user/register/POST must have authorization = NONE (public route)"
-  }
-
-  assert {
-    condition     = aws_api_gateway_method.endpoint_method["user/register/POST"].authorizer_id == null
-    error_message = "user/register/POST must not have an authorizer_id attached"
   }
 }
 

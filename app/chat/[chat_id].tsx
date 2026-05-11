@@ -22,6 +22,7 @@ import { useAuth } from '@/app/context/AuthContext';
 import { useToast } from '@/app/context/ToastContext';
 import { useDecryptedMedia } from '@/app/_hooks/useDecryptedMedia';
 import VoiceNoteBubble from '@/components/VoiceNoteBubble';
+import * as FileSystem from 'expo-file-system';
 import {
     generateAESKey,
     generateIV,
@@ -420,18 +421,13 @@ export default function ChatRoomScreen() {
             await AudioModule.setAudioModeAsync({ allowsRecording: false });
 
             if (send && uri) {
-                const payload: MessagePayload = {
-                    type: 'VOICE',
-                    media_url: uri,
-                    metadata: { duration_seconds: duration },
-                };
-                await handleSendMediaMessage(payload);
+                await handleMediaUpload('VOICE', uri, { duration_seconds: duration });
             }
         } catch (error: any) {
             showToast('Failed to stop recording: ' + error.message, 'error');
             setIsRecording(false);
         }
-    }, [audioRecorder, showToast]);
+    }, [audioRecorder, handleMediaUpload, showToast]);
 
     // Cleanup audio on unmount — do NOT call audioRecorder.stop() here;
     // the useAudioRecorder hook manages its own native lifecycle.
@@ -752,31 +748,21 @@ export default function ChatRoomScreen() {
                 console.log('[E2EE] Keys generated successfully');
 
                 // ============================================
-                // STEP 2: Determine file metadata
+                // STEP 2: Determine file metadata and local URI
                 // ============================================
                 let fileName = '';
                 let contentType = '';
                 let fileExtension = '';
-                let fileData: Uint8Array | null = null;
+                let localUri = mediaUri;
 
                 if (mediaType === 'IMAGE' && mediaUri) {
                     fileName = `image_${Date.now()}.jpg`;
                     contentType = 'image/jpeg';
                     fileExtension = 'jpg';
-
-                    // Download image file
-                    const response = await fetch(mediaUri);
-                    fileData = new Uint8Array(await response.arrayBuffer());
-
                 } else if (mediaType === 'VOICE' && mediaUri) {
                     fileName = `voice_${Date.now()}.m4a`;
                     contentType = 'audio/mp4';
                     fileExtension = 'm4a';
-
-                    // Download voice note file
-                    const response = await fetch(mediaUri);
-                    fileData = new Uint8Array(await response.arrayBuffer());
-
                 } else if (mediaType === 'LOCATION') {
                     // Location doesn't have file upload; metadata is sent directly
                     console.log('[E2EE] Location payload (no file encryption needed)');
@@ -793,23 +779,25 @@ export default function ChatRoomScreen() {
                     contentType = 'image/gif';
                     fileExtension = 'gif';
 
-                    // Download GIF file
-                    const response = await fetch(mediaUri);
-                    fileData = new Uint8Array(await response.arrayBuffer());
+                    // Download GIF file to a temporary local file first
+                    console.log('[E2EE] Downloading GIF to local storage...');
+                    const tempGifPath = `${FileSystem.cacheDirectory}temp_${Date.now()}.gif`;
+                    const downloadResult = await FileSystem.downloadAsync(mediaUri, tempGifPath);
+                    localUri = downloadResult.uri;
 
                 } else {
                     showToast('Invalid media or missing file', 'error');
                     return;
                 }
 
+                if (!localUri) throw new Error('No local URI to encrypt');
+
                 // ============================================
                 // STEP 3: Encrypt file locally
                 // ============================================
-                console.log(`[E2EE] Encrypting ${mediaType} file (${fileData?.length || 0} bytes)...`);
-                if (!fileData) throw new Error('No file data to encrypt');
-
-                const encryptedData = await encryptFileData(fileData, aesKey, iv);
-                console.log(`[E2EE] Encryption complete: ${fileData.length} → ${encryptedData.length} bytes`);
+                console.log(`[E2EE] Encrypting ${mediaType} file from ${localUri}...`);
+                const ciphertext = await encryptFileData(localUri, aesKey, iv);
+                console.log(`[E2EE] Encryption complete: ${localUri} → Ciphertext length: ${ciphertext.length}`);
 
                 // ============================================
                 // STEP 4: Get presigned S3 upload URL
@@ -822,7 +810,7 @@ export default function ChatRoomScreen() {
                         method: 'POST',
                         body: JSON.stringify({
                             file_name: fileName,
-                            content_type: contentType,
+                            content_type: 'text/plain; charset=utf-8',
                         }),
                     }
                 );
@@ -833,13 +821,15 @@ export default function ChatRoomScreen() {
                 // ============================================
                 // STEP 5: Upload encrypted file to S3
                 // ============================================
-                console.log('[S3] Uploading encrypted file...');
+                // FileSystem.uploadAsync hangs on S3 presigned PUT URLs — use fetch instead.
+                // The encrypted data is a CryptoJS base64 ciphertext string.
+                // Uploading it as a string body is consistent with how decryptAndCacheMediaAsync
+                // reads it back (response.text() → ciphertext string → CryptoJS.decrypt).
+                console.log('[S3] Uploading encrypted ciphertext via fetch...');
                 const uploadResponse = await fetch(presignedUrl, {
                     method: 'PUT',
-                    body: encryptedData,
-                    headers: {
-                        'Content-Type': contentType,
-                    },
+                    body: ciphertext,
+                    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
                 });
 
                 if (!uploadResponse.ok) {
@@ -1131,6 +1121,7 @@ export default function ChatRoomScreen() {
                                 audioUri={payload.media?.url || payload.media_url || ''}
                                 messageId={item.message_id}
                                 isMe={isOwnMessage}
+                                mediaPayload={payload.media}
                             />
                         )}
 
