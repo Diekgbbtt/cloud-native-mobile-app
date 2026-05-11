@@ -436,3 +436,13 @@ After `terraform apply` completes, the following integration assertions validate
 
 - API Gateway runs **inside the LocalStack container**. HTTP_PROXY integrations target microservices via `http://host.docker.internal:<port>`. On macOS/Docker Desktop, `host.docker.internal` resolves correctly from within the container to the host machine where microservice containers publish their ports.
 - The integration base URL default (`http://localhost:4566`) is overridden at the environment level via `var.service_integration_base_urls` in `terraform/environments/dev/main.tf`. Never rely on the module default for actual routing.
+- A WAFv2 Web ACL (`aws_wafv2_web_acl.aws_api_gateway_waf`) is defined in this module and associated with the API Gateway stage via `aws_wafv2_web_acl_association`. Active managed rule groups and their priorities:
+
+| Priority | Rule group | Notes |
+|---|---|---|
+| 0 | `AWSManagedRulesCommonRuleSet` | `SizeRestrictions_BODY` overridden to `allow` — permits large media upload bodies |
+| 1 | `AWSManagedRulesKnownBadInputsRuleSet` | Blocks Log4j, Spring4Shell, JavaDeserialization patterns |
+| 2 | `AWSManagedRulesSQLiRuleSet` | SQL injection protection |
+| 3 | `AWSManagedRulesAmazonIpReputationList` | Blocks IPs flagged as bots/botnets/scanners |
+
+  CloudWatch metrics and sampled request logging are disabled (`cloudwatch_metrics_enabled = false`, `sampled_requests_enabled = false`). Enable via `visibility_config` once CloudWatch is configured. Plan-time config tests (`terraform test`) do not cover WAF resources.
