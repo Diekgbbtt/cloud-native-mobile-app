@@ -185,20 +185,19 @@ export default function CompleteProfileScreen() {
                 throw new Error('User authentication data not available');
             }
 
-            // Request location — hard gate: denial cancels registration
-            const { status } = await Location.requestForegroundPermissionsAsync();
-            if (status !== 'granted') {
-                setIsLoading(false);
-                Alert.alert(
-                    'Location Required',
-                    'Location permission is required to join Bubble.',
-                    [{ text: 'OK', onPress: () => router.replace('/welcome') }]
-                );
-                return;
+            // Location is optional at registration — Discovery will request it when first used.
+            let location_lat: number | null = null;
+            let location_lon: number | null = null;
+            try {
+                const { status } = await Location.requestForegroundPermissionsAsync();
+                if (status === 'granted') {
+                    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+                    location_lat = loc.coords.latitude;
+                    location_lon = loc.coords.longitude;
+                }
+            } catch {
+                // Location unavailable — proceed without it.
             }
-            const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-            const location_lat = loc.coords.latitude;
-            const location_lon = loc.coords.longitude;
 
             // PAYMENT GATE: For BUSINESS and INFLUENCER, require payment first
             if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {

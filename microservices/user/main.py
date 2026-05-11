@@ -728,6 +728,32 @@ def verify_code(req: VerifyCodeRequest):
         if e.response["Error"]["Code"] != "NotAuthorizedException":
             raise HTTPException(status_code=500, detail=f"Cognito confirmation failed: {str(e)}")
 
+    # Fetch sub and email from Cognito to create the DynamoDB profile stub.
+    # complete-registration relies on this stub existing.
+    try:
+        user_info = cognito_client.admin_get_user(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.username,
+        )
+        attrs = {a["Name"]: a["Value"] for a in user_info.get("UserAttributes", [])}
+        user_id = attrs.get("sub", "")
+        email = attrs.get("email", req.username)
+        if user_id:
+            existing = users_table.get_item(
+                Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+            ).get("Item")
+            if not existing:
+                users_table.put_item(Item={
+                    "PK": f"USER#{user_id}",
+                    "SK": "PROFILE",
+                    "email": email,
+                    "status": "DISABLED",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                })
+                print(f"[USER_SVC] Profile stub created for user {user_id}")
+    except Exception as e:
+        print(f"[USER_SVC] Warning: could not create profile stub: {e}")
+
     verification_codes_table.delete_item(Key={"username": req.username})
 
     print(f"[USER_SVC] Account verified for user {req.username}")

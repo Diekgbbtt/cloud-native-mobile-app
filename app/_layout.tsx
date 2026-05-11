@@ -1,3 +1,4 @@
+import 'react-native-get-random-values';
 import { useEffect, useRef, useState } from 'react';
 import { View, StyleSheet, Text, Animated } from 'react-native';
 import { Stack, useRouter, useSegments, useRootNavigationState } from 'expo-router';
