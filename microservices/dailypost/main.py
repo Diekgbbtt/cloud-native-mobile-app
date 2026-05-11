@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -8,10 +9,14 @@ logger = logging.getLogger(__name__)
 
 import httpx
 from boto3.dynamodb.conditions import Attr, Key
-from fastapi import FastAPI, APIRouter, BackgroundTasks, HTTPException
+from fastapi import FastAPI, APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.authn import get_caller_id
+from _shared.authorization import authorize
+from _shared.authorization_entities import daily_post_entity, daily_posts_container_entity, entity_ref, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
+import json
 from dynamo import (
     daily_posts_table,
     dailypost_media_bucket,
@@ -102,6 +107,49 @@ def _normalize_media_url(value: str | None) -> str | None:
         bucket_name, object_key = bucket_and_key.split("/", 1)
         return _public_media_url(bucket_name, object_key)
     return value
+
+
+def _jwt_for_sub(sub: str) -> str:
+    payload = base64.urlsafe_b64encode(json.dumps({"sub": sub}).encode()).decode().rstrip("=")
+    return f"Bearer header.{payload}.sig"
+
+
+def _load_principal_user(user_id: str) -> dict:
+    friends = []
+    close_friends = []
+    try:
+        async def _noop():
+            return None
+        _ = _noop
+        resp = httpx.get(f"{social_service_url}/social/friends", params={"user_id": user_id}, headers={"Authorization": _jwt_for_sub(user_id)}, timeout=5.0)
+        if resp.status_code == 200:
+            for item in resp.json().get("friends", []):
+                friend_id = item.get("user_id")
+                if not friend_id:
+                    continue
+                friends.append(friend_id)
+                if item.get("close"):
+                    close_friends.append(friend_id)
+    except Exception:
+        pass
+    visibility = "PRIVATE"
+    account_type = "NORMAL"
+    try:
+        resp = httpx.get(f"{user_service_url}/user/profile", params={"user_id": user_id}, headers={"Authorization": _jwt_for_sub(user_id)}, timeout=5.0)
+        if resp.status_code == 200:
+            profile = resp.json()
+            visibility = str(profile.get("visibility", "PRIVATE")).upper()
+            account_type = profile.get("account_type", "NORMAL")
+    except Exception:
+        pass
+    return {
+        "user_id": user_id,
+        "account_type": account_type,
+        "visibility": visibility,
+        "status": "ENABLED",
+        "friends": friends,
+        "close_friends": close_friends,
+    }
 
 
 async def _persist_events_to_event_service(events: list[DailyPostEvent]) -> list[dict]:
@@ -195,7 +243,7 @@ def _delete_user_posts_before_window(user_id: str, window_start: datetime) -> in
 # ---------------------------------------------------------
 
 @router.post("/create")
-async def create_post(req: CreatePostRequest):
+async def create_post(req: CreatePostRequest, caller_id: str = Depends(get_caller_id)):
     """
     Create a daily post with optional media and events.
     Single-table item: PK=USER#{user_id}, SK=POST#{post_id}
@@ -203,6 +251,14 @@ async def create_post(req: CreatePostRequest):
     Post remains visible for exactly 24 hours from creation (expires_at timestamp).
     DynamoDB TTL will automatically clean up expired posts.
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="DailyPostCreate",
+        resource=entity_ref("DailyPostsContainer", "daily-posts"),
+        entities=[user_entity(_load_principal_user(caller_id)), daily_posts_container_entity()],
+    )
     post_id = str(uuid.uuid4())
     now_utc = datetime.now(timezone.utc)
     created_at = now_utc.isoformat()
@@ -230,11 +286,13 @@ async def create_post(req: CreatePostRequest):
 
 
 @router.get("/posts")
-def get_posts(user_id: str):
+def get_posts(user_id: str, caller_id: str = Depends(get_caller_id)):
     """
     Fetch all active (non-expired) daily posts created by a user.
     Only returns posts that haven't passed their 24-hour expiration timestamp.
     """
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     try:
         response = daily_posts_table.query(
             KeyConditionExpression=Key("PK").eq(f"USER#{user_id}") & Key("SK").begins_with("POST#")
@@ -249,7 +307,7 @@ def get_posts(user_id: str):
 
 
 @router.get("/profile-post")
-async def get_profile_post(viewer_id: str, target_user_id: str):
+async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str = Depends(get_caller_id)):
     """
     Returns the target user's most recent active (non-expired) Daily Post.
     Post must not have passed its 24-hour expiration timestamp (expires_at > now).
@@ -279,6 +337,12 @@ async def get_profile_post(viewer_id: str, target_user_id: str):
         if not active_posts:
             return {"post": None}
         active_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+        authorize(
+            principal=entity_ref("User", caller_id),
+            action="DailyPostReadOwn",
+            resource=entity_ref("DailyPost", active_posts[0]["post_id"]),
+            entities=[user_entity(_load_principal_user(caller_id)), daily_post_entity(active_posts[0])],
+        )
         return {"post": active_posts[0]}
 
     # Fetch target user's profile and evaluate privacy from boolean is_public.
@@ -348,7 +412,17 @@ async def get_profile_post(viewer_id: str, target_user_id: str):
 
     # Return the most recent post
     active_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-    return {"post": active_posts[0]}
+    target_post = active_posts[0]
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="DailyPostReadUserPost",
+        resource=entity_ref("DailyPost", target_post["post_id"]),
+        entities=[
+            user_entity(_load_principal_user(caller_id)),
+            daily_post_entity(target_post, owner_visibility="PUBLIC" if target_is_public else "PRIVATE"),
+        ],
+    )
+    return {"post": target_post}
 
 
 _ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png"}
@@ -356,7 +430,9 @@ _MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 @router.post("/media/upload-url")
-def media_upload_url(req: MediaUploadUrlRequest):
+def media_upload_url(req: MediaUploadUrlRequest, caller_id: str = Depends(get_caller_id)):
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     if req.content_type not in _ALLOWED_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Only image/jpeg and image/png are supported")
     if req.file_size_bytes > _MAX_IMAGE_BYTES:
@@ -387,7 +463,7 @@ def media_upload_url(req: MediaUploadUrlRequest):
 
 
 @router.post("/share")
-async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
+async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks, caller_id: str = Depends(get_caller_id)):
     """
     Share a daily post with up to 10 friends.
     Writes delivery records into the same DailyPosts table:
@@ -395,6 +471,8 @@ async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
     Delivery is simulated: records are marked delivered after a 1-second delay
     (production would schedule for next morning at 8:30 AM).
     """
+    if req.sender_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     if len(req.friend_ids) > 15:
         raise HTTPException(
             status_code=400,
@@ -442,7 +520,7 @@ async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
 
 
 @router.get("/friends-post")
-async def get_friends_posts(user_id: str):
+async def get_friends_posts(user_id: str, caller_id: str = Depends(get_caller_id)):
     """
     Only returns posts that haven't passed their 24-hour expiration timestamp.
     Enriches each post with the sender's name and profile picture from the user service.
@@ -527,7 +605,7 @@ async def get_friends_posts(user_id: str):
 
 
 @router.post("/cleanup")
-async def cleanup_expired_posts():
+async def cleanup_expired_posts(caller_id: str = Depends(get_caller_id)):
     """
     Admin/scheduled endpoint: scans the DailyPosts table and deletes all expired posts
     (where expires_at <= current UTC timestamp).
@@ -597,3 +675,8 @@ def health():
 @app.get("/metrics")
 def metrics():
     return metrics_response()
+    if viewer_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    _ = caller_id

@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 logger = logging.getLogger(__name__)
 
 import httpx
-from fastapi import FastAPI, APIRouter, HTTPException, Query
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, Query
+from _shared.authn import get_caller_id
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
@@ -111,9 +112,16 @@ def _get_affinity_scores(user_id: str) -> dict[str, int]:
 router = APIRouter(prefix="/feed")
 
 
+def _effective_user_id(requested_user_id: str | None, caller_id: str) -> str:
+    if requested_user_id and requested_user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return caller_id
+
+
 @router.get("/main")
-def main_feed(user_id: str):
+def main_feed(user_id: str | None = None, caller_id: str = Depends(get_caller_id)):
     """Fetch all content posted by this user."""
+    user_id = _effective_user_id(user_id, caller_id)
     resp = content_table.query(
         KeyConditionExpression=Key("PK").eq(f"USER#{user_id}")
     )
@@ -121,8 +129,9 @@ def main_feed(user_id: str):
 
 
 @router.get("/daily-posts")
-async def daily_posts(user_id: str):
+async def daily_posts(user_id: str | None = None, caller_id: str = Depends(get_caller_id)):
     """Fetch delivered daily posts for this user by calling the dailypost service."""
+    user_id = _effective_user_id(user_id, caller_id)
     async with httpx.AsyncClient(timeout=10) as client:
         resp = await client.get(f"{DAILYPOST_SERVICE_URL}/dailypost/friends-post?user_id={user_id}")
         resp.raise_for_status()
@@ -139,13 +148,14 @@ def search(username: str):
 
 
 @router.get("/inner-circle")
-def get_inner_circle(user_id: str):
+def get_inner_circle(user_id: str | None = None, caller_id: str = Depends(get_caller_id)):
     """
     Inner Circle feed: aggregates active (non-expired) daily posts AND upcoming
     CLOSE_CIRCLE events from the top 15 most-active CLOSE friends ranked by a
     combined score of affinity interaction count (NF2) + active post count (NF4).
     Affinity scores are fetched in parallel with post queries to avoid blocking.
     """
+    user_id = _effective_user_id(user_id, caller_id)
     friend_ids = _get_close_friends(user_id)
 
     if not friend_ids:
@@ -224,7 +234,7 @@ def get_inner_circle(user_id: str):
 
 
 @router.get("/friend-circle")
-def get_friend_circle(user_id: str):
+def get_friend_circle(user_id: str | None = None, caller_id: str = Depends(get_caller_id)):
     """
     Friend-circle feed: upcoming events (start_time > now) with
     visibility=FRIEND_CIRCLE from all accepted friends (status=FRIENDS,
@@ -238,6 +248,7 @@ def get_friend_circle(user_id: str):
     Each event is enriched with creator_username and creator_picture_url.
     Returns {"count": N, "items": [...]}.
     """
+    user_id = _effective_user_id(user_id, caller_id)
     friend_ids = _get_all_friends(user_id)
 
     if not friend_ids:
@@ -335,15 +346,17 @@ def _get_spatial_events(user_id: str, lat: float, lon: float, is_around: bool):
 
 @router.get("/around")
 def get_feed_around(
-    user_id: str,
+    user_id: str | None = None,
     lat: str = Query(None),
     lon: str = Query(None),
     offset: int = 0,
-    limit: int = 50
+    limit: int = 50,
+    caller_id: str = Depends(get_caller_id),
 ):
     """
     Spatial discovery: Return global events around the user's location.
     """
+    user_id = _effective_user_id(user_id, caller_id)
     if lat is None or lon is None:
         raise HTTPException(status_code=400, detail="Missing lat or lon")
     try:
@@ -359,15 +372,17 @@ def get_feed_around(
 
 @router.get("/beyond")
 def get_feed_beyond(
-    user_id: str,
+    user_id: str | None = None,
     lat: str = Query(None),
     lon: str = Query(None),
     offset: int = 0,
-    limit: int = 50
+    limit: int = 50,
+    caller_id: str = Depends(get_caller_id),
 ):
     """
     Spatial discovery: Return global events beyond the immediate user's location.
     """
+    user_id = _effective_user_id(user_id, caller_id)
     if lat is None or lon is None:
         raise HTTPException(status_code=400, detail="Missing lat or lon")
     try:

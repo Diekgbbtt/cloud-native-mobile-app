@@ -4,9 +4,12 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 from enum import Enum
 from botocore.exceptions import ClientError
-from boto3.dynamodb.conditions import Attr
-from fastapi import FastAPI, APIRouter, HTTPException, Request, Response
+from boto3.dynamodb.conditions import Attr, Key
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.authn import get_caller_id
+from _shared.authorization import authorize
+from _shared.authorization_entities import entity_ref, string_attr, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 
@@ -162,8 +165,61 @@ def _parse_query_value(value: str):
         return value
 
 
+def _user_id_from_item(item: dict) -> str:
+    return item.get("user_id") or item.get("PK", "").removeprefix("USER#")
+
+
+def _friend_sets_for_user(user_id: str) -> tuple[list[str], list[str]]:
+    try:
+        from dynamo import social_graph_table  # local import to avoid circular assumptions
+
+        graph_resp = social_graph_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+            FilterExpression=Attr("status").eq("FRIENDS"),
+        )
+        friends = []
+        close_friends = []
+        for item in graph_resp.get("Items", []):
+            friend_id = item.get("SK", "").removeprefix("FRIEND#")
+            if not friend_id:
+                continue
+            friends.append(friend_id)
+            if item.get("close") is True:
+                close_friends.append(friend_id)
+        return friends, close_friends
+    except Exception:
+        return [], []
+
+
+def _load_user_for_authz(user_id: str) -> dict:
+    item = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}).get("Item")
+    if not item:
+        raise HTTPException(status_code=404, detail="User profile not found")
+    friends, close_friends = _friend_sets_for_user(user_id)
+    result = dict(item)
+    result["user_id"] = _user_id_from_item(item)
+    result["friends"] = friends
+    result["close_friends"] = close_friends
+    return result
+
+
+def _authorize_user_read(caller_id: str, target_item: dict) -> None:
+    principal_user = _load_user_for_authz(caller_id)
+    target_user = dict(target_item)
+    target_user["user_id"] = _user_id_from_item(target_item)
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="UserRead",
+        resource=entity_ref("User", target_user["user_id"]),
+        entities=[
+            user_entity(principal_user),
+            user_entity(target_user, friends=target_user.get("friends", []), close_friends=target_user.get("close_friends", [])),
+        ],
+    )
+
+
 @router.put("/profile")
-def update_profile(req: RegisterRequest):
+def update_profile(req: RegisterRequest, caller_id: str = Depends(get_caller_id)):
     """
     Idempotent profile update endpoint.
     Creates profile if not exists, updates if exists.
@@ -171,6 +227,8 @@ def update_profile(req: RegisterRequest):
     PK = USER#<user_id>
     SK = PROFILE
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     print(f"[USER_SVC] Upserting profile for user_id: {req.user_id}")
     
     created_at = req.created_at or datetime.now(timezone.utc).isoformat()
@@ -199,12 +257,14 @@ def update_profile(req: RegisterRequest):
 
 
 @router.post("/complete-registration")
-def complete_registration(req: CompleteRegistrationRequest):
+def complete_registration(req: CompleteRegistrationRequest, caller_id: str = Depends(get_caller_id)):
     """
     Transition a DISABLED user stub to ENABLED after onboarding.
     PK = USER#{user_id}, SK = PROFILE
     Location is optional - user can complete registration without location.
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     item = users_table.get_item(
         Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
     ).get("Item")
@@ -263,7 +323,9 @@ def complete_registration(req: CompleteRegistrationRequest):
 
 
 @router.post("/subscription/mock-pay")
-def mock_pay_subscription(req: MockPaymentRequest):
+def mock_pay_subscription(req: MockPaymentRequest, caller_id: str = Depends(get_caller_id)):
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     print("[PAYMENT] Processing dummy payment for $10.00... Success!")
 
     item = users_table.get_item(
@@ -307,7 +369,7 @@ def mock_pay_subscription(req: MockPaymentRequest):
 
 
 @router.patch("/profile")
-def patch_profile(user_id: str, updates: ProfilePatchRequest):
+def patch_profile(user_id: str, updates: ProfilePatchRequest, caller_id: str = Depends(get_caller_id)):
     """
     Partial profile update endpoint.
     Only updates fields that are provided in the request.
@@ -316,6 +378,8 @@ def patch_profile(user_id: str, updates: ProfilePatchRequest):
     """
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     
     print(f"[USER_SVC] Patching profile for user_id: {user_id}")
     
@@ -404,7 +468,7 @@ def patch_profile(user_id: str, updates: ProfilePatchRequest):
 
 
 @router.get("/profile")
-def public_profile(user_id: str):
+def public_profile(user_id: str, caller_id: str = Depends(get_caller_id)):
     """
     Fetch a user's PUBLIC profile by user_id (query parameter).
     Returns only non-sensitive fields for display on another user's profile screen.
@@ -422,6 +486,7 @@ def public_profile(user_id: str):
         if not item:
             print(f"[USER_SVC] Profile not found for user_id: {user_id}")
             raise HTTPException(status_code=404, detail="User profile not found")
+        _authorize_user_read(caller_id, item)
         
         # Return only public-facing fields
         public_item = {
@@ -453,7 +518,9 @@ _MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 @router.post("/media/profile-upload-url")
-def profile_upload_url(req: ProfileMediaUploadUrlRequest):
+def profile_upload_url(req: ProfileMediaUploadUrlRequest, caller_id: str = Depends(get_caller_id)):
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     if req.content_type not in _ALLOWED_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Only image/jpeg and image/png are supported")
     if req.file_size_bytes > _MAX_IMAGE_BYTES:
@@ -486,7 +553,7 @@ def profile_upload_url(req: ProfileMediaUploadUrlRequest):
 
 
 @router.delete("/profile")
-def delete_profile(user_id: str):
+def delete_profile(user_id: str, caller_id: str = Depends(get_caller_id)):
     """
     GDPR-compliant user account deletion endpoint.
     Requires authentication (Cognito authorizer).
@@ -495,6 +562,8 @@ def delete_profile(user_id: str):
     """
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     
     print(f"[USER_SVC] Deleting account for user_id: {user_id}")
     
@@ -883,7 +952,7 @@ def reset_password(req: ResetPasswordRequest):
 # ---------------------------------------------------------
 
 @router.put("/public-key", status_code=204)
-def upsert_public_key(user_id: str, req: PublicKeyRequest):
+def upsert_public_key(user_id: str, req: PublicKeyRequest, caller_id: str = Depends(get_caller_id)):
     """
     Store the caller's RSA-OAEP public key.  Called once after first login
     (or when the device regenerates a key pair).  The private key never
@@ -894,6 +963,8 @@ def upsert_public_key(user_id: str, req: PublicKeyRequest):
     """
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
 
     existing = users_table.get_item(
         Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
@@ -912,7 +983,7 @@ def upsert_public_key(user_id: str, req: PublicKeyRequest):
 
 
 @router.get("/public-key")
-def get_public_key(user_id: str):
+def get_public_key(user_id: str, caller_id: str = Depends(get_caller_id)):
     """
     Retrieve any user's RSA-OAEP public key so the caller can encrypt a
     message AES key for that recipient.  Accessible to any authenticated user.
@@ -922,6 +993,7 @@ def get_public_key(user_id: str):
     """
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    _ = caller_id
 
     resp = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PUBLIC_KEY"})
     item = resp.get("Item")
@@ -952,10 +1024,12 @@ app.add_middleware(
 app.add_middleware(LatencyMiddleware, service_name="user")
 
 @router.patch("/location", status_code=204)
-def patch_location(payload: LocationPatchRequest, user_id: str):
+def patch_location(payload: LocationPatchRequest, user_id: str, caller_id: str = Depends(get_caller_id)):
     """Persist user's most-recent coordinates and capture timestamp."""
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     if not (-90.0 <= payload.lat <= 90.0) or not (-180.0 <= payload.lon <= 180.0):
         raise HTTPException(status_code=400, detail="lat/lon out of range")
 
