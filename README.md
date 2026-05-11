@@ -62,41 +62,28 @@ password : TestPass123A
 
 ## Auth flow
 
-The app supports two sign-in methods on the login screen:
-
-### Username / password (Cognito)
-Standard `USER_PASSWORD_AUTH` flow via the Cognito SDK. After login, the app decodes the Cognito `IdToken` (base64) to extract the `sub` claim as the user's `user_id`. If no profile exists yet, the user is routed to the complete-profile screen. Unconfirmed accounts (LocalStack dev edge case) show a verification prompt instead of an error. Signup accepts "Acceptable" strength passwords or higher.
+The app supports one sign-in method: **Google Sign-In**.
 
 ### Google Sign-In
-Tapping "Continue with Google" calls `GoogleSignin.signIn()` (via `@react-native-google-signin/google-signin`) and uses the returned `idToken` directly. The app POSTs `{ idToken, location_lat, location_lon }` to `POST /auth/google` on the API Gateway. The Lambda exchanges the Google token for Cognito tokens and returns an enriched response containing Cognito tokens (`AccessToken`, `IdToken`, `RefreshToken`) plus profile fields (`user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_new_user`). The app stores those fields in the `user` state, so all subsequent authenticated API calls work identically. The frontend no longer stores `phone` in user state.
+
+Tapping "Continue with Google" calls `GoogleSignin.signIn()` (via `@react-native-google-signin/google-signin`) and POSTs the returned `idToken` to `POST /auth/google` on the API Gateway. The Lambda exchanges the Google token for Cognito tokens and returns Cognito tokens plus profile fields (`user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_new_user`).
+
+Google Sign-In requires a development build (`npm run ios` / `npm run android`). It does not work in Expo Go — the app officially requires a native build.
 
 **Two-phase registration for new Google users (`is_new_user: true`):**
 
-When the Lambda returns `is_new_user: true`, the app routes to `app/complete-profile.tsx` (Panel 2) before entering the main tabs. This screen collects:
+When the Lambda returns `is_new_user: true`, the app routes to `app/complete-profile.tsx` before entering the main tabs. This screen collects:
 
 1. **Username** — 3–30 characters, `[a-zA-Z0-9_-]+`
 2. **Account type** — `NORMAL` / `INFLUENCER` / `BUSINESS` (default: `NORMAL`)
 3. **Profile visibility** — `PUBLIC` / `PRIVATE` (default: `PUBLIC`)
 4. **Profile picture** — optional; uploaded via presigned S3 URL (`POST /user/media/profile-upload-url`)
 
-On submit, the screen requests foreground location permission via `expo-location`. If denied, registration is cancelled and the user is sent back to `/welcome`. If granted:
+On submit, the screen requests foreground location permission via `expo-location`. If denied, registration is cancelled and the user is returned to `/welcome` (the DISABLED stub is cleaned by DynamoDB TTL). If granted:
 - `NORMAL` accounts: calls `POST /user/complete-registration` directly, then navigates to `/(tabs)`.
-- `INFLUENCER` / `BUSINESS` accounts: navigates to `app/subscription.tsx` with all params; that screen calls `POST /user/complete-registration` after simulated payment, then navigates to `/(tabs)`.
+- `INFLUENCER` / `BUSINESS` accounts: navigates to `app/subscription.tsx` with all registration params; that screen handles simulated payment then navigates to `/(tabs)`.
 
 Both paths set `updateUser({ is_new_user: false })` in auth state upon success.
-
-Google Sign-In requires a development build (`npx expo run:ios` / `npx expo run:android`). It will not work in Expo Go because the native Google Sign-In SDK must be compiled into the app.
-
-**Expo Go guard:** The app detects its run context via `Constants.appOwnership` (from `expo-constants`). When `appOwnership === 'expo'` (Expo Go), the "Continue with Google" button and the OR divider are hidden entirely — only username/password login is shown. When running as a native build (`appOwnership` is `null` or `'standalone'`), both sign-in methods are available.
-
-**Two operational modes:**
-
-| Mode | Command | Google Sign-In | Use case |
-|---|---|---|---|
-| Native build (local emulator) | `npx expo run:ios` or `npx expo run:android` | Available | Development on Mac with iOS Simulator / Android Emulator |
-| Expo Go (external device via QR) | `npx expo start` → scan QR | Hidden | Testing on a physical device without recompiling |
-
-After the first `npx expo run:ios`/`npx expo run:android`, subsequent JS-only changes only need `npx expo start` — the native binary stays installed on the emulator and fast refresh handles JS updates.
 
 **Env vars used:**
 - `EXPO_PUBLIC_API_BASE_URL` — base URL for the `/auth/google` Lambda endpoint (auto-populated by `terraform apply`)

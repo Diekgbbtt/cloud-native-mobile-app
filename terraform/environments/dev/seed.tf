@@ -36,41 +36,6 @@ resource "null_resource" "seed_cognito_test_user" {
     POOL_ID="${module.cognito.cognito_user_pool_id}"
     PASSWORD="TestPass123A"
 
-    for i in $(seq -f "%03g" 0 30); do
-      EMAIL="test.user$i@example.com"
-      USERNAME="testuser$i"
-      PK="USER#$i"
-
-      echo "Creating user $USERNAME..."
-
-      awslocal cognito-idp admin-create-user \
-        --region eu-west-3 \
-        --user-pool-id "$POOL_ID" \
-        --username "$EMAIL" \
-        --user-attributes Name=email,Value="$EMAIL" Name=email_verified,Value=true \
-        --message-action SUPPRESS >/dev/null 2>&1 || true
-
-      awslocal cognito-idp admin-set-user-password \
-        --region eu-west-3 \
-        --user-pool-id "$POOL_ID" \
-        --username "$EMAIL" \
-        --password "$PASSWORD" \
-        --permanent >/dev/null
-
-      awslocal dynamodb put-item \
-        --region eu-west-3 \
-        --table-name Users \
-        --item "{
-          \"PK\":{\"S\":\"$PK\"},
-          \"SK\":{\"S\":\"PROFILE\"},
-          \"username\":{\"S\":\"$USERNAME\"},
-          \"email\":{\"S\":\"$EMAIL\"},
-          \"account_type\":{\"S\":\"USER\"},
-          \"visibility\":{\"S\":\"public\"},
-          \"created_at\":{\"S\":\"2026-05-03T00:00:00Z\"}
-        }" >/dev/null
-    done
-
     # Seed e2e test user (ID=999) used by e2e tests
     awslocal cognito-idp admin-create-user \
       --region eu-west-3 \
@@ -99,7 +64,7 @@ resource "null_resource" "seed_cognito_test_user" {
         \"created_at\":{\"S\":\"2026-05-03T00:00:00Z\"}
       }" >/dev/null
 
-    echo "Successfully seeded 31 users + e2e test user (ID=999)."
+    echo "Successfully seeded e2e test user (ID=999)."
   '
 EOT
   }

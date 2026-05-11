@@ -339,6 +339,23 @@ resource "aws_dynamodb_table" "messages" {
   }
 }
 
+resource "aws_dynamodb_table" "verification_codes" {
+  name         = "VerificationCodes"
+  billing_mode = "PAY_PER_REQUEST"
+
+  hash_key = "username"
+
+  attribute {
+    name = "username"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expires_at"
+    enabled        = true
+  }
+}
+
 resource "aws_dynamodb_table" "affinity_tracker" {
   name         = "AffinityTracker"
   billing_mode = "PAY_PER_REQUEST"

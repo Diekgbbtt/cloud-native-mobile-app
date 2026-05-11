@@ -63,15 +63,6 @@ jest.mock('expo-image', () => {
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 
-jest.mock('react-native-get-random-values', () => {});
-
-jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
-  CognitoIdentityProviderClient: jest.fn().mockImplementation(() => ({ send: jest.fn() })),
-  InitiateAuthCommand: jest.fn(),
-  SignUpCommand: jest.fn(),
-  AdminConfirmSignUpCommand: jest.fn(),
-}));
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -186,10 +177,11 @@ describe('CompleteProfileScreen — username validation invalid chars', () => {
   });
 });
 
-describe('CompleteProfileScreen — normal flow ignores denied location', () => {
-  it('still completes NORMAL registration when location is denied', async () => {
+describe('CompleteProfileScreen — location permission denied (optional)', () => {
+  it('proceeds with registration even when location permission is denied', async () => {
     deniedLocation();
-    (authenticatedFetch as jest.Mock).mockResolvedValue({});
+    (authenticatedFetch as jest.Mock).mockResolvedValue({ available: true });
+    jest.spyOn(Alert, 'alert');
 
     const { getByPlaceholderText, getByText } = renderScreen();
     fireEvent.changeText(getByPlaceholderText('Enter your username'), 'alicesmith');
@@ -202,13 +194,14 @@ describe('CompleteProfileScreen — normal flow ignores denied location', () => 
         expect.objectContaining({ method: 'POST' }),
       );
     });
-    expect(mockUpdateUser).toHaveBeenCalledWith({
-      is_new_user: false,
-      account_type: 'NORMAL',
-      is_public: true,
-      username: 'alicesmith',
-    });
-    expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)');
+
+    // No location-required alert or redirect to /welcome
+    expect(Alert.alert).not.toHaveBeenCalledWith(
+      'Location Required',
+      expect.any(String),
+      expect.anything(),
+    );
+    expect(mockRouterReplace).not.toHaveBeenCalledWith('/welcome');
   });
 });
 
@@ -229,8 +222,8 @@ describe('CompleteProfileScreen — INFLUENCER routes to subscription', () => {
             username: 'alicesmith',
             account_type: 'INFLUENCER',
             visibility: 'public',
-            location_lat: null,
-            location_lon: null,
+            location_lat: 47.3769,
+            location_lon: 8.5417,
           }),
         }),
       );

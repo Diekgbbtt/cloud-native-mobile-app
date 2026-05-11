@@ -33,61 +33,11 @@ class TestHealth:
         assert r.json() == {"ok": True}
 
 
-# ── registration ─────────────────────────────────────────
-
-class TestRegister:
-    def test_register_success(self, user_client):
-        r = user_client.post("/user/register", json=_register_payload())
-        assert r.status_code == 200
-        data = r.json()
-        assert data["PK"] == "USER#u1"
-        assert data["SK"] == "PROFILE"
-        assert data["username"] == "alice"
-
-    def test_register_duplicate(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
-        r = user_client.post("/user/register", json=_register_payload())
-        assert r.status_code == 409
-
-    def test_register_normalizes_s3_url(self, user_client):
-        payload = _register_payload(
-            profile_picture_url="s3://user-media/u1/pic.jpg"
-        )
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-        assert "localhost:4566" in r.json()["profile_picture_url"]
-        assert "s3://" not in r.json()["profile_picture_url"]
-
-    def test_register_sets_created_at(self, user_client):
-        r = user_client.post("/user/register", json=_register_payload())
-        assert "created_at" in r.json()
-
-    def test_register_custom_created_at(self, user_client):
-        payload = _register_payload(created_at="2024-01-01T00:00:00Z")
-        r = user_client.post("/user/register", json=payload)
-        assert r.json()["created_at"] == "2024-01-01T00:00:00Z"
-
-    def test_register_response_does_not_include_phone(self, user_client):
-        r = user_client.post("/user/register", json=_register_payload())
-        assert r.status_code == 200
-        assert "phone" not in r.json()
-
-    def test_register_response_does_not_include_is_verified(self, user_client):
-        """The register schema no longer exposes is_verified in responses or stored profiles."""
-        r = user_client.post("/user/register", json=_register_payload(user_id="u15"))
-        assert r.status_code == 200
-        data = r.json()
-        assert "is_verified" not in data
-
-        profile = user_client.get("/user/profile", params={"user_id": "u15"}).json()
-        assert "is_verified" not in profile
-
-
 # ── profile ──────────────────────────────────────────────
 
 class TestProfile:
     def test_get_profile(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
+        user_client.put("/user/profile", json=_register_payload())
         r = user_client.get("/user/profile", params={"user_id": "u1"})
         assert r.status_code == 200
         assert r.json()["username"] == "alice"
@@ -100,7 +50,7 @@ class TestProfile:
         payload = _register_payload(
             profile_picture_url="s3://user-media/u1/pic.jpg"
         )
-        user_client.post("/user/register", json=payload)
+        user_client.put("/user/profile", json=payload)
         r = user_client.get("/user/profile", params={"user_id": "u1"})
         assert "s3://" not in r.json()["profile_picture_url"]
 
@@ -185,7 +135,7 @@ class TestMediaUpload:
 
 class TestSearch:
     def test_search_by_username(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
+        user_client.put("/user/profile", json=_register_payload())
         r = user_client.get("/user/search", params={"q": "alice"})  # ← was "username"
         assert r.status_code == 200
         data = r.json()
@@ -201,12 +151,12 @@ class TestSearch:
         assert r.json()["count"] == 0
 
     def test_search_by_account_type(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
+        user_client.put("/user/profile", json=_register_payload())
         r = user_client.get("/user/search", params={"q": "alice"})  # ← handler has no account_type filter
         assert r.json()["count"] == 1
 
     def test_search_by_user_id(self, user_client):
-        user_client.post("/user/register", json=_register_payload())
+        user_client.put("/user/profile", json=_register_payload())
         r = user_client.get("/user/search", params={"q": "alice"})  # handler searches username/first/last name
         assert r.json()["count"] == 1
 
@@ -286,52 +236,6 @@ class TestSearch:
 #             json={"action": "block", "user_id": "u1", "friend_id": "u2"},
 #         )
 #         assert r.status_code == 400
-
-
-# ── new optional registration fields ─────────────────────
-
-class TestRegisterNewFields:
-    def test_register_with_first_last_name(self, user_client):
-        """first_name and last_name supplied — both must be stored and returned via GET /user/profile."""
-        payload = _register_payload(user_id="u10", first_name="John", last_name="Doe")
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-        assert r.json()["first_name"] == "John"
-        assert r.json()["last_name"] == "Doe"
-
-        profile = user_client.get("/user/profile", params={"user_id": "u10"}).json()
-        assert profile["first_name"] == "John"
-        assert profile["last_name"] == "Doe"
-
-    def test_register_default_first_last_name_empty(self, user_client):
-        """Omitting first_name / last_name must default to empty string in stored profile."""
-        payload = _register_payload(user_id="u11")
-        # ensure the keys are absent from the payload
-        payload.pop("first_name", None)
-        payload.pop("last_name", None)
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-
-        profile = user_client.get("/user/profile", params={"user_id": "u11"}).json()
-        assert profile.get("first_name", None) == ""
-        assert profile.get("last_name", None) == ""
-
-    def test_register_with_all_new_fields(self, user_client):
-        """The optional registration fields must round-trip correctly."""
-        payload = _register_payload(
-            user_id="u14",
-            first_name="Jane",
-            last_name="Smith",
-        )
-        r = user_client.post("/user/register", json=payload)
-        assert r.status_code == 200
-        data = r.json()
-        assert data["first_name"] == "Jane"
-        assert data["last_name"] == "Smith"
-
-        profile = user_client.get("/user/profile", params={"user_id": "u14"}).json()
-        assert profile["first_name"] == "Jane"
-        assert profile["last_name"] == "Smith"
 
 
 # ── complete-registration helpers ────────────────────────
@@ -494,64 +398,6 @@ class TestUserHelpers:
         assert user_main._parse_query_value("FALSE") is False
         assert str(user_main._parse_query_value("12.5")) == "12.5"
         assert user_main._parse_query_value("hello") == "hello"
-
-
-class TestEnsureProfile:
-    def test_creates_disabled_stub_for_new_user(self):
-        user_main = _load_user_main()
-
-        result = user_main.ensure_profile(
-            user_id="new-user",
-            email="new.user@example.com",
-            first_name="New",
-            last_name="User",
-        )
-
-        assert result["is_new_user"] is True
-        assert result["profile"]["status"] == "DISABLED"
-        assert result["profile"]["username"] == "new.user"
-        assert result["profile"]["auth_provider"] == "cognito"
-        assert result["profile"]["ttl"] > 0
-
-    def test_existing_profile_reports_not_new_when_enabled(self):
-        user_main = _load_user_main()
-        _seed_profile("existing-user", status="ENABLED", username="existing")
-
-        result = user_main.ensure_profile(user_id="existing-user")
-
-        assert result["is_new_user"] is False
-        assert result["profile"]["status"] == "ENABLED"
-
-    def test_existing_profile_reports_new_when_disabled(self):
-        user_main = _load_user_main()
-        _seed_profile("disabled-user", status="DISABLED", username="disabled")
-
-        result = user_main.ensure_profile(user_id="disabled-user")
-
-        assert result["is_new_user"] is True
-        assert result["profile"]["status"] == "DISABLED"
-
-    def test_missing_user_id_returns_400(self):
-        user_main = _load_user_main()
-
-        with pytest.raises(user_main.HTTPException) as exc_info:
-            user_main.ensure_profile("")
-
-        assert exc_info.value.status_code == 400
-
-    def test_internal_error_returns_500(self, monkeypatch):
-        user_main = _load_user_main()
-
-        class BrokenUsersTable:
-            def get_item(self, *args, **kwargs):
-                raise RuntimeError("boom")
-
-        monkeypatch.setattr(user_main, "users_table", BrokenUsersTable())
-
-        with pytest.raises(user_main.HTTPException) as exc_info:
-            user_main.ensure_profile("broken")
-
-        assert exc_info.value.status_code == 500
 
 
 class TestUpdateProfile:
@@ -787,21 +633,22 @@ class TestPatchProfile:
 class TestDeleteProfile:
     def test_deletes_profile_and_cognito_user(self, monkeypatch):
         user_main = _load_user_main()
-        _seed_profile("u-delete")
+        _seed_profile("u-delete", email="alice@example.com")
 
-        called = {}
+        calls = []
 
         class FakeCognito:
             def admin_delete_user(self, **kwargs):
-                called.update(kwargs)
+                calls.append(kwargs)
 
         monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
         monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
 
         result = user_main.delete_profile("u-delete")
         assert result["user_id"] == "u-delete"
-        assert called["UserPoolId"] == "pool-1"
-        assert called["Username"] == "u-delete"
+        # The first attempt uses the email from the profile (now the Cognito username)
+        assert calls[0]["UserPoolId"] == "pool-1"
+        assert calls[0]["Username"] == "alice@example.com"
 
         import boto3
 
@@ -809,6 +656,27 @@ class TestDeleteProfile:
             Key={"PK": "USER#u-delete", "SK": "PROFILE"}
         ).get("Item")
         assert item is None
+
+    def test_deletes_falls_back_to_user_id_when_email_missing(self, monkeypatch):
+        user_main = _load_user_main()
+        # Seed profile without email so fallback to user_id is triggered
+        _seed_profile("u-delete-noemail", email="")
+
+        calls = []
+
+        from botocore.exceptions import ClientError
+
+        class FakeCognito:
+            def admin_delete_user(self, **kwargs):
+                # First call (with user_id since email is empty) succeeds
+                calls.append(kwargs)
+
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
+
+        result = user_main.delete_profile("u-delete-noemail")
+        assert result["user_id"] == "u-delete-noemail"
+        assert calls[0]["Username"] == "u-delete-noemail"
 
     def test_ignores_user_not_found_cognito_error(self, monkeypatch):
         user_main = _load_user_main()
@@ -875,3 +743,354 @@ class TestPatchLocationExtra:
             json={"lat": 1.0, "lon": 2.0, "captured_at": "2026-04-27T10:00:00Z"},
         )
         assert r.status_code == 422
+
+
+# ── check-username ───────────────────────────────────────
+
+class TestCheckUsername:
+    def test_available_username(self, user_client):
+        r = user_client.get("/user/check-username", params={"username": "brandnew"})
+        assert r.status_code == 200
+        assert r.json()["available"] is True
+
+    def test_taken_username(self, user_client):
+        _seed_profile("u-ck", username="takenuser")
+        r = user_client.get("/user/check-username", params={"username": "takenuser"})
+        assert r.status_code == 200
+        assert r.json()["available"] is False
+
+    def test_empty_username_returns_400(self, user_client):
+        r = user_client.get("/user/check-username", params={"username": ""})
+        assert r.status_code == 400
+
+
+# ── send-verification-code ───────────────────────────────
+
+class _MockSMTP:
+    def __init__(self, host, port): pass
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def starttls(self): pass
+    def login(self, u, p): pass
+    def send_message(self, m): pass
+
+
+class TestSendVerificationCode:
+    def _fake_cognito(self, email="alice@example.com"):
+        class FC:
+            def admin_get_user(self_, **kwargs):
+                return {"Username": kwargs["Username"],
+                        "UserAttributes": [{"Name": "email", "Value": email}]}
+        return FC()
+
+    def test_sends_code_and_stores_in_dynamo(self, monkeypatch):
+        import smtplib, boto3
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", self._fake_cognito())
+        monkeypatch.setattr(smtplib, "SMTP", _MockSMTP)
+
+        result = user_main.send_verification_code(
+            user_main.SendVerificationCodeRequest(username="alice@example.com")
+        )
+        assert result == {"success": True}
+
+        item = boto3.resource("dynamodb", region_name="eu-west-3").Table("VerificationCodes").get_item(
+            Key={"username": "alice@example.com"}
+        ).get("Item")
+        assert item is not None
+        assert len(item["code"]) == 6
+
+    def test_user_not_found_returns_404(self, monkeypatch):
+        from botocore.exceptions import ClientError
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        class FC:
+            def admin_get_user(self, **kwargs):
+                raise ClientError({"Error": {"Code": "UserNotFoundException", "Message": ""}}, "AdminGetUser")
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.send_verification_code(user_main.SendVerificationCodeRequest(username="ghost@example.com"))
+        assert exc.value.status_code == 404
+
+    def test_no_email_attribute_returns_404(self, monkeypatch):
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        class FC:
+            def admin_get_user(self, **kwargs):
+                return {"Username": "u1", "UserAttributes": []}
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.send_verification_code(user_main.SendVerificationCodeRequest(username="u1"))
+        assert exc.value.status_code == 404
+
+    def test_smtp_failure_returns_500(self, monkeypatch):
+        import smtplib
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", self._fake_cognito())
+        monkeypatch.setattr(smtplib, "SMTP", lambda h, p: (_ for _ in ()).throw(ConnectionRefusedError("down")))
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.send_verification_code(user_main.SendVerificationCodeRequest(username="alice@example.com"))
+        assert exc.value.status_code == 500
+
+
+# ── verify-code ──────────────────────────────────────────
+
+class TestVerifyCode:
+    def _seed_code(self, username, code="123456", expired=False):
+        import boto3, time
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("VerificationCodes").put_item(Item={
+            "username": username,
+            "code": code,
+            "expires_at": int(time.time()) + (-1 if expired else 600),
+        })
+
+    def test_valid_code_confirms_and_deletes(self, monkeypatch):
+        import boto3
+        user_main = _load_user_main()
+        self._seed_code("alice@example.com", code="654321")
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        confirmed = []
+        class FC:
+            def admin_confirm_sign_up(self, **kwargs): confirmed.append(kwargs)
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        result = user_main.verify_code(user_main.VerifyCodeRequest(username="alice@example.com", code="654321"))
+        assert result == {"success": True}
+        assert confirmed[0]["Username"] == "alice@example.com"
+
+        item = boto3.resource("dynamodb", region_name="eu-west-3").Table("VerificationCodes").get_item(
+            Key={"username": "alice@example.com"}
+        ).get("Item")
+        assert item is None
+
+    def test_wrong_code_returns_400(self, monkeypatch):
+        user_main = _load_user_main()
+        self._seed_code("bob@example.com", code="111111")
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", type("FC", (), {"admin_confirm_sign_up": lambda *a, **k: None})())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.verify_code(user_main.VerifyCodeRequest(username="bob@example.com", code="999999"))
+        assert exc.value.status_code == 400
+
+    def test_expired_code_returns_400(self, monkeypatch):
+        user_main = _load_user_main()
+        self._seed_code("exp@example.com", code="555555", expired=True)
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", type("FC", (), {"admin_confirm_sign_up": lambda *a, **k: None})())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.verify_code(user_main.VerifyCodeRequest(username="exp@example.com", code="555555"))
+        assert exc.value.status_code == 400
+
+    def test_no_code_returns_400(self, monkeypatch):
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", type("FC", (), {"admin_confirm_sign_up": lambda *a, **k: None})())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.verify_code(user_main.VerifyCodeRequest(username="noone@example.com", code="000000"))
+        assert exc.value.status_code == 400
+
+    def test_already_confirmed_cognito_error_is_ignored(self, monkeypatch):
+        from botocore.exceptions import ClientError
+        user_main = _load_user_main()
+        self._seed_code("conf@example.com", code="777777")
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        class FC:
+            def admin_confirm_sign_up(self, **kwargs):
+                raise ClientError({"Error": {"Code": "NotAuthorizedException", "Message": "already confirmed"}}, "AdminConfirmSignUp")
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        result = user_main.verify_code(user_main.VerifyCodeRequest(username="conf@example.com", code="777777"))
+        assert result == {"success": True}
+
+
+# ── send-password-reset ──────────────────────────────────
+
+class TestSendPasswordReset:
+    def test_sends_reset_code_direct_lookup(self, monkeypatch):
+        import smtplib, boto3
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        class FC:
+            def admin_get_user(self, **kwargs):
+                return {"Username": "alice@example.com", "UserAttributes": []}
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        monkeypatch.setattr(smtplib, "SMTP", _MockSMTP)
+
+        result = user_main.send_password_reset(user_main.SendPasswordResetRequest(email="alice@example.com"))
+        assert result == {"success": True}
+
+        item = boto3.resource("dynamodb", region_name="eu-west-3").Table("VerificationCodes").get_item(
+            Key={"username": "RESET:alice@example.com"}
+        ).get("Item")
+        assert item is not None
+        assert item["cognito_username"] == "alice@example.com"
+
+    def test_falls_back_to_list_users(self, monkeypatch):
+        import smtplib
+        from botocore.exceptions import ClientError
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        class FC:
+            def admin_get_user(self, **kwargs):
+                raise ClientError({"Error": {"Code": "UserNotFoundException", "Message": ""}}, "AdminGetUser")
+            def list_users(self, **kwargs):
+                return {"Users": [{"Username": "cognito-sub-xyz"}]}
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        monkeypatch.setattr(smtplib, "SMTP", _MockSMTP)
+
+        result = user_main.send_password_reset(user_main.SendPasswordResetRequest(email="alias@example.com"))
+        assert result == {"success": True}
+
+    def test_email_not_found_returns_404(self, monkeypatch):
+        from botocore.exceptions import ClientError
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        class FC:
+            def admin_get_user(self, **kwargs):
+                raise ClientError({"Error": {"Code": "UserNotFoundException", "Message": ""}}, "AdminGetUser")
+            def list_users(self, **kwargs):
+                return {"Users": []}
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.send_password_reset(user_main.SendPasswordResetRequest(email="ghost@example.com"))
+        assert exc.value.status_code == 404
+
+    def test_smtp_failure_returns_500(self, monkeypatch):
+        import smtplib
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        class FC:
+            def admin_get_user(self, **kwargs):
+                return {"Username": "alice@example.com", "UserAttributes": []}
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        monkeypatch.setattr(smtplib, "SMTP", lambda h, p: (_ for _ in ()).throw(ConnectionRefusedError("down")))
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.send_password_reset(user_main.SendPasswordResetRequest(email="alice@example.com"))
+        assert exc.value.status_code == 500
+
+
+# ── reset-password ───────────────────────────────────────
+
+class TestResetPassword:
+    def _seed_reset(self, email, code="reset1", cognito_username=None, expired=False):
+        import boto3, time
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("VerificationCodes").put_item(Item={
+            "username": f"RESET:{email}",
+            "code": code,
+            "cognito_username": cognito_username or email,
+            "expires_at": int(time.time()) + (-1 if expired else 600),
+        })
+
+    def test_resets_password_and_deletes_code(self, monkeypatch):
+        import boto3
+        user_main = _load_user_main()
+        self._seed_reset("alice@example.com", code="goodcode")
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+
+        calls = []
+        class FC:
+            def admin_set_user_password(self, **kwargs): calls.append(kwargs)
+
+        monkeypatch.setattr(user_main, "cognito_client", FC())
+        result = user_main.reset_password(user_main.ResetPasswordRequest(
+            email="alice@example.com", code="goodcode", new_password="NewPass123!"
+        ))
+        assert result == {"success": True}
+        assert calls[0]["Password"] == "NewPass123!"
+        assert calls[0]["Permanent"] is True
+
+        item = boto3.resource("dynamodb", region_name="eu-west-3").Table("VerificationCodes").get_item(
+            Key={"username": "RESET:alice@example.com"}
+        ).get("Item")
+        assert item is None
+
+    def test_wrong_code_returns_400(self, monkeypatch):
+        user_main = _load_user_main()
+        self._seed_reset("bob@example.com", code="correct")
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", type("FC", (), {"admin_set_user_password": lambda *a, **k: None})())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.reset_password(user_main.ResetPasswordRequest(
+                email="bob@example.com", code="wrong", new_password="Pass123!"
+            ))
+        assert exc.value.status_code == 400
+
+    def test_expired_code_returns_400(self, monkeypatch):
+        user_main = _load_user_main()
+        self._seed_reset("carol@example.com", code="xyz", expired=True)
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", type("FC", (), {"admin_set_user_password": lambda *a, **k: None})())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.reset_password(user_main.ResetPasswordRequest(
+                email="carol@example.com", code="xyz", new_password="Pass123!"
+            ))
+        assert exc.value.status_code == 400
+
+    def test_no_reset_code_returns_400(self, monkeypatch):
+        user_main = _load_user_main()
+        monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+        monkeypatch.setattr(user_main, "cognito_client", type("FC", (), {"admin_set_user_password": lambda *a, **k: None})())
+        with pytest.raises(user_main.HTTPException) as exc:
+            user_main.reset_password(user_main.ResetPasswordRequest(
+                email="noone@example.com", code="000", new_password="Pass123!"
+            ))
+        assert exc.value.status_code == 400
+
+
+# ── public-key (E2EE) ────────────────────────────────────
+
+class TestPublicKey:
+    def test_upsert_then_retrieve(self, user_client):
+        _seed_profile("u-key")
+        r = user_client.put(
+            "/user/public-key",
+            params={"user_id": "u-key"},
+            json={"public_key": '{"kty":"RSA","n":"abc123","e":"AQAB"}'},
+        )
+        assert r.status_code == 204
+
+        r = user_client.get("/user/public-key", params={"user_id": "u-key"})
+        assert r.status_code == 200
+        assert r.json()["user_id"] == "u-key"
+        assert "RSA" in r.json()["public_key"]
+
+    def test_upsert_missing_profile_returns_404(self, user_client):
+        r = user_client.put(
+            "/user/public-key",
+            params={"user_id": "ghost-key"},
+            json={"public_key": '{"kty":"RSA"}'},
+        )
+        assert r.status_code == 404
+
+    def test_get_missing_key_returns_404(self, user_client):
+        _seed_profile("u-nokey")
+        r = user_client.get("/user/public-key", params={"user_id": "u-nokey"})
+        assert r.status_code == 404
+
+    def test_upsert_empty_user_id_returns_400(self, user_client):
+        r = user_client.put(
+            "/user/public-key",
+            params={"user_id": ""},
+            json={"public_key": '{"kty":"RSA"}'},
+        )
+        assert r.status_code == 400
+
+    def test_get_empty_user_id_returns_400(self, user_client):
+        r = user_client.get("/user/public-key", params={"user_id": ""})
+        assert r.status_code == 400

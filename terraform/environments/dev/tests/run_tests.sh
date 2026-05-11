@@ -631,26 +631,28 @@ done
 # ---------------------------------------------------------------------------
 section "SECTION J — PUBLIC ROUTES (NO AUTH)"
 
-run_block "public_route_user_register_post"
-# POST /user/register is public - should NOT return 401
-REG_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-  -X POST "${API_BASE}/user/register" \
+run_block "public_route_user_send_verification_code_post"
+# POST /user/send-verification-code is public - should NOT return 401
+SVC_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+  -X POST "${API_BASE}/user/send-verification-code" \
   -H "Content-Type: application/json" \
-  -d '{
-    "user_id": "test-pub-check",
-    "username": "pubcheck",
-    "email": "pubcheck@test.com",
-    "location_lat": 47.3769,
-    "location_lon": 8.5417,
-    "event_discovery_radius_km": 20,
-    "account_type": "USER",
-    "profile_picture_url": "http://localhost:4566/user-media/test-pub-check/avatar.jpg"
-  }')
-# Should be 200 (success) or 4xx from service logic — but NOT 401 (auth gate)
-if [[ "$REG_STATUS" != "401" ]]; then
-  pass "POST /user/register is public route (not blocked by auth gate, status=${REG_STATUS})"
+  -d '{"username":"pubcheck@test.com"}')
+if [[ "$SVC_STATUS" != "401" ]]; then
+  pass "POST /user/send-verification-code is public route (not blocked by auth gate, status=${SVC_STATUS})"
 else
-  fail "POST /user/register is a public route (must not return 401)" "not 401" "$REG_STATUS"
+  fail "POST /user/send-verification-code must not return 401 (public route)" "not 401" "$SVC_STATUS"
+fi
+
+run_block "public_route_user_send_password_reset_post"
+# POST /user/send-password-reset is public - should NOT return 401
+SPR_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+  -X POST "${API_BASE}/user/send-password-reset" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"pubcheck@test.com"}')
+if [[ "$SPR_STATUS" != "401" ]]; then
+  pass "POST /user/send-password-reset is public route (not blocked by auth gate, status=${SPR_STATUS})"
+else
+  fail "POST /user/send-password-reset must not return 401 (public route)" "not 401" "$SPR_STATUS"
 fi
 
 run_block "public_route_user_media_profile_upload_url_post"
@@ -675,29 +677,14 @@ if [[ -z "$ID_TOKEN" ]]; then
 else
 
   # --- USER SERVICE ---
-  run_block "integration_user_register"
-  REG_RESP=$(curl -s -w "\n%{http_code}" \
-    -X POST "${API_BASE}/user/register" \
-    -H "Content-Type: application/json" \
-    -d '{
-      "user_id": "777",
-      "username": "testintegration",
-      "email": "testintegration@test.com",
-      "location_lat": 47.3769,
-      "location_lon": 8.5417,
-      "event_discovery_radius_km": 25,
-      "account_type": "USER",
-      "profile_picture_url": "http://localhost:4566/user-media/777/avatar.jpg"
-    }')
-  REG_BODY=$(echo "$REG_RESP" | sed '$d')
-  REG_STATUS=$(echo "$REG_RESP" | tail -n 1)
-  assert_eq "POST /user/register returns 200" "200" "$REG_STATUS"
-
-  # Verify DynamoDB was written
-  USER_777=$($AWS_CLI dynamodb get-item \
-    --table-name Users \
-    --key '{"PK":{"S":"USER#777"},"SK":{"S":"PROFILE"}}' 2>/dev/null || echo "")
-  assert_contains "POST /user/register wrote USER#777 to DynamoDB Users table" "testintegration" "$USER_777"
+  run_block "integration_user_check_username"
+  CHK_RESP=$(curl -s -w "\n%{http_code}" \
+    -H "$AUTH_HEADER" \
+    "${API_BASE}/user/check-username?username=alice")
+  CHK_BODY=$(echo "$CHK_RESP" | sed '$d')
+  CHK_STATUS=$(echo "$CHK_RESP" | tail -n 1)
+  assert_eq "GET /user/check-username returns 200" "200" "$CHK_STATUS"
+  assert_contains "GET /user/check-username response contains available field" "available" "$CHK_BODY"
 
   run_block "integration_user_profile_get"
   PROFILE_RESP=$(curl -s -w "\n%{http_code}" \

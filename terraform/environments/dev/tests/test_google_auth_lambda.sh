@@ -544,16 +544,16 @@ else
   fail "G.2: GET /user/profile without token returns 401" "401" "$PROFILE_RESPONSE"
 fi
 
-# G.3: POST /user/register (public allowlist) is reachable without auth — should NOT be 401
-# (tests that adding /auth/google as public didn't break the register public route)
-REGISTER_RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+# G.3: POST /user/send-password-reset (public allowlist) is reachable without auth — should NOT be 401
+# (tests that adding /auth/google as public didn't break other public routes)
+RESET_RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
   -H "Content-Type: application/json" \
-  -d '{"user_id":"test_guard","username":"testguard","email":"guard@test.com","location_lat":0,"location_lon":0,"event_discovery_radius_km":10,"account_type":"USER","profile_picture_url":""}' \
-  "${API_BASE}/user/register" 2>&1)
-if [ "$REGISTER_RESPONSE" != "401" ]; then
-  pass "G.3: POST /user/register is not blocked (returns ${REGISTER_RESPONSE} not 401) — public route still accessible"
+  -d '{"email":"guard@test.com"}' \
+  "${API_BASE}/user/send-password-reset" 2>&1)
+if [ "$RESET_RESPONSE" != "401" ]; then
+  pass "G.3: POST /user/send-password-reset is not blocked (returns ${RESET_RESPONSE} not 401) — public route still accessible"
 else
-  fail "G.3: POST /user/register should not return 401 (public route)" "not 401" "401"
+  fail "G.3: POST /user/send-password-reset should not return 401 (public route)" "not 401" "401"
 fi
 
 # ---------------------------------------------------------------------------

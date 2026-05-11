@@ -43,15 +43,13 @@ npm start --clear
 │     ↓                                                                 │
 │  2. generateAESKey() + generateIV()  [cryptoMedia.ts]                │
 │     ↓                                                                 │
-│  3. Download file from URI (fetch)                                   │
+│  3. encryptFileData(uri) → Get encrypted temp URI   [cryptoMedia.ts]│
 │     ↓                                                                 │
-│  4. encryptFileData() using AES-256-CBC              [Local Only!]   │
+│  4. POST /chat/upload-url → Get presigned S3 URL     [Backend]      │
 │     ↓                                                                 │
-│  5. POST /chat/upload-url → Get presigned S3 URL     [Backend]      │
+│  5. FileSystem.uploadAsync(presignedUrl, encryptedUri) [S3, Encrypted]│
 │     ↓                                                                 │
-│  6. PUT encrypted blob → S3 with presigned URL       [S3, Encrypted]│
-│     ↓                                                                 │
-│  7. Create payload: { url, aes_key, iv, metadata }                   │
+│  6. Create payload: { url, aes_key, iv, metadata }                   │
 │     Entire payload encrypted with E2E chat key       [Local Only!]   │
 │     ↓                                                                 │
 │  8. POST /chat/send with:                                            │

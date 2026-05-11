@@ -27,6 +27,7 @@ resource "null_resource" "sync_frontend_env" {
     null_resource.build_microservice_images,
     null_resource.seed_database,
     null_resource.seed_cognito_test_user,
+    null_resource.api_gateway_redeploy_trigger,
     module.cognito,
     module.apigateway,
     module.websocket_api

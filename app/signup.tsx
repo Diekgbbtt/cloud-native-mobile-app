@@ -28,7 +28,6 @@ export default function SignUpScreen() {
     const { signUp, signInWithGoogle, isLoading } = useAuth();
 
     // Form State
-    const [username, setUsername] = useState('');
     const [firstName, setFirstName] = useState('');
     const [surname, setSurname] = useState('');
     const [email, setEmail] = useState('');
@@ -39,9 +38,7 @@ export default function SignUpScreen() {
 
     const [agreed, setAgreed] = useState(false);
     const [showTermsModal, setShowTermsModal] = useState(false);
-    const [visibility, setVisibility] = useState<'private' | 'public'>('private');
     const [image, setImage] = useState<string | null>(null);
-    const [accountType, setAccountType] = useState('NORMAL');
 
     const pickImage = async () => {
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -67,7 +64,6 @@ export default function SignUpScreen() {
 
     const passwordStrength = getPasswordStrength();
     const isFormValid =
-        username &&
         firstName &&
         surname &&
         email &&
@@ -87,43 +83,14 @@ export default function SignUpScreen() {
         const locationCoords = null;
 
         try {
-            // Step 1: Create Cognito user for ALL account types
-            const signupSuccess = await signUp(username, email, password, {
-                firstName,
-                surname,
-                accountType,
-                lat: locationCoords?.latitude ?? null,
-                lon: locationCoords?.longitude ?? null,
-            });
+            // Use email as Cognito username to enforce uniqueness
+            const signupSuccess = await signUp(email, email, password);
 
             if (!signupSuccess) {
                 return; // Error already alerted by signUp function
             }
 
-            // Step 2: Route based on account type
-            if (accountType === 'INFLUENCER' || accountType === 'BUSINESS') {
-                console.log(`Redirecting BUSINESS/INFLUENCER user to subscription flow...`);
-                
-                // Route to subscription with all required params
-                // Note: user_id will be determined after login in subscription screen
-                router.push({
-                    pathname: '/subscription',
-                    params: {
-                        email,
-                        password,
-                        username,
-                        account_type: accountType,
-                        visibility: visibility.toUpperCase(),
-                        location_lat: locationCoords?.latitude ?? null,
-                        location_lon: locationCoords?.longitude ?? null,
-                        role: accountType,
-                    }
-                });
-            } else {
-                // NORMAL users proceed to login
-                console.log("Account created. Routing to login...");
-                router.replace('/login');
-            }
+            router.replace('/login');
         } catch (err: any) {
             setError(err.message || 'An error occurred during signup');
         }
@@ -183,18 +150,6 @@ export default function SignUpScreen() {
 
                     {/* FORM SECTION */}
                     <View style={styles.formSection}>
-                        
-                        <View style={styles.fieldGroup}>
-                            <Text style={styles.label}>USERNAME</Text>
-                            <TextInput
-                                placeholder="YOUR_HANDLE"
-                                placeholderTextColor={COLORS.greyText}
-                                style={styles.input}
-                                value={username}
-                                onChangeText={setUsername}
-                                autoCapitalize="none"
-                            />
-                        </View>
 
                         <View style={styles.twoColumnRow}>
                             <View style={[styles.fieldGroup, { flex: 1, marginRight: 15 }]}>
@@ -250,56 +205,6 @@ export default function SignUpScreen() {
                                 {image ? 'IMAGE SELECTED' : 'UPLOAD PROFILE IMAGE'}
                             </Text>
                         </TouchableOpacity>
-
-                        <Text style={styles.sectionTitle}>PROFILE VISIBILITY</Text>
-
-                        <View style={styles.visibilityContainer}>
-                            <TouchableOpacity
-                                style={[styles.visibilityOption, visibility === 'private' && styles.selectedOption]}
-                                onPress={() => setVisibility('private')}
-                            >
-                                <Ionicons name="lock-closed" size={16} color={COLORS.white} />
-                                <Text style={styles.visibilityText}>PRIVATE</Text>
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
-                                style={[styles.visibilityOption, visibility === 'public' && styles.selectedOption]}
-                                onPress={() => setVisibility('public')}
-                            >
-                                <Ionicons name="globe-outline" size={16} color={COLORS.white} />
-                                <Text style={styles.visibilityText}>PUBLIC</Text>
-                            </TouchableOpacity>
-                        </View>
-
-                        <Text style={styles.sectionTitle}>ACCOUNT TYPE</Text>
-                        <View style={styles.roleContainer}>
-                            {[
-                                { label: 'USER', value: 'NORMAL', icon: 'person-outline' },
-                                { label: 'INFLUENCER', value: 'INFLUENCER', icon: 'star-outline' },
-                                { label: 'BUSINESS', value: 'BUSINESS', icon: 'briefcase-outline' }
-                            ].map((role) => (
-                                <TouchableOpacity
-                                    key={role.value}
-                                    style={[
-                                        styles.roleButton,
-                                        accountType === role.value && styles.selectedRoleButton
-                                    ]}
-                                    onPress={() => setAccountType(role.value)}
-                                >
-                                    <Ionicons 
-                                        name={role.icon as any} 
-                                        size={18} 
-                                        color={accountType === role.value ? COLORS.white : COLORS.lightText} 
-                                    />
-                                    <Text style={[
-                                        styles.roleButtonText,
-                                        accountType === role.value && styles.selectedRoleText
-                                    ]}>
-                                        {role.label}
-                                    </Text>
-                                </TouchableOpacity>
-                            ))}
-                        </View>
 
                         <TouchableOpacity style={styles.checkboxRow} onPress={() => setAgreed(!agreed)}>
                             <Ionicons name={agreed ? 'checkbox' : 'square-outline'} size={22} color={COLORS.white} />

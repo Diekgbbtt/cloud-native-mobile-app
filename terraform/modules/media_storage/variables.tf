@@ -13,6 +13,11 @@ variable "dailypost_media_bucket" {
   type        = string
 }
 
+variable "chat_media_bucket" {
+  description = "Bucket name for chat media (voice notes, images, GIFs)"
+  type        = string
+}
+
 variable "media_public_base_url" {
   description = "Fixed LocalStack edge endpoint used by frontend to access media"
   type        = string
