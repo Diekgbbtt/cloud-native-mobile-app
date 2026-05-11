@@ -177,8 +177,8 @@ describe('CompleteProfileScreen — username validation invalid chars', () => {
   });
 });
 
-describe('CompleteProfileScreen — location permission denied (hard gate)', () => {
-  it('shows alert and navigates to /welcome when location permission is denied', async () => {
+describe('CompleteProfileScreen — location permission denied (optional)', () => {
+  it('proceeds with registration even when location permission is denied', async () => {
     deniedLocation();
     (authenticatedFetch as jest.Mock).mockResolvedValue({ available: true });
     jest.spyOn(Alert, 'alert');
@@ -188,26 +188,20 @@ describe('CompleteProfileScreen — location permission denied (hard gate)', () 
     fireEvent.press(getByText('Continue to Bubble'));
 
     await waitFor(() => {
-      expect(Alert.alert).toHaveBeenCalledWith(
-        'Location Required',
-        'Location permission is required to join Bubble.',
-        expect.any(Array),
+      expect(authenticatedFetch).toHaveBeenCalledWith(
+        '/user/complete-registration',
+        'tok',
+        expect.objectContaining({ method: 'POST' }),
       );
     });
 
-    // Trigger the OK callback from the alert
-    const alertCalls = (Alert.alert as jest.Mock).mock.calls;
-    const lastCall = alertCalls[alertCalls.length - 1];
-    const okButton = lastCall[2][0];
-    okButton.onPress();
-
-    expect(mockRouterReplace).toHaveBeenCalledWith('/welcome');
-    // Username check fires automatically from useEffect — only assert no profile creation call
-    expect(authenticatedFetch).not.toHaveBeenCalledWith(
-      expect.stringContaining('complete-registration'),
-      expect.anything(),
+    // No location-required alert or redirect to /welcome
+    expect(Alert.alert).not.toHaveBeenCalledWith(
+      'Location Required',
+      expect.any(String),
       expect.anything(),
     );
+    expect(mockRouterReplace).not.toHaveBeenCalledWith('/welcome');
   });
 });
 
