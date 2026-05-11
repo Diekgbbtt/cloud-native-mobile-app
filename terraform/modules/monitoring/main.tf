@@ -22,6 +22,8 @@ resource "null_resource" "monitoring_stack" {
     interpreter = ["bash", "-c"]
     command = <<-EOT
       set -e
+      # Prevent Git Bash from converting Unix container paths to Windows paths
+      export MSYS_NO_PATHCONV=1
 
       # Ensure shared network exists
       docker network create bubble-monitoring 2>/dev/null || true
