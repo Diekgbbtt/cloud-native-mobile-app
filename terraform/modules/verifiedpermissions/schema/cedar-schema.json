@@ -1,0 +1,352 @@
+{
+  "Bubble": {
+    "entityTypes": {
+      "User": {
+        "shape": {
+          "type": "Record",
+          "attributes": {
+            "account_type": {
+              "type": "String",
+              "required": true
+            },
+            "visibility": {
+              "type": "String",
+              "required": true
+            },
+            "status": {
+              "type": "String",
+              "required": false
+            },
+            "friends": {
+              "type": "Set",
+              "element": {
+                "type": "Entity",
+                "name": "User"
+              },
+              "required": true
+            },
+            "close_friends": {
+              "type": "Set",
+              "element": {
+                "type": "Entity",
+                "name": "User"
+              },
+              "required": true
+            }
+          }
+        }
+      },
+      "Event": {
+        "shape": {
+          "type": "Record",
+          "attributes": {
+            "created_by": {
+              "type": "Entity",
+              "name": "User",
+              "required": true
+            },
+            "visibility": {
+              "type": "String",
+              "required": true
+            },
+            "event_type": {
+              "type": "String",
+              "required": false
+            },
+            "participant_limit": {
+              "type": "Long",
+              "required": false
+            },
+            "participants": {
+              "type": "Set",
+              "element": {
+                "type": "Entity",
+                "name": "User"
+              },
+              "required": true
+            }
+          }
+        }
+      },
+      "DailyPost": {
+        "shape": {
+          "type": "Record",
+          "attributes": {
+            "created_by": {
+              "type": "Entity",
+              "name": "User",
+              "required": true
+            },
+            "expires_at": {
+              "type": "Long",
+              "required": false
+            },
+            "owner_visibility": {
+              "type": "String",
+              "required": false
+            }
+          }
+        }
+      },
+      "EventsContainer": {
+        "shape": {
+          "type": "Record",
+          "attributes": {}
+        }
+      },
+      "DailyPostsContainer": {
+        "shape": {
+          "type": "Record",
+          "attributes": {}
+        }
+      },
+      "AdsContainer": {
+        "shape": {
+          "type": "Record",
+          "attributes": {}
+        }
+      },
+      "CategoriesContainer": {
+        "shape": {
+          "type": "Record",
+          "attributes": {}
+        }
+      },
+      "LogContainer": {
+        "shape": {
+          "type": "Record",
+          "attributes": {}
+        }
+      }
+    },
+    "actions": {
+      "UserRead": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ]
+        }
+      },
+      "UserUpdate": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ]
+        }
+      },
+      "UserDelete": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ]
+        }
+      },
+      "UserUpdateLocation": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ]
+        }
+      },
+      "UserUploadProfileMedia": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ]
+        }
+      },
+      "EventCreate": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "EventsContainer"
+          ],
+          "context": {
+            "type": "Record",
+            "attributes": {
+              "visibility": {
+                "type": "String",
+                "required": false
+              }
+            }
+          }
+        }
+      },
+      "EventRead": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "Event"
+          ]
+        }
+      },
+      "EventUpdate": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "Event"
+          ]
+        }
+      },
+      "EventDelete": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "Event"
+          ]
+        }
+      },
+      "EventRSVP": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "Event"
+          ]
+        }
+      },
+      "EventUploadMedia": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "Event"
+          ]
+        }
+      },
+      "DailyPostCreate": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "DailyPostsContainer"
+          ]
+        }
+      },
+      "DailyPostReadOwn": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "DailyPost"
+          ]
+        }
+      },
+      "DailyPostReadUserPost": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "DailyPost"
+          ]
+        }
+      },
+      "DailyPostUploadMedia": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "DailyPost"
+          ]
+        }
+      },
+      "SocialSendRequest": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ]
+        }
+      },
+      "SocialAcceptRequest": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ],
+          "context": {
+            "type": "Record",
+            "attributes": {
+              "is_incoming_request": {
+                "type": "Boolean",
+                "required": true
+              }
+            }
+          }
+        }
+      },
+      "SocialRejectRequest": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ],
+          "context": {
+            "type": "Record",
+            "attributes": {
+              "is_incoming_request": {
+                "type": "Boolean",
+                "required": true
+              }
+            }
+          }
+        }
+      },
+      "SocialDeleteFriend": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ]
+        }
+      },
+      "SocialReadFriends": {
+        "appliesTo": {
+          "principalTypes": [
+            "User"
+          ],
+          "resourceTypes": [
+            "User"
+          ]
+        }
+      }
+    }
+  }
+}
