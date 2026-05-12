@@ -100,8 +100,7 @@ locals {
       port         = 3008
     }
   }
-  repo_root        = var.repo_root != "" ? var.repo_root : "${path.root}/../../.."
-  cognito_jwks_url = "http://host.docker.internal:4566/${module.cognito.cognito_user_pool_id}/.well-known/jwks.json"
+  repo_root = var.repo_root != "" ? var.repo_root : "${path.root}/../../.."
 
 }
 
@@ -383,7 +382,6 @@ module "microservice_user" {
     MEDIA_PUBLIC_BASE_URL    = module.media_storage.media_public_base_url
     COGNITO_USER_POOL_ID     = module.cognito.cognito_user_pool_id
     COGNITO_ENDPOINT         = "http://host.docker.internal:4566"
-    COGNITO_JWKS_URL         = local.cognito_jwks_url
     AVP_ENABLED              = "true"
     AVP_POLICY_STORE_ID      = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL         = "http://host.docker.internal:4566"
@@ -418,7 +416,6 @@ module "microservice_feed" {
     DAILY_POSTS_TABLE     = "DailyPosts"
     DAILYPOST_SERVICE_URL = "http://host.docker.internal:${local.microservices.dailypost.port}"
     AVP_ENABLED           = "false"
-    COGNITO_JWKS_URL      = local.cognito_jwks_url
   }
 }
 
@@ -475,7 +472,6 @@ module "microservice_event" {
     AVP_ENABLED                   = "true"
     AVP_POLICY_STORE_ID           = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL              = "http://host.docker.internal:4566"
-    COGNITO_JWKS_URL              = local.cognito_jwks_url
   }
 }
 
@@ -531,7 +527,6 @@ module "microservice_dailypost" {
     AVP_ENABLED            = "true"
     AVP_POLICY_STORE_ID    = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL       = "http://host.docker.internal:4566"
-    COGNITO_JWKS_URL       = local.cognito_jwks_url
   }
 }
 
@@ -557,7 +552,6 @@ module "microservice_social" {
     AVP_ENABLED           = "true"
     AVP_POLICY_STORE_ID   = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL      = "http://host.docker.internal:4566"
-    COGNITO_JWKS_URL      = local.cognito_jwks_url
   }
 }
 

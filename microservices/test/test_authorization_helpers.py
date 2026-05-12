@@ -1,11 +1,7 @@
 import json
 from pathlib import Path
-from unittest.mock import patch
 
-import pytest
-from fastapi import HTTPException
-
-from _shared.authn import get_caller_id
+from _shared.authn import sub_from_bearer
 from _shared.authorization_entities import user_entity
 
 
@@ -54,19 +50,9 @@ def test_policy_files_cover_expected_rule_families():
     assert expected.issubset({path.name for path in policy_dir.glob("*.cedar")})
 
 
-def test_get_caller_id_rejects_missing_bearer_prefix():
-    with pytest.raises(HTTPException) as exc_info:
-        get_caller_id("not-a-bearer-token")
-    assert exc_info.value.status_code == 401
-
-
-def test_get_caller_id_rejects_forged_unsigned_token():
-    """A token that looks valid but has a fake signature must be rejected."""
-    forged = "Bearer header.eyJzdWIiOiAidTEifQ.fakesig"
-    with patch("_shared.authn._jwks", return_value={"keys": []}):
-        with pytest.raises(HTTPException) as exc_info:
-            get_caller_id(forged)
-    assert exc_info.value.status_code == 401
+def test_sub_from_bearer_extracts_sub_from_unsigned_jwt():
+    token = "header.eyJzdWIiOiAidTEifQ.sig"
+    assert sub_from_bearer(f"Bearer {token}") == "u1"
 
 
 def test_user_entity_emits_friend_sets_as_entity_identifiers():
