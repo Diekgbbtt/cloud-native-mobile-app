@@ -1,16 +1,26 @@
 import logging
+import os
+import re
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 from enum import Enum
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Attr
-from fastapi import FastAPI, APIRouter, HTTPException, Request, Response
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.auth import get_caller_id
 from _shared.metrics import LatencyMiddleware, metrics_response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+
+def _sanitize_filename(name: str) -> str:
+    """Strip directory traversal and restrict to safe characters."""
+    return re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(name))
+
+
 from dynamo import (
     users_table,
     s3,
@@ -32,7 +42,7 @@ class UserType(str, Enum):
 
 class RegisterRequest(BaseModel):
     user_id: str
-    username: str
+    username: str = Field(..., max_length=50)
     email: str
     location_lat: float
     location_lon: float
@@ -40,8 +50,8 @@ class RegisterRequest(BaseModel):
     account_type: UserType
     profile_picture_url: str
     created_at: str | None = None
-    first_name: str = ""
-    last_name: str = ""
+    first_name: str = Field("", max_length=100)
+    last_name: str = Field("", max_length=100)
     is_public: bool | None = False
 
 
@@ -54,10 +64,10 @@ class ProfileMediaUploadUrlRequest(BaseModel):
 
 class ProfilePatchRequest(BaseModel):
     """Partial profile update - all fields are optional"""
-    username: str | None = None
-    first_name: str | None = None
-    last_name: str | None = None
-    bio: str | None = None
+    username: str | None = Field(None, max_length=50)
+    first_name: str | None = Field(None, max_length=100)
+    last_name: str | None = Field(None, max_length=100)
+    bio: str | None = Field(None, max_length=300)
     profile_picture_url: str | None = None
     event_discovery_radius_km: int | None = None
     account_type: UserType | None = None
@@ -76,7 +86,7 @@ class PaidAccountType(str, Enum):
 
 class CompleteRegistrationRequest(BaseModel):
     user_id: str
-    username: str
+    username: str = Field(..., max_length=50)
     account_type: UserType
     visibility: VisibilityType
     location_lat: float | None = None
@@ -170,7 +180,7 @@ def register(req: RegisterRequest):
 
 
 @router.put("/profile")
-def update_profile(req: RegisterRequest):
+def update_profile(req: RegisterRequest, caller_id: str = Depends(get_caller_id)):
     """
     Idempotent profile update endpoint.
     Creates profile if not exists, updates if exists.
@@ -178,8 +188,11 @@ def update_profile(req: RegisterRequest):
     PK = USER#<user_id>
     SK = PROFILE
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot update another user's profile")
+
     print(f"[USER_SVC] Upserting profile for user_id: {req.user_id}")
-    
+
     created_at = req.created_at or datetime.now(timezone.utc).isoformat()
 
     item = {
@@ -199,7 +212,6 @@ def update_profile(req: RegisterRequest):
         "visibility": "public" if bool(req.is_public) else "private",
     }
 
-    print(f"[USER_SVC] Writing profile: username={req.username}, email={req.email}")
     users_table.put_item(Item=item)
     print(f"[USER_SVC] ✓ Profile upserted successfully")
     return item
@@ -339,7 +351,10 @@ def complete_registration(req: CompleteRegistrationRequest):
 
 
 @router.post("/subscription/mock-pay")
-def mock_pay_subscription(req: MockPaymentRequest):
+def mock_pay_subscription(req: MockPaymentRequest, caller_id: str = Depends(get_caller_id)):
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot modify another user's subscription")
+
     print("[PAYMENT] Processing dummy payment for $10.00... Success!")
 
     item = users_table.get_item(
@@ -383,7 +398,7 @@ def mock_pay_subscription(req: MockPaymentRequest):
 
 
 @router.patch("/profile")
-def patch_profile(user_id: str, updates: ProfilePatchRequest):
+def patch_profile(user_id: str, updates: ProfilePatchRequest, caller_id: str = Depends(get_caller_id)):
     """
     Partial profile update endpoint.
     Only updates fields that are provided in the request.
@@ -392,7 +407,9 @@ def patch_profile(user_id: str, updates: ProfilePatchRequest):
     """
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id query parameter is required")
-    
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot update another user's profile")
+
     print(f"[USER_SVC] Patching profile for user_id: {user_id}")
     
     try:
@@ -529,13 +546,15 @@ _MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 @router.post("/media/profile-upload-url")
-def profile_upload_url(req: ProfileMediaUploadUrlRequest):
+def profile_upload_url(req: ProfileMediaUploadUrlRequest, caller_id: str = Depends(get_caller_id)):
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot request upload URL for another user")
     if req.content_type not in _ALLOWED_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Only image/jpeg and image/png are supported")
     if req.file_size_bytes > _MAX_IMAGE_BYTES:
         raise HTTPException(status_code=400, detail="File size must not exceed 5 MB")
 
-    object_key = f"{req.user_id}/{req.file_name}"
+    object_key = f"{req.user_id}/{_sanitize_filename(req.file_name)}"
 
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",
@@ -562,7 +581,7 @@ def profile_upload_url(req: ProfileMediaUploadUrlRequest):
 
 
 @router.delete("/profile")
-def delete_profile(user_id: str):
+def delete_profile(user_id: str, caller_id: str = Depends(get_caller_id)):
     """
     GDPR-compliant user account deletion endpoint.
     Requires authentication (Cognito authorizer).
@@ -571,7 +590,9 @@ def delete_profile(user_id: str):
     """
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id query parameter is required")
-    
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot delete another user's account")
+
     print(f"[USER_SVC] Deleting account for user_id: {user_id}")
     
     try:
@@ -709,10 +730,15 @@ def search_users(q: str = "", limit: int = 50):
 
 app = FastAPI(title="User Service")
 
-# Add CORS middleware
+_allowed_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8081").split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -720,10 +746,12 @@ app.add_middleware(
 app.add_middleware(LatencyMiddleware, service_name="user")
 
 @router.patch("/location", status_code=204)
-def patch_location(payload: LocationPatchRequest, user_id: str):
+def patch_location(payload: LocationPatchRequest, user_id: str, caller_id: str = Depends(get_caller_id)):
     """Persist user's most-recent coordinates and capture timestamp."""
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id query parameter is required")
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot update another user's location")
     if not (-90.0 <= payload.lat <= 90.0) or not (-180.0 <= payload.lon <= 180.0):
         raise HTTPException(status_code=400, detail="lat/lon out of range")
 

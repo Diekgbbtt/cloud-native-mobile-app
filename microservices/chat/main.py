@@ -4,8 +4,10 @@ import uuid
 import logging
 import json
 import os
+import re
 
-from fastapi import FastAPI, APIRouter, HTTPException, Query, Body
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, Query, Body
+from _shared.auth import get_caller_id
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 from boto3.dynamodb.conditions import Key, Attr
@@ -21,6 +23,12 @@ from dynamo import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _sanitize_filename(name: str) -> str:
+    """Strip directory traversal and restrict to safe characters."""
+    return re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(name))
+
 
 # =====================================================
 # AWS S3 Client Initialization
@@ -275,11 +283,14 @@ def create_group_chat(req: CreateGroupChatRequest) -> ChatResponse:
 def create_user_group_chat(
     user_id: str = Query(...),
     req: CreateUserGroupChatRequest = Body(...),
+    caller_id: str = Depends(get_caller_id),
 ) -> dict:
     """
     Create a user-initiated GROUP chat (not tied to an event).
     The caller (user_id) is automatically added as a participant.
     """
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot create group chat on behalf of another user")
     if len(req.participant_ids) < 1:
         raise HTTPException(status_code=400, detail="A group needs at least 2 members")
 
@@ -301,8 +312,11 @@ def create_user_group_chat(
 
 
 @router.post("/group/{event_id}/join")
-def join_event_group_chat(event_id: str, user_id: str = Query(...)) -> dict:
+def join_event_group_chat(event_id: str, user_id: str = Query(...), caller_id: str = Depends(get_caller_id)) -> dict:
     """Add a user to an existing event group chat (called on RSVP ATTEND)."""
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot join chat on behalf of another user")
+
     resp = chats_table.query(
         IndexName="EventIdIndex",
         KeyConditionExpression=Key("event_id").eq(event_id),
@@ -328,7 +342,7 @@ def join_event_group_chat(event_id: str, user_id: str = Query(...)) -> dict:
 
 
 @router.post("/direct")
-def get_or_create_direct_chat(user_id: str = Query(...), req: DirectChatRequest = Body(...)) -> dict:
+def get_or_create_direct_chat(user_id: str = Query(...), req: DirectChatRequest = Body(...), caller_id: str = Depends(get_caller_id)) -> dict:
     """
     Get or create a direct chat between the authenticated user and target_user_id.
     
@@ -339,10 +353,13 @@ def get_or_create_direct_chat(user_id: str = Query(...), req: DirectChatRequest 
     Returns:
         { "chat_id": "..." } - The chat room ID for this 1-on-1 conversation
     """
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot create direct chat on behalf of another user")
+
     logger.info(f"[/chat/direct] Received request - user_id={user_id}, target_user_id={req.target_user_id}")
-    
+
     target_user_id = req.target_user_id
-    
+
     if user_id == target_user_id:
         logger.warning(f"[/chat/direct] User tried to chat with themselves: {user_id}")
         raise HTTPException(status_code=400, detail="Cannot create a chat with yourself")
@@ -422,7 +439,7 @@ def _send_push_notifications(chat_id: str, sender_id: str, recipient_ids: list[s
 
 
 @router.post("/send")
-def send_message(msg: ChatMessagePayload) -> MessageResponse:
+def send_message(msg: ChatMessagePayload, caller_id: str = Depends(get_caller_id)) -> MessageResponse:
     """
     Send an E2E encrypted message in a chat.
     - Validates sender is a participant
@@ -433,6 +450,8 @@ def send_message(msg: ChatMessagePayload) -> MessageResponse:
     The encrypted_payload is stored as-is by the backend.
     Frontend is responsible for encryption/decryption.
     """
+    if msg.sender_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot send message as another user")
     # Validate chat and sender participation
     chat = _validate_user_in_chat(msg.chat_id, msg.sender_id)
 
@@ -467,7 +486,7 @@ def send_message(msg: ChatMessagePayload) -> MessageResponse:
 
 
 @router.get("/history")
-def chat_history(chat_id: str, limit: int = 100) -> ChatHistoryResponse:
+def chat_history(chat_id: str, limit: int = 100, caller_id: str = Depends(get_caller_id)) -> ChatHistoryResponse:
     """
     Fetch chat message history.
     - Returns message_id, sender_id, created_at (NOT encrypted_payload)
@@ -475,8 +494,8 @@ def chat_history(chat_id: str, limit: int = 100) -> ChatHistoryResponse:
 
     Frontend can use message_id to correlate with cached encrypted content.
     """
-    # Validate chat exists
-    _validate_chat_exists(chat_id)
+    # Validate caller is a participant in the chat
+    _validate_user_in_chat(chat_id, caller_id)
 
     # Query messages, sorted by message_id (ULID = chronological)
     resp = messages_table.query(
@@ -674,7 +693,7 @@ def generate_upload_url(req: UploadUrlRequest) -> UploadUrlResponse:
         UploadUrlResponse with presigned upload_url and final file_url
     """
     # Generate unique key to prevent collisions
-    file_key = f"chat-media/{uuid.uuid4()}/{req.file_name}"
+    file_key = f"chat-media/{uuid.uuid4()}/{_sanitize_filename(req.file_name)}"
     
     try:
         # Generate presigned PUT URL (valid for 1 hour)

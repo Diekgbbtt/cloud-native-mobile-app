@@ -779,7 +779,7 @@ class TestPatchProfile:
         monkeypatch.setattr(user_main, "users_table", BrokenUsersTable())
 
         with pytest.raises(user_main.HTTPException) as exc_info:
-            user_main.patch_profile("u-patch-fail", user_main.ProfilePatchRequest(username="patched"))
+            user_main.patch_profile("u-patch-fail", user_main.ProfilePatchRequest(username="patched"), caller_id="u-patch-fail")
 
         assert exc_info.value.status_code == 500
 
@@ -798,7 +798,7 @@ class TestDeleteProfile:
         monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
         monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
 
-        result = user_main.delete_profile("u-delete")
+        result = user_main.delete_profile("u-delete", caller_id="u-delete")
         assert result["user_id"] == "u-delete"
         assert called["UserPoolId"] == "pool-1"
         assert called["Username"] == "u-delete"
@@ -823,7 +823,7 @@ class TestDeleteProfile:
         monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
         monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
 
-        result = user_main.delete_profile("u-delete-2")
+        result = user_main.delete_profile("u-delete-2", caller_id="u-delete-2")
         assert result["user_id"] == "u-delete-2"
 
     def test_empty_user_id_returns_400(self, user_client):

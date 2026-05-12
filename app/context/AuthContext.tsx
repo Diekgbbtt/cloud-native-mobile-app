@@ -229,9 +229,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // FIX: FRONTEND SAFEGUARD LOGIC
             // ==========================================
             const rawText = await response.text();
-            console.log("RAW BACKEND RESPONSE:", rawText);
-            console.log("Response Status:", response.status);
-            console.log("Response Headers:", response.headers);
 
             if (!rawText || rawText.trim() === "") {
                 throw new Error(`Backend returned a completely empty 0-byte response (Status: ${response.status}). The Lambda may not be returning a body.`);

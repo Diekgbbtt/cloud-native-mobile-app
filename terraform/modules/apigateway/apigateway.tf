@@ -293,8 +293,7 @@ locals {
 
   # Endpoints that must remain public in dev/test bootstrap flows.
   public_method_keys = toset([
-    "user/register/POST",
-    "user/media_profile_upload_url/POST"
+    "user/register/POST"
   ])
 
   integration_base_urls = merge(

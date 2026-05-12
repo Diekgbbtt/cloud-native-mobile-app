@@ -124,22 +124,22 @@ def test_friend_request_accept_reject_flow():
 
     # send to self -> HTTPException
     with pytest.raises(social_main.HTTPException):
-        social_main.send_friend_request(social_main.FriendRequestBody(from_user_id="u1", to_user_id="u1"))
+        social_main.send_friend_request(social_main.FriendRequestBody(from_user_id="u1", to_user_id="u1"), caller_id="u1")
 
     # send a request u1->u2
-    res = social_main.send_friend_request(social_main.FriendRequestBody(from_user_id="u1", to_user_id="u2"))
+    res = social_main.send_friend_request(social_main.FriendRequestBody(from_user_id="u1", to_user_id="u2"), caller_id="u1")
     assert res["status"] == "PENDING"
 
     # duplicate request should raise 409
     with pytest.raises(social_main.HTTPException):
-        social_main.send_friend_request(social_main.FriendRequestBody(from_user_id="u1", to_user_id="u2"))
+        social_main.send_friend_request(social_main.FriendRequestBody(from_user_id="u1", to_user_id="u2"), caller_id="u1")
 
     # accept the request
-    acc = social_main.accept_friend_request(social_main.FriendActionBody(user_id="u2", friend_id="u1"))
+    acc = social_main.accept_friend_request(social_main.FriendActionBody(user_id="u2", friend_id="u1"), caller_id="u2")
     assert acc["status"] == "FRIENDS"
 
     # now delete friendship
-    delr = social_main.delete_friendship(social_main.FriendActionBody(user_id="u1", friend_id="u2"))
+    delr = social_main.delete_friendship(social_main.FriendActionBody(user_id="u1", friend_id="u2"), caller_id="u1")
     assert delr["deleted"] is True
 
 
@@ -184,7 +184,7 @@ def test_toggle_close_friendship_limit():
 
     # toggling to close should raise 422 due to limit
     with pytest.raises(social_main.HTTPException):
-        social_main.toggle_close_friendship(social_main.ToggleCloseBody(user_id="uX", friend_id="new", close=True))
+        social_main.toggle_close_friendship(social_main.ToggleCloseBody(user_id="uX", friend_id="new", close=True), caller_id="uX")
 
 
 def test_social_request_accept_reject_status_and_delete_flow(social_client):

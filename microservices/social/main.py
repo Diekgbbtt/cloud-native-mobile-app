@@ -5,8 +5,9 @@ from decimal import Decimal
 
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Key, Attr
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.auth import get_caller_id
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 import httpx
@@ -70,9 +71,11 @@ router = APIRouter(prefix="/social")
 
 
 @router.post("/request")
-def send_friend_request(req: FriendRequestBody):
+def send_friend_request(req: FriendRequestBody, caller_id: str = Depends(get_caller_id)):
     """Send a friend request. Creates a PENDING entry on both sides."""
     try:
+        if req.from_user_id != caller_id:
+            raise HTTPException(status_code=403, detail="Cannot send friend request on behalf of another user")
         if req.from_user_id == req.to_user_id:
             raise HTTPException(status_code=400, detail="Cannot send a friend request to yourself")
 
@@ -107,9 +110,12 @@ def send_friend_request(req: FriendRequestBody):
 
 
 @router.post("/accept")
-def accept_friend_request(req: FriendActionBody):
+def accept_friend_request(req: FriendActionBody, caller_id: str = Depends(get_caller_id)):
     """Accept a received friend request. Both sides become FRIENDS."""
     try:
+        if req.user_id != caller_id:
+            raise HTTPException(status_code=403, detail="Cannot accept friend request on behalf of another user")
+
         requester_item = social_graph_table.get_item(
             Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"}
         ).get("Item")
@@ -138,9 +144,12 @@ def accept_friend_request(req: FriendActionBody):
 
 
 @router.post("/reject")
-def reject_friend_request(req: FriendActionBody):
+def reject_friend_request(req: FriendActionBody, caller_id: str = Depends(get_caller_id)):
     """Reject a received friend request. Removes both PENDING entries."""
     try:
+        if req.user_id != caller_id:
+            raise HTTPException(status_code=403, detail="Cannot reject friend request on behalf of another user")
+
         requester_item = social_graph_table.get_item(
             Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"}
         ).get("Item")
@@ -161,9 +170,12 @@ def reject_friend_request(req: FriendActionBody):
 
 
 @router.delete("/friendship")
-def delete_friendship(req: FriendActionBody):
+def delete_friendship(req: FriendActionBody, caller_id: str = Depends(get_caller_id)):
     """Remove an existing friendship. Deletes both sides."""
     try:
+        if req.user_id != caller_id:
+            raise HTTPException(status_code=403, detail="Cannot remove friendship on behalf of another user")
+
         existing = social_graph_table.get_item(
             Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
         ).get("Item")
@@ -508,7 +520,10 @@ async def get_pending_requests(user_id: str):
 
 
 @router.patch("/close-friendship")
-def toggle_close_friendship(req: ToggleCloseBody):
+def toggle_close_friendship(req: ToggleCloseBody, caller_id: str = Depends(get_caller_id)):
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot toggle close friendship on behalf of another user")
+
     item = social_graph_table.get_item(
         Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
     ).get("Item")
@@ -543,10 +558,15 @@ def toggle_close_friendship(req: ToggleCloseBody):
 
 app = FastAPI(title="Social Service")
 
-# Add CORS middleware
+_allowed_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8081").split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
