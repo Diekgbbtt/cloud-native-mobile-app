@@ -256,9 +256,10 @@ module "websocket_api" {
   source     = "../../modules/websocket_api"
   depends_on = [module.dynamodb]
 
-  connections_table = "Connections"
-  dynamodb_endpoint = "http://host.docker.internal:4566"
-  aws_region        = "eu-west-3"
+  connections_table     = "Connections"
+  connections_table_arn = module.dynamodb.connections_table_arn
+  dynamodb_endpoint     = "http://host.docker.internal:4566"
+  aws_region            = "eu-west-3"
 }
 
 module "notification_lambdas" {

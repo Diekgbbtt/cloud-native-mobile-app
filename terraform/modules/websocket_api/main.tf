@@ -29,7 +29,7 @@ resource "aws_iam_role_policy" "ws_lambda_inline" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query"]
-      Resource = "*"
+      Resource = var.connections_table_arn
     }]
   })
 }
