@@ -1,23 +1,28 @@
-import base64
-import json
+import os
+from functools import lru_cache
 
+import httpx
 from fastapi import Header, HTTPException
+from jose import JWTError, jwt
 
 
-def sub_from_bearer(authorization: str) -> str | None:
-    try:
-        if not authorization.startswith("Bearer "):
-            return None
-        payload_b64 = authorization[7:].split(".")[1]
-        padding = (4 - len(payload_b64) % 4) % 4
-        payload = json.loads(base64.urlsafe_b64decode(payload_b64 + "=" * padding))
-        return payload.get("sub")
-    except Exception:
-        return None
+@lru_cache(maxsize=1)
+def _jwks() -> dict:
+    url = os.environ["COGNITO_JWKS_URL"]
+    resp = httpx.get(url, timeout=5)
+    resp.raise_for_status()
+    return resp.json()
 
 
 def get_caller_id(authorization: str = Header(..., alias="Authorization")) -> str:
-    sub = sub_from_bearer(authorization)
-    if not sub:
+    if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Invalid or missing authorization token")
+    token = authorization[7:]
+    try:
+        payload = jwt.decode(token, _jwks(), algorithms=["RS256"])
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Invalid or missing authorization token")
+    sub = payload.get("sub")
+    if not sub:
+        raise HTTPException(status_code=401, detail="Token missing sub claim")
     return sub
