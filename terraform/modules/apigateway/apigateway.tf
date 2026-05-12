@@ -504,6 +504,42 @@ resource "aws_wafv2_web_acl" "aws_api_gateway_waf" {
       sampled_requests_enabled   = false
     }
   }
+
+  rule {
+    name     = "RateLimitUserEndpoints"
+    priority = 4
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        limit              = 100
+        aggregate_key_type = "IP"
+
+        scope_down_statement {
+          byte_match_statement {
+            search_string = "/user/"
+            field_to_match {
+              uri_path {}
+            }
+            text_transformation {
+              priority = 0
+              type     = "LOWERCASE"
+            }
+            positional_constraint = "STARTS_WITH"
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = false
+      metric_name                = "rate-limit-user-endpoints"
+      sampled_requests_enabled   = false
+    }
+  }
 }
 
 
