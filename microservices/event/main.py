@@ -1140,7 +1140,7 @@ def event_upload_url(req: EventMediaUploadUrlRequest, caller_id: str = Depends(g
     if event_item.get("created_by") != caller_id:
         raise HTTPException(status_code=403, detail="Only the event creator can upload media")
 
-    object_key = f"{req.event_id}/{req.file_name}"
+    object_key = f"{req.event_id}/{os.path.basename(req.file_name)}"
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",
         Params={

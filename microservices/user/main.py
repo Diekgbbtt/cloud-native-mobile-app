@@ -1,4 +1,5 @@
 import logging
+import os
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
@@ -526,7 +527,7 @@ def profile_upload_url(req: ProfileMediaUploadUrlRequest, caller_id: str = Depen
     if req.file_size_bytes > _MAX_IMAGE_BYTES:
         raise HTTPException(status_code=400, detail="File size must not exceed 5 MB")
 
-    object_key = f"{req.user_id}/{req.file_name}"
+    object_key = f"{req.user_id}/{os.path.basename(req.file_name)}"
 
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",
