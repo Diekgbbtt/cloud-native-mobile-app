@@ -32,6 +32,7 @@ from dynamo import (
     social_service_url,
     user_service_url,
     s3,
+    s3_presigned,
 )
 
 
@@ -449,7 +450,7 @@ def media_upload_url(req: MediaUploadUrlRequest, caller_id: str = Depends(get_ca
 
     object_key = f"{req.user_id}/{_sanitize_filename(req.file_name)}"
 
-    upload_url = s3.generate_presigned_url(
+    upload_url = s3_presigned.generate_presigned_url(
         ClientMethod="put_object",
         Params={
             "Bucket": dailypost_media_bucket,
