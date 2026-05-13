@@ -24,7 +24,14 @@ export default function LocationGate({ children }: LocationGateProps) {
     const checkPermission = async () => {
       try {
         const { status } = await Location.getForegroundPermissionsAsync();
-        setPermissionStatus(status === 'granted' ? 'granted' : 'denied');
+        if (status === 'granted') {
+          setPermissionStatus('granted');
+        } else if (status === 'denied') {
+          setPermissionStatus('denied');
+        } else {
+          // 'undetermined' — never asked yet; show Enable button but NOT Open Settings
+          setPermissionStatus('undetermined');
+        }
       } catch (error) {
         console.error('[LocationGate] Error checking permission:', error);
         setPermissionStatus('undetermined');

@@ -59,12 +59,11 @@ const BENEFITS: Record<string, { label: string; icon: string }[]> = {
 
 export default function SubscriptionScreen() {
     const router = useRouter();
-    const { user, updateUser, signIn } = useAuth();
+    const { user, updateUser } = useAuth();
     const params = useLocalSearchParams();
 
     const [step, setStep] = useState<1 | 2>(1);
     const [isProcessing, setIsProcessing] = useState(false);
-    const [authError, setAuthError] = useState('');
     const [paymentError, setPaymentError] = useState('');
 
     const [nameOnCard, setNameOnCard] = useState('');
@@ -77,8 +76,6 @@ export default function SubscriptionScreen() {
     const tokenRef = useRef<string | null>(null);
 
     // Extract params
-    const email = params.email as string;
-    const password = params.password as string;
     const accountTypeRaw = params.account_type as string;
     const visibility = params.visibility as string;
     const accountType = (accountTypeRaw || 'INFLUENCER').toUpperCase();
@@ -99,28 +96,6 @@ export default function SubscriptionScreen() {
             tokenRef.current = t;
         }
     }, [user?.token, user?.accessToken]);
-
-    // Auto-authenticate on mount when arriving from signup flow.
-    useEffect(() => {
-        if (!user?.user_id && email && password) {
-            authenticateUser();
-        }
-    }, [email, password, user?.user_id]);
-
-    const authenticateUser = async () => {
-        setIsProcessing(true);
-        setAuthError('');
-        try {
-            const result = await signIn(email, password);
-            if (!result?.success) {
-                setAuthError('AUTHENTICATION FAILED. PLEASE TRY AGAIN.');
-            }
-        } catch (error: any) {
-            setAuthError(error.message || 'AUTHENTICATION FAILED.');
-        } finally {
-            setIsProcessing(false);
-        }
-    };
 
     const handlePayment = async () => {
         if (!isCardFormValid) return;
@@ -177,51 +152,6 @@ export default function SubscriptionScreen() {
             setIsProcessing(false);
         }
     };
-
-    // ==========================================
-    // GATE: Not yet authenticated (from signup)
-    // ==========================================
-    if (!user?.user_id) {
-        return (
-            <SafeAreaView style={styles.container}>
-                <View style={styles.content}>
-                    <View style={styles.secureRow}>
-                        <Ionicons name="lock-closed" size={14} color={COLORS.purple} />
-                        <Text style={styles.secureText}>SECURE CHECKOUT</Text>
-                    </View>
-
-                    <Text style={styles.title}>VERIFY /</Text>
-                    <Text style={styles.titleHighlight}>IDENTITY</Text>
-                    <Text style={styles.subtitle}>
-                        CONFIRM YOUR IDENTITY TO CONTINUE TO PAYMENT.
-                    </Text>
-
-                    {authError ? (
-                        <View style={styles.errorBox}>
-                            <Ionicons name="warning" size={20} color={COLORS.danger} />
-                            <Text style={styles.errorText}>{authError}</Text>
-                        </View>
-                    ) : null}
-
-                    <TouchableOpacity
-                        style={[styles.primaryButton, isProcessing && styles.buttonDisabled]}
-                        onPress={authenticateUser}
-                        disabled={isProcessing}
-                    >
-                        {isProcessing ? (
-                            <ActivityIndicator color={COLORS.background} />
-                        ) : (
-                            <Text style={styles.primaryButtonText}>VERIFY & CONTINUE</Text>
-                        )}
-                    </TouchableOpacity>
-
-                    <TouchableOpacity onPress={() => router.back()} disabled={isProcessing}>
-                        <Text style={styles.cancelText}>GO BACK</Text>
-                    </TouchableOpacity>
-                </View>
-            </SafeAreaView>
-        );
-    }
 
     // ==========================================
     // STEP 1: BENEFITS

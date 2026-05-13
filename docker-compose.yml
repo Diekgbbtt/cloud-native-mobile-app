@@ -7,5 +7,5 @@ services:
     environment:
       - PERSISTENCE=1
     volumes:
-      - ./localstack-data:/var/lib/localstack
+      - ./.localstack:/var/lib/localstack
       - /var/run/docker.sock:/var/run/docker.sock

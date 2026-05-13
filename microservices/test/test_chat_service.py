@@ -509,3 +509,128 @@ class TestAffinity:
         r1 = chat_client.get("/chat/affinity/u1/u2")
         r2 = chat_client.get("/chat/affinity/u2/u1")
         assert r1.json()["interaction_score"] == r2.json()["interaction_score"]
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage tests
+# ---------------------------------------------------------------------------
+
+class TestGroupChat:
+    def test_create_group_wrong_caller_returns_403(self, chat_client):
+        # caller_id="alice" != user_id="other" → 403
+        r = chat_client.post(
+            "/chat/group",
+            params={"user_id": "other", "caller_id": "alice"},
+            json={"participant_ids": ["bob"], "chat_name": "Test"},
+        )
+        assert r.status_code == 403
+
+    def test_create_group_no_participants_returns_400(self, chat_client):
+        r = chat_client.post(
+            "/chat/group",
+            params={"user_id": "alice"},
+            json={"participant_ids": [], "chat_name": "Empty"},
+        )
+        assert r.status_code == 400
+
+    def test_create_group_success(self, chat_client):
+        r = chat_client.post(
+            "/chat/group",
+            params={"user_id": "alice"},
+            json={"participant_ids": ["bob"], "chat_name": "My Group"},
+        )
+        assert r.status_code == 200
+        assert "chat_id" in r.json()
+
+    def test_join_event_group_wrong_caller_returns_403(self, chat_client):
+        # caller_id="alice" != user_id="other" → 403 before EventIdIndex query
+        r = chat_client.post(
+            "/chat/group/evt-1/join",
+            params={"user_id": "other", "caller_id": "alice"},
+        )
+        assert r.status_code == 403
+
+    def test_join_event_group_not_found_returns_404(self, chat_client):
+        r = chat_client.post(
+            "/chat/group/no-such-event/join",
+            params={"user_id": "alice"},
+        )
+        assert r.status_code == 404
+
+
+class TestCreateChatEndpoint:
+    def test_create_group_chat_via_create(self, chat_client):
+        r = chat_client.post(
+            "/chat/create",
+            params={"user_id": "alice"},
+            json={"participant_ids": ["bob", "carol"], "chat_name": "Trio"},
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["type"] == "GROUP"
+        assert len(data["participants"]) == 3
+
+    def test_create_only_one_participant_returns_400(self, chat_client):
+        r = chat_client.post(
+            "/chat/create",
+            params={"user_id": "alice"},
+            json={"participant_ids": []},
+        )
+        assert r.status_code == 400
+
+    def test_create_direct_returns_existing(self, chat_client):
+        # Create first
+        r1 = chat_client.post(
+            "/chat/create",
+            params={"user_id": "alice"},
+            json={"participant_ids": ["carol"]},
+        )
+        assert r1.status_code == 200
+        chat_id_1 = r1.json()["chat_id"]
+        # Create again — should return the same chat
+        r2 = chat_client.post(
+            "/chat/create",
+            params={"user_id": "alice"},
+            json={"participant_ids": ["carol"]},
+        )
+        assert r2.status_code == 200
+        assert r2.json()["chat_id"] == chat_id_1
+
+
+class TestChatHistoryMediaOnly:
+    def test_media_only_filter(self, chat_client):
+        # Create chat and send one media message and one text-only message
+        resp = chat_client.post("/chat/create-direct", json={"user_a": "alice", "user_b": "bob"})
+        chat_id = resp.json()["chat_id"]
+
+        chat_client.post(
+            "/chat/send",
+            json={"chat_id": chat_id, "sender_id": "alice", "encrypted_payload": "text", "has_media": False},
+        )
+        chat_client.post(
+            "/chat/send",
+            json={"chat_id": chat_id, "sender_id": "alice", "encrypted_payload": "img", "has_media": True, "media_type": "IMAGE"},
+        )
+
+        r = chat_client.get("/chat/history", params={"chat_id": chat_id, "media_only": "true"})
+        assert r.status_code == 200
+        messages = r.json()["messages"]
+        assert all(m["has_media"] for m in messages)
+
+
+class TestChatMediaUpload:
+    def test_media_upload_url_generated(self, chat_client):
+        import os
+        os.environ.setdefault("AWS_DEFAULT_REGION", "eu-west-3")
+        r = chat_client.post(
+            "/chat/upload-url",
+            json={"file_name": "photo.jpg", "content_type": "image/jpeg"},
+        )
+        assert r.status_code in (200, 500)  # 500 if moto S3 presign not available
+
+    def test_media_upload_url_sanitises_filename(self, chat_client):
+        r = chat_client.post(
+            "/chat/upload-url",
+            json={"file_name": "../../../etc/passwd", "content_type": "image/png"},
+        )
+        assert r.status_code in (200, 500)

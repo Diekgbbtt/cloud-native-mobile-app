@@ -63,23 +63,30 @@ class ChatMessagePayload(BaseModel):
     {
         "type": "TEXT" | "IMAGE" | "VOICE" | "LOCATION" | "GIF",
         "text": "Optional text message...",
-        "media_url": "s3://... or https://...",
-        "metadata": {
-            "lat": 123.456,
-            "lng": 789.012,
-            "duration_seconds": 12,
-            ... other arbitrary metadata
+        "media": {
+            "url": "https://s3.amazonaws.com/...",
+            "aes_key": "base64_encoded_key",
+            "iv": "base64_encoded_iv"
         }
     }
     
-    The entire payload is JSON-stringified before being stored as encrypted_payload.
-    Frontend handles encryption/decryption of the message content.
+    The entire payload is JSON-stringified and AES-encrypted before being stored as encrypted_payload.
+    Backend stores encrypted_payload as opaque data.
+    
+    Additional fields expose non-sensitive metadata for querying:
+    - has_media: Boolean flag to enable ?media_only=true queries
+    - media_type: Type classification (IMAGE, VOICE, LOCATION, GIF, NONE) for filtering
     """
     chat_id: str
     sender_id: str
     encrypted_payload: str = Field(
         ...,
-        description="JSON-stringified rich media payload (opaque to backend)"
+        description="JSON-stringified rich media payload, fully encrypted (opaque to backend)"
+    )
+    has_media: bool = Field(default=False, description="Whether message contains media")
+    media_type: str = Field(
+        default="NONE",
+        description="Type of media: NONE, TEXT, IMAGE, VOICE, LOCATION, GIF"
     )
 
 
@@ -110,6 +117,12 @@ class CreateUserGroupChatRequest(BaseModel):
     """Request to create a user-initiated group chat (not tied to an event)."""
     participant_ids: list[str] = Field(..., description="User IDs to include (creator is added automatically)")
     chat_name: str = Field(..., min_length=1, max_length=50)
+
+
+class CreateChatRequest(BaseModel):
+    """Generic request to create a chat. Caller is added automatically if missing."""
+    participant_ids: list[str] = Field(..., description="User IDs to include in the chat (may exclude caller)")
+    chat_name: str | None = None
 
 
 class UploadUrlRequest(BaseModel):
@@ -387,6 +400,58 @@ def get_or_create_direct_chat(user_id: str = Query(...), req: DirectChatRequest 
     return {"chat_id": chat_id}
 
 
+@router.post("/create")
+def create_chat(user_id: str = Query(...), req: CreateChatRequest = Body(...)) -> ChatResponse:
+    """
+    Create a chat with arbitrary participants. Behavior:
+    - If resulting participant set length == 2 -> DIRECT (chat_name cleared)
+    - If >2 -> GROUP (chat_name used or defaults to 'New Group')
+
+    The caller (user_id) is automatically included in the participants list.
+    If a DIRECT chat already exists between two users, return the existing chat.
+    """
+    # Build canonical participant list (unique)
+    participants = list(dict.fromkeys([user_id] + req.participant_ids))
+
+    if len(participants) < 2:
+        raise HTTPException(status_code=400, detail="A chat requires at least two participants")
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    if len(participants) == 2:
+        # Check for existing direct chat
+        existing_chat_id = _get_direct_chat_id(participants[0], participants[1])
+        if existing_chat_id:
+            chat = _validate_chat_exists(existing_chat_id)
+            return ChatResponse(**chat)
+
+        chat_id = str(uuid.uuid4())
+        chat_item = {
+            "chat_id": chat_id,
+            "type": ChatType.DIRECT.value,
+            "participants": participants,
+            "chat_name": None,
+            "created_at": now,
+        }
+
+        chats_table.put_item(Item=chat_item)
+        # Persist routing/affinity if desired (no-op here)
+        return ChatResponse(**chat_item)
+
+    # GROUP chat
+    chat_id = str(uuid.uuid4())
+    chat_item = {
+        "chat_id": chat_id,
+        "type": ChatType.GROUP.value,
+        "participants": participants,
+        "chat_name": req.chat_name or "New Group",
+        "created_at": now,
+    }
+
+    chats_table.put_item(Item=chat_item)
+    return ChatResponse(**chat_item)
+
+
 def _send_push_notifications(chat_id: str, sender_id: str, recipient_ids: list[str]) -> None:
     """
     Fire push notifications to all recipients after a message is stored.
@@ -444,6 +509,7 @@ def send_message(msg: ChatMessagePayload, caller_id: str = Depends(get_caller_id
     Send an E2E encrypted message in a chat.
     - Validates sender is a participant
     - Saves encrypted_payload as opaque data
+    - Stores media metadata (has_media, media_type) for queryable access
     - Updates affinity score for DIRECT chats
     - Returns message metadata (NOT the encrypted content)
 
@@ -459,13 +525,15 @@ def send_message(msg: ChatMessagePayload, caller_id: str = Depends(get_caller_id
     message_id = str(ULID())
     now = datetime.now(timezone.utc).isoformat()
 
-    # Store message
+    # Store message with media metadata for querying
     message_item = {
         "chat_id": msg.chat_id,
         "message_id": message_id,
         "sender_id": msg.sender_id,
         "encrypted_payload": msg.encrypted_payload,
         "created_at": now,
+        "has_media": msg.has_media,
+        "media_type": msg.media_type,
     }
 
     messages_table.put_item(Item=message_item)
@@ -486,29 +554,46 @@ def send_message(msg: ChatMessagePayload, caller_id: str = Depends(get_caller_id
 
 
 @router.get("/history")
-def chat_history(chat_id: str, limit: int = 100, caller_id: str = Depends(get_caller_id)) -> ChatHistoryResponse:
+def chat_history(chat_id: str, limit: int = 100, media_only: bool = False, caller_id: str = Depends(get_caller_id)) -> ChatHistoryResponse:
     """
     Fetch chat message history.
-    - Returns message_id, sender_id, created_at (NOT encrypted_payload)
+    - Returns message_id, sender_id, created_at, has_media, media_type (NOT encrypted_payload by default)
     - Newest messages first (reverse sort by message_id)
+    - Optional ?media_only=true to filter for messages with media only
 
     Frontend can use message_id to correlate with cached encrypted content.
+    
+    Args:
+        chat_id: The chat room ID
+        limit: Maximum messages to return (default 100)
+        media_only: If true, return only messages where has_media=true
     """
     # Validate caller is a participant in the chat
     _validate_user_in_chat(chat_id, caller_id)
 
     # Query messages, sorted by message_id (ULID = chronological)
-    resp = messages_table.query(
-        KeyConditionExpression=Key("chat_id").eq(chat_id),
-        ScanIndexForward=False,  # Newest first
-        Limit=limit,
-    )
+    if media_only:
+        # Query with filter for media only
+        resp = messages_table.query(
+            KeyConditionExpression=Key("chat_id").eq(chat_id),
+            FilterExpression=Attr("has_media").eq(True),
+            ScanIndexForward=False,  # Newest first
+            Limit=limit,
+        )
+    else:
+        resp = messages_table.query(
+            KeyConditionExpression=Key("chat_id").eq(chat_id),
+            ScanIndexForward=False,  # Newest first
+            Limit=limit,
+        )
 
     messages = [
         {
             "message_id": m["message_id"],
             "sender_id": m["sender_id"],
             "created_at": m["created_at"],
+            "has_media": m.get("has_media", False),
+            "media_type": m.get("media_type", "NONE"),
             "encrypted_payload": m.get("encrypted_payload", ""),
         }
         for m in resp.get("Items", [])
@@ -707,11 +792,17 @@ def generate_upload_url(req: UploadUrlRequest) -> UploadUrlResponse:
             ExpiresIn=3600,  # 1 hour expiration
         )
         
-        # Construct the final publicly accessible file URL
-        # Adjust domain based on environment
-        s3_domain = os.getenv("S3_DOMAIN", f"s3.{_region}.amazonaws.com")
-        file_url = f"https://{s3_domain}/{_s3_bucket}/{file_key}"
-        
+        # Rewrite internal docker hostname so iOS simulator can reach LocalStack
+        upload_url = upload_url.replace("host.docker.internal", "localhost")
+
+        # Construct the final publicly accessible file URL using the public base URL
+        media_public_base = os.getenv("MEDIA_PUBLIC_BASE_URL", "").rstrip("/")
+        if media_public_base:
+            file_url = f"{media_public_base}/{_s3_bucket}/{file_key}"
+        else:
+            s3_domain = os.getenv("S3_DOMAIN", f"s3.{_region}.amazonaws.com")
+            file_url = f"https://{s3_domain}/{_s3_bucket}/{file_key}"
+
         logger.info(f"[S3] Generated presigned URL for {file_key} (expires in 1 hour)")
         
         return UploadUrlResponse(

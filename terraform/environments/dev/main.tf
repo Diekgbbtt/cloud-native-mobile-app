@@ -214,6 +214,7 @@ module "media_storage" {
   user_media_bucket      = "user-media"
   event_media_bucket     = "event-media"
   dailypost_media_bucket = "dailypost-media"
+  chat_media_bucket      = "chat-media"
 }
 
 module "cognito" {
@@ -358,17 +359,24 @@ module "microservice_user" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME          = local.microservices.user.service_name
-    SERVICE_PORT          = tostring(local.microservices.user.port)
-    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
-    S3_ENDPOINT           = "http://host.docker.internal:4566"
-    AWS_REGION            = "eu-west-3"
-    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
-    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE           = "Users"
-    CHAT_TABLE            = "Chat"
-    USER_MEDIA_BUCKET     = module.media_storage.user_media_bucket
-    MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
+    SERVICE_NAME             = local.microservices.user.service_name
+    SERVICE_PORT             = tostring(local.microservices.user.port)
+    DYNAMODB_ENDPOINT        = "http://host.docker.internal:4566"
+    S3_ENDPOINT              = "http://host.docker.internal:4566"
+    AWS_REGION               = "eu-west-3"
+    AWS_ACCESS_KEY_ID        = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY    = "NO_CREDENTIALS_REQUIRED"
+    USERS_TABLE              = "Users"
+    VERIFICATION_CODES_TABLE = "VerificationCodes"
+    CHAT_TABLE               = "Chat"
+    USER_MEDIA_BUCKET        = module.media_storage.user_media_bucket
+    MEDIA_PUBLIC_BASE_URL    = module.media_storage.media_public_base_url
+    COGNITO_USER_POOL_ID     = module.cognito.cognito_user_pool_id
+    COGNITO_ENDPOINT         = "http://host.docker.internal:4566"
+    SMTP_HOST                = "smtp.gmail.com"
+    SMTP_PORT                = "587"
+    SMTP_USER                = "bubbleapp001.noreply@gmail.com"
+    SMTP_PASSWORD            = var.smtp_password
   }
 }
 
@@ -465,11 +473,14 @@ module "microservice_chat" {
     SERVICE_NAME          = local.microservices.chat.service_name
     SERVICE_PORT          = tostring(local.microservices.chat.port)
     DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    S3_ENDPOINT           = "http://host.docker.internal:4566"
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     USERS_TABLE           = "Users"
     CHAT_TABLE            = "Chat"
+    CHAT_MEDIA_BUCKET     = module.media_storage.chat_media_bucket
+    MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
   }
 }
 
@@ -545,8 +556,9 @@ module "microservice_location" {
 # =====================================================
 
 module "monitoring" {
-  source    = "../../modules/monitoring"
-  repo_root = local.repo_root
+  source         = "../../modules/monitoring"
+  repo_root      = local.repo_root
+  image_build_id = null_resource.build_microservice_images.id
 
   depends_on = [null_resource.build_microservice_images]
 }

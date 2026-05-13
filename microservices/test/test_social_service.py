@@ -486,3 +486,132 @@ def test_social_toggle_close_friendship_success_and_not_found(social_client):
         json={"user_id": "u9", "friend_id": "u10", "close": True},
     )
     assert missing.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage tests
+# ---------------------------------------------------------------------------
+
+def test_social_root_and_health_and_metrics(social_client):
+    assert social_client.get("/").json()["service"] == "social"
+    assert social_client.get("/health").json()["ok"] is True
+    assert social_client.get("/metrics").status_code == 200
+
+
+def test_send_friend_request_to_self_returns_400(social_client):
+    r = social_client.post(
+        "/social/request",
+        json={"from_user_id": "u1", "to_user_id": "u1"},
+    )
+    assert r.status_code == 400
+
+
+def test_accept_wrong_initiator_returns_400(social_client):
+    table = boto3.resource("dynamodb", region_name="eu-west-3").Table("SocialGraph")
+    # u2 initiates to u1 — but we record initiated_by=u1 (wrong), so accept should fail
+    table.put_item(Item={
+        "PK": "USER#u1", "SK": "FRIEND#u2",
+        "status": "PENDING", "initiated_by": "u1",
+    })
+    table.put_item(Item={
+        "PK": "USER#u2", "SK": "FRIEND#u1",
+        "status": "PENDING", "initiated_by": "u1",
+    })
+    r = social_client.post(
+        "/social/accept",
+        json={"user_id": "u1", "friend_id": "u2"},
+    )
+    assert r.status_code == 400
+
+
+def test_reject_wrong_initiator_returns_400(social_client):
+    table = boto3.resource("dynamodb", region_name="eu-west-3").Table("SocialGraph")
+    table.put_item(Item={
+        "PK": "USER#ua", "SK": "FRIEND#ub",
+        "status": "PENDING", "initiated_by": "ua",
+    })
+    table.put_item(Item={
+        "PK": "USER#ub", "SK": "FRIEND#ua",
+        "status": "PENDING", "initiated_by": "ua",
+    })
+    # ua tries to reject — but ua is the initiator so "no incoming request"
+    r = social_client.post(
+        "/social/reject",
+        json={"user_id": "ua", "friend_id": "ub"},
+    )
+    assert r.status_code == 400
+
+
+def test_delete_friendship_not_found_returns_404(social_client):
+    r = social_client.request(
+        "DELETE",
+        "/social/friendship",
+        json={"user_id": "ux", "friend_id": "uy"},
+    )
+    assert r.status_code == 404
+
+
+def test_get_status_pending_received(social_client):
+    table = boto3.resource("dynamodb", region_name="eu-west-3").Table("SocialGraph")
+    table.put_item(Item={
+        "PK": "USER#ur", "SK": "FRIEND#us",
+        "status": "PENDING", "initiated_by": "us",
+    })
+    r = social_client.get("/social/status", params={"user_id": "ur", "other_user_id": "us"})
+    assert r.status_code == 200
+    assert r.json()["status"] == "PENDING_RECEIVED"
+
+
+def test_get_status_path_same_user_returns_400(social_client):
+    r = social_client.get("/social/status/u1", params={"user_id": "u1"})
+    assert r.status_code == 400
+
+
+def test_get_status_path_pending_received(social_client):
+    table = boto3.resource("dynamodb", region_name="eu-west-3").Table("SocialGraph")
+    table.put_item(Item={
+        "PK": "USER#up", "SK": "FRIEND#uq",
+        "status": "PENDING", "initiated_by": "uq",
+    })
+    r = social_client.get("/social/status/uq", params={"user_id": "up"})
+    assert r.status_code == 200
+    assert r.json()["status"] == "PENDING_RECEIVED"
+
+
+def test_get_pending_requests_empty(social_client):
+    r = social_client.get("/social/pending-requests", params={"user_id": "no-requests-user"})
+    assert r.status_code == 200
+    assert r.json()["pending_requests"] == []
+
+
+def test_toggle_close_friendship_wrong_caller_returns_403(social_client):
+    # Use caller_id query param override so caller="alice" != req.user_id="other" → 403
+    r = social_client.patch(
+        "/social/close-friendship",
+        params={"caller_id": "alice"},
+        json={"user_id": "other", "friend_id": "u2", "close": True},
+    )
+    assert r.status_code == 403
+
+
+def test_get_pending_shows_sent_and_received(social_client):
+    table = boto3.resource("dynamodb", region_name="eu-west-3").Table("SocialGraph")
+    # u_pending sent a request to u_other
+    table.put_item(Item={
+        "PK": "USER#u_pending", "SK": "FRIEND#u_other",
+        "status": "PENDING", "initiated_by": "u_pending",
+        "created_at": "2026-01-01T00:00:00+00:00",
+    })
+    # u_third sent a request to u_pending (received)
+    table.put_item(Item={
+        "PK": "USER#u_pending", "SK": "FRIEND#u_third",
+        "status": "PENDING", "initiated_by": "u_third",
+        "created_at": "2026-01-01T00:00:00+00:00",
+    })
+    r = social_client.get("/social/pending", params={"user_id": "u_pending"})
+    assert r.status_code == 200
+    data = r.json()
+    sent_ids = [e["friend_id"] for e in data["sent"]]
+    received_ids = [e["friend_id"] for e in data["received"]]
+    assert "u_other" in sent_ids
+    assert "u_third" in received_ids

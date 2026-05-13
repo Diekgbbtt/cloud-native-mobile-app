@@ -23,6 +23,7 @@ def _sanitize_filename(name: str) -> str:
 
 from dynamo import (
     users_table,
+    verification_codes_table,
     s3,
     cognito_client,
     user_media_bucket,
@@ -107,6 +108,34 @@ class LocationPatchRequest(BaseModel):
     captured_at: str
 
 
+class SendVerificationCodeRequest(BaseModel):
+    username: str
+
+
+class VerifyCodeRequest(BaseModel):
+    username: str
+    code: str
+
+
+class SendPasswordResetRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
+
+class PublicKeyRequest(BaseModel):
+    """JWK-encoded RSA-OAEP public key uploaded from the device after keygen."""
+    public_key: str = Field(
+        ...,
+        description="JSON-serialised JWK of the user's RSA-OAEP-2048 public key",
+        min_length=10,
+    )
+
+
 # ---------------------------------------------------------
 # Router
 # ---------------------------------------------------------
@@ -141,42 +170,6 @@ def _parse_query_value(value: str):
         return Decimal(value)
     except (InvalidOperation, ValueError):
         return value
-
-
-@router.post("/register")
-def register(req: RegisterRequest):
-    """
-    Register a user profile.
-    PK = USER#<user_id>
-    SK = PROFILE
-    """
-    existing = users_table.get_item(
-        Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
-    ).get("Item")
-    if existing:
-        raise HTTPException(status_code=409, detail="User profile already exists")
-
-    created_at = req.created_at or datetime.now(timezone.utc).isoformat()
-
-    item = {
-        "PK": f"USER#{req.user_id}",
-        "SK": "PROFILE",
-        "username": req.username,
-        "email": req.email,
-        "location_lat": Decimal(str(req.location_lat)),
-        "location_lon": Decimal(str(req.location_lon)),
-        "event_discovery_radius_km": req.event_discovery_radius_km,
-        "account_type": req.account_type.value,
-        "profile_picture_url": _normalize_media_url(req.profile_picture_url),
-        "created_at": created_at,
-        "first_name": req.first_name,
-        "last_name": req.last_name,
-        "is_public": bool(req.is_public),
-        "visibility": "public" if bool(req.is_public) else "private",
-    }
-
-    users_table.put_item(Item=item)
-    return item
 
 
 @router.put("/profile")
@@ -215,75 +208,6 @@ def update_profile(req: RegisterRequest, caller_id: str = Depends(get_caller_id)
     users_table.put_item(Item=item)
     print(f"[USER_SVC] ✓ Profile upserted successfully")
     return item
-
-
-@router.post("/ensure-profile")
-def ensure_profile(user_id: str, email: str = "", first_name: str = "", last_name: str = ""):
-    """
-    Ensure a DISABLED profile stub exists for a Cognito user.
-    Called after Cognito signup/login to initialize a profile if one doesn't exist.
-    Returns: { "user_id": str, "is_new_user": bool, "profile": dict }
-    
-    Query parameters:
-    - user_id: The user's Cognito sub (required)
-    - email: User's email (optional)
-    - first_name: User's first name (optional)
-    - last_name: User's last name (optional)
-    """
-    if not user_id:
-        raise HTTPException(status_code=400, detail="user_id query parameter is required")
-    
-    print(f"[USER_SVC] Ensuring profile exists for Cognito user: {user_id}")
-    
-    try:
-        # Check if profile already exists
-        existing = users_table.get_item(
-            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
-        ).get("Item")
-        
-        if existing:
-            is_new_user = existing.get("status") != "ENABLED"
-            print(f"[USER_SVC] Profile already exists, status={existing.get('status')}, is_new_user={is_new_user}")
-            return {
-                "user_id": user_id,
-                "is_new_user": is_new_user,
-                "profile": existing,
-            }
-        
-        # Create DISABLED stub for new Cognito user
-        print(f"[USER_SVC] Creating DISABLED profile stub for new Cognito user")
-        import time
-        item = {
-            "PK": f"USER#{user_id}",
-            "SK": "PROFILE",
-            "username": email.split("@")[0] if email else f"user_{user_id[:8]}",
-            "email": email,
-            "first_name": first_name,
-            "last_name": last_name,
-            "location_lat": Decimal("0"),
-            "location_lon": Decimal("0"),
-            "event_discovery_radius_km": 20,
-            "account_type": "NORMAL",
-            "is_public": True,
-            "visibility": "public",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "auth_provider": "cognito",
-            "status": "DISABLED",
-            "ttl": int(time.time()) + 3600,  # 1 hour TTL for DISABLED stub
-        }
-        
-        users_table.put_item(Item=item)
-        print(f"[USER_SVC] DISABLED profile stub created for user: {user_id}")
-        
-        return {
-            "user_id": user_id,
-            "is_new_user": True,
-            "profile": item,
-        }
-    
-    except Exception as e:
-        print(f"[USER_SVC] Error ensuring profile: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to ensure profile: {str(e)}")
 
 
 @router.post("/complete-registration")
@@ -596,34 +520,41 @@ def delete_profile(user_id: str, caller_id: str = Depends(get_caller_id)):
     print(f"[USER_SVC] Deleting account for user_id: {user_id}")
     
     try:
-        # Step 1: Delete from DynamoDB
+        # Step 1: Fetch profile first so we have the email (Cognito username) before deletion
+        import os
+        existing = users_table.get_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+        ).get("Item")
+        cognito_username = (existing or {}).get("email") or user_id
+
+        # Step 2: Delete from DynamoDB — frees the username for re-use
         print(f"[USER_SVC] Deleting DynamoDB profile: USER#{user_id}")
         users_table.delete_item(
             Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
         )
         print(f"[USER_SVC] ✓ DynamoDB profile deleted")
-        
-        # Step 2: Delete from Cognito
-        # In production, we would get the Cognito username from the Lambda context or JWT
-        # For now, we'll use user_id as the username
-        import os
+
+        # Step 3: Delete from Cognito using the email as username — frees the email for re-use
         cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID")
-        
+
         if cognito_user_pool_id:
-            try:
-                print(f"[USER_SVC] Deleting Cognito user: {user_id}")
-                cognito_client.admin_delete_user(
-                    UserPoolId=cognito_user_pool_id,
-                    Username=user_id
-                )
-                print(f"[USER_SVC] ✓ Cognito user deleted")
-            except ClientError as ce:
-                # If user is not found in Cognito, that's OK (already deleted or never existed)
-                if ce.response["Error"]["Code"] == "UserNotFoundException":
-                    print(f"[USER_SVC] User not found in Cognito (already deleted or never existed)")
-                else:
+            for username_attempt in [cognito_username, user_id]:
+                try:
+                    print(f"[USER_SVC] Deleting Cognito user: {username_attempt}")
+                    cognito_client.admin_delete_user(
+                        UserPoolId=cognito_user_pool_id,
+                        Username=username_attempt,
+                    )
+                    print(f"[USER_SVC] ✓ Cognito user deleted")
+                    break
+                except ClientError as ce:
+                    code = ce.response["Error"]["Code"]
+                    if code == "UserNotFoundException":
+                        if username_attempt == user_id:
+                            print(f"[USER_SVC] User not found in Cognito — already deleted or never existed")
+                        continue
                     print(f"[USER_SVC] Cognito deletion warning: {ce}")
-                    # Don't fail the deletion just because Cognito failed
+                    break
         
         return {
             "message": "Account deleted successfully",
@@ -722,6 +653,307 @@ def search_users(q: str = "", limit: int = 50):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
 
+
+
+@router.post("/send-verification-code")
+def send_verification_code(req: SendVerificationCodeRequest):
+    import os, time, random, smtplib
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+
+    cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+
+    try:
+        user_resp = cognito_client.admin_get_user(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.username,
+        )
+        email = next(
+            (a["Value"] for a in user_resp.get("UserAttributes", []) if a["Name"] == "email"),
+            None,
+        )
+        if not email:
+            raise HTTPException(status_code=404, detail="User email not found in Cognito")
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "UserNotFoundException":
+            raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=500, detail=str(e))
+
+    code = str(random.randint(100000, 999999))
+    expires_at = int(time.time()) + 600  # 10-minute TTL
+
+    verification_codes_table.put_item(Item={
+        "username": req.username,
+        "code": code,
+        "expires_at": expires_at,
+    })
+
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "")
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = smtp_user
+        msg["To"] = email
+        msg["Subject"] = "Confirm Your Account for Bubble"
+        msg.attach(MIMEText(
+            f"Your Bubble verification code is: {code}\n\n"
+            "This code expires in 10 minutes.\n\n"
+            "If you did not create a Bubble account, please ignore this email.",
+            "plain",
+        ))
+        with smtplib.SMTP(smtp_host, smtp_port) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+    except Exception as e:
+        print(f"[USER_SVC] Failed to send verification email to {email}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to send verification email")
+
+    print(f"[USER_SVC] Verification code sent to {email} for user {req.username}")
+    return {"success": True}
+
+
+@router.post("/verify-code")
+def verify_code(req: VerifyCodeRequest):
+    import os, time
+
+    cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+
+    try:
+        item = verification_codes_table.get_item(
+            Key={"username": req.username}
+        ).get("Item")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if not item:
+        raise HTTPException(status_code=400, detail="No verification code found. Request a new one.")
+
+    if int(time.time()) > int(item.get("expires_at", 0)):
+        verification_codes_table.delete_item(Key={"username": req.username})
+        raise HTTPException(status_code=400, detail="Verification code expired. Request a new one.")
+
+    if item.get("code") != req.code:
+        raise HTTPException(status_code=400, detail="Invalid verification code.")
+
+    try:
+        cognito_client.admin_confirm_sign_up(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.username,
+        )
+    except ClientError as e:
+        # NotAuthorizedException fires when the user is already confirmed — safe to ignore
+        if e.response["Error"]["Code"] != "NotAuthorizedException":
+            raise HTTPException(status_code=500, detail=f"Cognito confirmation failed: {str(e)}")
+
+    # Fetch sub and email from Cognito to create the DynamoDB profile stub.
+    # complete-registration relies on this stub existing.
+    try:
+        user_info = cognito_client.admin_get_user(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.username,
+        )
+        attrs = {a["Name"]: a["Value"] for a in user_info.get("UserAttributes", [])}
+        user_id = attrs.get("sub", "")
+        email = attrs.get("email", req.username)
+        if user_id:
+            existing = users_table.get_item(
+                Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+            ).get("Item")
+            if not existing:
+                users_table.put_item(Item={
+                    "PK": f"USER#{user_id}",
+                    "SK": "PROFILE",
+                    "email": email,
+                    "status": "DISABLED",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                })
+                print(f"[USER_SVC] Profile stub created for user {user_id}")
+    except Exception as e:
+        print(f"[USER_SVC] Warning: could not create profile stub: {e}")
+
+    verification_codes_table.delete_item(Key={"username": req.username})
+
+    print(f"[USER_SVC] Account verified for user {req.username}")
+    return {"success": True}
+
+
+@router.post("/send-password-reset")
+def send_password_reset(req: SendPasswordResetRequest):
+    import os, time, random, smtplib
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+
+    cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+
+    # Resolve the Cognito username for the given email
+    cognito_username = None
+    try:
+        # When email is used as Cognito username this resolves directly
+        user_resp = cognito_client.admin_get_user(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.email,
+        )
+        cognito_username = user_resp["Username"]
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "UserNotFoundException":
+            # Fall back to searching by email attribute
+            try:
+                list_resp = cognito_client.list_users(
+                    UserPoolId=cognito_user_pool_id,
+                    Filter=f'email = "{req.email}"',
+                    Limit=1,
+                )
+                users = list_resp.get("Users", [])
+                if users:
+                    cognito_username = users[0]["Username"]
+            except ClientError:
+                pass
+        else:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    if not cognito_username:
+        raise HTTPException(status_code=404, detail="No account found with that email address.")
+
+    code = str(random.randint(100000, 999999))
+    expires_at = int(time.time()) + 600  # 10-minute TTL
+    reset_key = f"RESET:{req.email}"
+
+    verification_codes_table.put_item(Item={
+        "username": reset_key,
+        "code": code,
+        "cognito_username": cognito_username,
+        "expires_at": expires_at,
+    })
+
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "")
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = smtp_user
+        msg["To"] = req.email
+        msg["Subject"] = "Reset Your Bubble Password"
+        msg.attach(MIMEText(
+            f"Your Bubble password reset code is: {code}\n\n"
+            "This code expires in 10 minutes.\n\n"
+            "If you did not request a password reset, please ignore this email.",
+            "plain",
+        ))
+        with smtplib.SMTP(smtp_host, smtp_port) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+    except Exception as e:
+        print(f"[USER_SVC] Failed to send reset email to {req.email}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to send reset email")
+
+    print(f"[USER_SVC] Password reset code sent to {req.email}")
+    return {"success": True}
+
+
+@router.post("/reset-password")
+def reset_password(req: ResetPasswordRequest):
+    import os, time
+
+    cognito_user_pool_id = os.getenv("COGNITO_USER_POOL_ID", "")
+    reset_key = f"RESET:{req.email}"
+
+    try:
+        item = verification_codes_table.get_item(
+            Key={"username": reset_key}
+        ).get("Item")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if not item:
+        raise HTTPException(status_code=400, detail="No reset code found. Request a new one.")
+
+    if int(time.time()) > int(item.get("expires_at", 0)):
+        verification_codes_table.delete_item(Key={"username": reset_key})
+        raise HTTPException(status_code=400, detail="Reset code expired. Request a new one.")
+
+    if item.get("code") != req.code:
+        raise HTTPException(status_code=400, detail="Invalid reset code.")
+
+    cognito_username = item.get("cognito_username", req.email)
+
+    try:
+        cognito_client.admin_set_user_password(
+            UserPoolId=cognito_user_pool_id,
+            Username=cognito_username,
+            Password=req.new_password,
+            Permanent=True,
+        )
+    except ClientError as e:
+        raise HTTPException(status_code=500, detail=f"Failed to reset password: {str(e)}")
+
+    verification_codes_table.delete_item(Key={"username": reset_key})
+
+    print(f"[USER_SVC] Password reset successful for {req.email}")
+    return {"success": True}
+
+
+# ---------------------------------------------------------
+# Public Key Infrastructure (E2EE — Sprint 1)
+# ---------------------------------------------------------
+
+@router.put("/public-key", status_code=204)
+def upsert_public_key(user_id: str, req: PublicKeyRequest):
+    """
+    Store the caller's RSA-OAEP public key.  Called once after first login
+    (or when the device regenerates a key pair).  The private key never
+    leaves the device; only the JWK-encoded public key is stored here.
+
+    Query parameter:  user_id  (the authenticated user's Cognito sub)
+    Body:             { "public_key": "<JWK JSON string>" }
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+
+    existing = users_table.get_item(
+        Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+    ).get("Item")
+    if not existing:
+        raise HTTPException(status_code=404, detail="User profile not found")
+
+    users_table.put_item(Item={
+        "PK": f"USER#{user_id}",
+        "SK": "PUBLIC_KEY",
+        "public_key": req.public_key,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+    logger.info("[E2EE] Public key upserted for user %s", user_id)
+    return Response(status_code=204)
+
+
+@router.get("/public-key")
+def get_public_key(user_id: str):
+    """
+    Retrieve any user's RSA-OAEP public key so the caller can encrypt a
+    message AES key for that recipient.  Accessible to any authenticated user.
+
+    Query parameter:  user_id  (the target user whose public key is needed)
+    Returns:          { "user_id": str, "public_key": str }
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id query parameter is required")
+
+    resp = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PUBLIC_KEY"})
+    item = resp.get("Item")
+    if not item:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No public key registered for user {user_id}. "
+                   "The recipient may not have upgraded to the E2EE client yet.",
+        )
+
+    return {"user_id": user_id, "public_key": item["public_key"]}
 
 
 # ---------------------------------------------------------

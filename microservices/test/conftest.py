@@ -91,7 +91,7 @@ def aws_mocks():
         # Simple PK/SK tables (no GSIs needed)
         for table_name in ("SocialGraph", "Chat", "Content", "DailyPosts"):
             _create_table(dynamodb, table_name)
-        # Chats table: partition key = chat_id
+        # Chats table: partition key = chat_id, EventIdIndex GSI for group chat join
         dynamodb.create_table(
             TableName="Chats",
             KeySchema=[
@@ -99,6 +99,14 @@ def aws_mocks():
             ],
             AttributeDefinitions=[
                 {"AttributeName": "chat_id", "AttributeType": "S"},
+                {"AttributeName": "event_id", "AttributeType": "S"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "EventIdIndex",
+                    "KeySchema": [{"AttributeName": "event_id", "KeyType": "HASH"}],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
             ],
             BillingMode="PAY_PER_REQUEST",
         )
@@ -222,6 +230,14 @@ def aws_mocks():
         # Notifications table (plain PK/SK)
         _create_table(dynamodb, "Notifications")
 
+        # VerificationCodes table — PK: username (email or RESET:{email})
+        dynamodb.create_table(
+            TableName="VerificationCodes",
+            KeySchema=[{"AttributeName": "username", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "username", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+
         # Create S3 buckets
         for bucket in ("user-media", "event-media"):
             s3.create_bucket(
@@ -248,10 +264,14 @@ def aws_mocks():
 async def _test_get_caller_id(request: Request) -> str:
     """
     Universal JWT bypass for tests.  Reads caller identity from:
-    1. ?user_id= query param (used by many endpoints)
-    2. Request body: user_id → sender_id → from_user_id (common field names)
-    3. "alice" fallback (alice is always a participant in chat test fixtures)
+    1. ?caller_id= query param (explicit override for 403 tests)
+    2. ?user_id= query param (used by many endpoints)
+    3. Request body: user_id → sender_id → from_user_id (common field names)
+    4. "alice" fallback (alice is always a participant in chat test fixtures)
     """
+    caller_override = request.query_params.get("caller_id")
+    if caller_override:
+        return caller_override
     user_id = request.query_params.get("user_id")
     if user_id:
         return user_id

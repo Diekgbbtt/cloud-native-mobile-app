@@ -60,7 +60,8 @@
           "locationWhenInUsePermission": "Bubble uses your location to show nearby events and personalize your experience."
         }
       ],
-      "expo-audio"
+      "expo-audio",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -3,6 +3,11 @@ variable "repo_root" {
   type        = string
 }
 
+variable "image_build_id" {
+  description = "ID of the image-build null_resource; forces monitoring restart whenever microservice images are rebuilt"
+  type        = string
+}
+
 variable "prometheus_port" {
   description = "Host port for Prometheus UI"
   type        = number

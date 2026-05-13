@@ -132,11 +132,8 @@ function buildAuthValue(userOverrides: Record<string, unknown> | null = {}) {
   return {
     user,
     isLoading: false,
-    signIn: jest.fn(),
     signOut: jest.fn(),
-    signUp: jest.fn(),
     signInWithGoogle: jest.fn(),
-    verifyAndSignIn: jest.fn(),
     updateUser: jest.fn(),
   };
 }
@@ -459,6 +456,104 @@ describe('NotificationContext / NotificationProvider', () => {
     });
 
     expect(result.current.latestNotification).toEqual(buildNotificationPayload());
+  });
+
+  // -------------------------------------------------------------------------
+  // 14b. Received notification with null data — latestNotification not set
+  // -------------------------------------------------------------------------
+  it('does not set latestNotification when notification data is null', async () => {
+    mockFetchOk();
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    act(() => {
+      mockReceivedNotificationListener?.({ request: { content: { data: null } } });
+    });
+
+    expect(result.current.latestNotification).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // 14c. Received notification with array data — latestNotification not set
+  // -------------------------------------------------------------------------
+  it('does not set latestNotification when notification data is an array', async () => {
+    mockFetchOk();
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    act(() => {
+      mockReceivedNotificationListener?.({ request: { content: { data: [] } } });
+    });
+
+    expect(result.current.latestNotification).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // 14d. Response listener with null data — latestNotification not set
+  // -------------------------------------------------------------------------
+  it('does not set latestNotification when response notification data is null', async () => {
+    mockFetchOk();
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    act(() => {
+      mockResponseNotificationListener?.({
+        notification: { request: { content: { data: null } } },
+      });
+    });
+
+    expect(result.current.latestNotification).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // 14e. getLastNotificationResponseAsync returns non-null — latestNotification is set
+  // -------------------------------------------------------------------------
+  it('sets latestNotification from getLastNotificationResponseAsync when response is present', async () => {
+    mockFetchOk();
+    mockGetLastNotificationResponseAsync.mockResolvedValueOnce(
+      buildNotificationResponse({ type: 'EVENT_PING', reference_id: 'last-ref' }),
+    );
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    expect(result.current.latestNotification).toMatchObject({
+      type: 'EVENT_PING',
+      reference_id: 'last-ref',
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 14f. getLastNotificationResponseAsync returns response with null data — not set
+  // -------------------------------------------------------------------------
+  it('does not set latestNotification when getLastNotificationResponseAsync data is null', async () => {
+    mockFetchOk();
+    mockGetLastNotificationResponseAsync.mockResolvedValueOnce({
+      notification: { request: { content: { data: null } } },
+    });
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    expect(result.current.latestNotification).toBeNull();
   });
 
   // -------------------------------------------------------------------------

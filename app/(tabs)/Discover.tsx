@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
     View, Text, FlatList, RefreshControl, Image, StyleSheet,
-    TouchableOpacity, ActivityIndicator, useWindowDimensions,
+    TouchableOpacity, ActivityIndicator, useWindowDimensions, Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -562,6 +562,19 @@ export default function Discover() {
                                 <Ionicons name="location-outline" size={36} color={COLORS.purple} style={{ marginBottom: 12 }} />
                                 <Text style={styles.emptyTitle}>LOCATION ACCESS REQUIRED</Text>
                                 <Text style={styles.emptySubtitle}>ALLOW LOCATION ACCESS ON YOUR DEVICE TO DISCOVER EVENTS IN YOUR AREA.</Text>
+                                <TouchableOpacity
+                                    style={{ marginTop: 20, backgroundColor: COLORS.purple, borderRadius: 30, paddingVertical: 14, paddingHorizontal: 30 }}
+                                    onPress={async () => {
+                                        const { status } = await Location.requestForegroundPermissionsAsync();
+                                        if (status === 'granted') {
+                                            setLocationGranted(true);
+                                        } else {
+                                            Linking.openSettings();
+                                        }
+                                    }}
+                                >
+                                    <Text style={{ color: COLORS.white, fontWeight: '900', letterSpacing: 1.5, fontSize: 13 }}>ENABLE LOCATION</Text>
+                                </TouchableOpacity>
                             </View>
                         </View>
                     );

@@ -54,6 +54,8 @@ export default function Chats() {
     const [friends, setFriends] = useState<Friend[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [showNewChatModal, setShowNewChatModal] = useState(false);
+    const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+    const [groupName, setGroupName] = useState<string>('');
     const [searchQuery, setSearchQuery] = useState('');
     const [creatingChatWithUserId, setCreatingChatWithUserId] = useState<string | null>(null);
     const [unreadChats, setUnreadChats] = useState<Set<string>>(new Set());
@@ -175,6 +177,56 @@ export default function Chats() {
         }
     };
 
+    const toggleSelectFriend = (friendId: string) => {
+        setSelectedFriends(prev => {
+            if (prev.includes(friendId)) return prev.filter(id => id !== friendId);
+            return [...prev, friendId];
+        });
+    };
+
+    const handleStartChat = async () => {
+        if (!user?.user_id || !user?.token) return;
+
+        if (selectedFriends.length === 0) return;
+
+        // Single selection: start or fetch direct chat
+        if (selectedFriends.length === 1) {
+            await handleStartDirectChat(selectedFriends[0]);
+            return;
+        }
+
+        // Group chat: require a name (allow default)
+        const payload = {
+            participant_ids: selectedFriends,
+            chat_name: groupName?.trim() || null,
+        };
+
+        try {
+            const result = await authenticatedFetch(
+                `/chat/group?user_id=${user.user_id}`,
+                user.token,
+                {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                }
+            );
+
+            const chatId = result?.chat_id;
+            if (chatId) {
+                setShowNewChatModal(false);
+                setSearchQuery('');
+                setSelectedFriends([]);
+                setGroupName('');
+                router.replace(`/chat/${chatId}`);
+            } else {
+                showToast('Failed to create chat', 'error');
+            }
+        } catch (error: any) {
+            console.error('[CHATS] Error creating group chat:', error);
+            showToast(error.message || 'Failed to create group chat', 'error');
+        }
+    };
+
     const filteredFriends = friends.filter(f =>
         (f.username?.toLowerCase() ?? '').includes(searchQuery.toLowerCase()) ||
         (f.first_name?.toLowerCase() ?? '').includes(searchQuery.toLowerCase()) ||
@@ -261,11 +313,12 @@ export default function Chats() {
 
     const renderFriendItem = useCallback(({ item }: { item: Friend }) => {
         const isLoadingThisFriend = creatingChatWithUserId === item.user_id;
+        const isSelected = selectedFriends.includes(item.user_id);
         return (
             <TouchableOpacity
                 key={item.user_id}
                 style={[styles.friendRow, isLoadingThisFriend && styles.friendRowLoading]}
-                onPress={() => handleStartDirectChat(item.user_id)}
+                onPress={() => toggleSelectFriend(item.user_id)}
                 disabled={isLoadingThisFriend}
                 activeOpacity={isLoadingThisFriend ? 1 : 0.7}
             >
@@ -282,12 +335,14 @@ export default function Chats() {
                 </View>
                 {isLoadingThisFriend ? (
                     <ActivityIndicator size="small" color={COLORS.primary} />
+                ) : isSelected ? (
+                    <Ionicons name="checkmark-circle" size={22} color={COLORS.primary} />
                 ) : (
                     <Ionicons name="chevron-forward" size={20} color={COLORS.textSecondary} />
                 )}
             </TouchableOpacity>
         );
-    }, [creatingChatWithUserId]);
+    }, [creatingChatWithUserId, selectedFriends]);
 
     return (
         <SafeAreaView style={styles.container}>
@@ -379,6 +434,27 @@ export default function Chats() {
                                 />
                             </View>
 
+                            {/* Group name input for multi-select */}
+                            {selectedFriends.length >= 2 && (
+                                <View style={{ paddingHorizontal: 16, marginBottom: 8 }}>
+                                    <TextInput
+                                        placeholder="Group name (optional)"
+                                        placeholderTextColor={COLORS.textGrey}
+                                        value={groupName}
+                                        onChangeText={setGroupName}
+                                        style={{
+                                            backgroundColor: COLORS.surface,
+                                            paddingHorizontal: 12,
+                                            paddingVertical: 10,
+                                            borderRadius: 12,
+                                            color: COLORS.text,
+                                            borderWidth: 1,
+                                            borderColor: COLORS.border,
+                                        }}
+                                    />
+                                </View>
+                            )}
+
                             {/* Friends List */}
                             {filteredFriends.length === 0 ? (
                                 <View style={styles.emptyFriendsContainer}>
@@ -394,6 +470,23 @@ export default function Chats() {
                                     contentContainerStyle={styles.friendsListContent}
                                 />
                             )}
+                            {/* Modal action row */}
+                            <View style={{ padding: 16, borderTopWidth: 1, borderTopColor: COLORS.border }}>
+                                <TouchableOpacity
+                                    style={{
+                                        backgroundColor: selectedFriends.length ? COLORS.primary : COLORS.surface,
+                                        paddingVertical: 12,
+                                        borderRadius: 12,
+                                        alignItems: 'center',
+                                    }}
+                                    disabled={selectedFriends.length === 0}
+                                    onPress={handleStartChat}
+                                >
+                                    <Text style={{ color: selectedFriends.length ? COLORS.text : COLORS.textGrey, fontWeight: '700' }}>
+                                        START CHAT
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
                         </SafeAreaView>
                     </Modal>
                 </>

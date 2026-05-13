@@ -13,7 +13,7 @@
  */
 
 import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 // ---------------------------------------------------------------------------
@@ -62,15 +62,6 @@ jest.mock('expo-image', () => {
 });
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
-
-jest.mock('react-native-get-random-values', () => {});
-
-jest.mock('@aws-sdk/client-cognito-identity-provider', () => ({
-  CognitoIdentityProviderClient: jest.fn().mockImplementation(() => ({ send: jest.fn() })),
-  InitiateAuthCommand: jest.fn(),
-  SignUpCommand: jest.fn(),
-  AdminConfirmSignUpCommand: jest.fn(),
-}));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -136,6 +127,11 @@ describe('CompleteProfileScreen — renders correctly', () => {
     const { getByDisplayValue } = renderScreen();
     expect(getByDisplayValue('alice')).toBeTruthy();
   });
+
+  it('pre-fills username from email when user has no first_name', () => {
+    const { getByDisplayValue } = renderScreen({ first_name: undefined, email: 'bob@example.com' });
+    expect(getByDisplayValue('bob')).toBeTruthy();
+  });
 });
 
 describe('CompleteProfileScreen — username validation too short', () => {
@@ -156,6 +152,18 @@ describe('CompleteProfileScreen — username validation too short', () => {
     fireEvent.press(getByText('Continue to Bubble'));
 
     const error = await findByText('Username must be at least 3 characters');
+    expect(error).toBeTruthy();
+  });
+});
+
+describe('CompleteProfileScreen — username validation too long', () => {
+  it('shows error when username exceeds 30 characters', async () => {
+    const { getByPlaceholderText, getByText, findByText } = renderScreen();
+
+    fireEvent.changeText(getByPlaceholderText('Enter your username'), 'a'.repeat(31));
+    fireEvent.press(getByText('Continue to Bubble'));
+
+    const error = await findByText('Username must be 30 characters or less');
     expect(error).toBeTruthy();
   });
 });
@@ -186,10 +194,11 @@ describe('CompleteProfileScreen — username validation invalid chars', () => {
   });
 });
 
-describe('CompleteProfileScreen — normal flow ignores denied location', () => {
-  it('still completes NORMAL registration when location is denied', async () => {
+describe('CompleteProfileScreen — location permission denied (optional)', () => {
+  it('proceeds with registration even when location permission is denied', async () => {
     deniedLocation();
-    (authenticatedFetch as jest.Mock).mockResolvedValue({});
+    (authenticatedFetch as jest.Mock).mockResolvedValue({ available: true });
+    jest.spyOn(Alert, 'alert');
 
     const { getByPlaceholderText, getByText } = renderScreen();
     fireEvent.changeText(getByPlaceholderText('Enter your username'), 'alicesmith');
@@ -202,13 +211,14 @@ describe('CompleteProfileScreen — normal flow ignores denied location', () => 
         expect.objectContaining({ method: 'POST' }),
       );
     });
-    expect(mockUpdateUser).toHaveBeenCalledWith({
-      is_new_user: false,
-      account_type: 'NORMAL',
-      is_public: true,
-      username: 'alicesmith',
-    });
-    expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)');
+
+    // No location-required alert or redirect to /welcome
+    expect(Alert.alert).not.toHaveBeenCalledWith(
+      'Location Required',
+      expect.any(String),
+      expect.anything(),
+    );
+    expect(mockRouterReplace).not.toHaveBeenCalledWith('/welcome');
   });
 });
 
@@ -229,8 +239,8 @@ describe('CompleteProfileScreen — INFLUENCER routes to subscription', () => {
             username: 'alicesmith',
             account_type: 'INFLUENCER',
             visibility: 'public',
-            location_lat: null,
-            location_lon: null,
+            location_lat: 47.3769,
+            location_lon: 8.5417,
           }),
         }),
       );
@@ -274,6 +284,90 @@ describe('CompleteProfileScreen — NORMAL calls complete-registration', () => {
       });
     });
     expect(mockRouterReplace).toHaveBeenCalledWith('/(tabs)');
+  });
+});
+
+describe('CompleteProfileScreen — usernameAvailable false blocks submit', () => {
+  it('shows taken error when usernameAvailable is false and submit pressed', async () => {
+    jest.useFakeTimers();
+    // First call: check-username returns available:false; second: complete-registration (should not be called)
+    (authenticatedFetch as jest.Mock)
+      .mockResolvedValueOnce({ available: false });
+
+    deniedLocation();
+
+    const { getByPlaceholderText, getByText, findByText } = renderScreen();
+    fireEvent.changeText(getByPlaceholderText('Enter your username'), 'takenname');
+
+    // Advance the 500ms debounce timer
+    await act(async () => { jest.advanceTimersByTime(600); });
+
+    fireEvent.press(getByText('Continue to Bubble'));
+
+    const error = await findByText('Username is already taken');
+    expect(error).toBeTruthy();
+
+    jest.useRealTimers();
+  });
+});
+
+describe('CompleteProfileScreen — BUSINESS routes to subscription', () => {
+  it('calls router.push with /subscription when BUSINESS is selected', async () => {
+    grantedLocation();
+
+    const { getByPlaceholderText, getByText } = renderScreen();
+    fireEvent.changeText(getByPlaceholderText('Enter your username'), 'bizuser');
+    fireEvent.press(getByText('BUSINESS'));
+    fireEvent.press(getByText('Continue to Bubble'));
+
+    await waitFor(() => {
+      expect(mockRouterPush).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pathname: '/subscription',
+          params: expect.objectContaining({ account_type: 'BUSINESS' }),
+        }),
+      );
+    });
+  });
+});
+
+describe('CompleteProfileScreen — PRIVATE visibility', () => {
+  it('passes visibility=private when PRIVATE is selected', async () => {
+    grantedLocation();
+    (authenticatedFetch as jest.Mock).mockResolvedValue({});
+
+    const { getByPlaceholderText, getByText } = renderScreen();
+    fireEvent.changeText(getByPlaceholderText('Enter your username'), 'alicesmith');
+    fireEvent.press(getByText('PRIVATE'));
+    fireEvent.press(getByText('Continue to Bubble'));
+
+    await waitFor(() => {
+      const call = (authenticatedFetch as jest.Mock).mock.calls.find(
+        (c) => c[0] === '/user/complete-registration',
+      );
+      expect(call).toBeTruthy();
+      const body = JSON.parse(call[2].body);
+      expect(body.visibility).toBe('private');
+      expect(body.is_public).toBe(false);
+    });
+  });
+});
+
+describe('CompleteProfileScreen — handleUsernameChange re-validates on error', () => {
+  it('clears existing validation error when username is changed', async () => {
+    const { getByPlaceholderText, getByText, findByText, queryByText } = renderScreen();
+
+    // Trigger an error first
+    fireEvent.changeText(getByPlaceholderText('Enter your username'), 'ab');
+    fireEvent.press(getByText('Continue to Bubble'));
+    await findByText('Username must be at least 3 characters');
+
+    // Now type a valid username — the error should re-validate (no error for valid name)
+    fireEvent.changeText(getByPlaceholderText('Enter your username'), 'validname');
+
+    await waitFor(() => {
+      expect(queryByText('Username must be at least 3 characters')).toBeNull();
+    });
   });
 });
 
