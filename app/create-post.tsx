@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '@/app/context/AuthContext';
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 
 const COLORS = {
     background: '#000000',
@@ -20,8 +20,6 @@ const COLORS = {
     borderColor: '#333333',
     green: '#22C55E',
 };
-
-const API_BASE_URL = getApiBaseUrl();
 
 /** Returns true if the 8:30 AM posting window is currently open (i.e. >= 8:30 AM UTC). */
 function isPostingWindowOpen(): boolean {
@@ -65,15 +63,12 @@ export default function CreatePostScreen() {
     const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null);
     const [publishing, setPublishing] = useState(false);
     const [alreadyPosted, setAlreadyPosted] = useState(false);
-    const [windowOpen] = useState(isPostingWindowOpen);
+    const windowOpen = isPostingWindowOpen();
 
     useEffect(() => {
         async function checkAlreadyPosted() {
             try {
-                const res = await fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                });
-                const data = await res.json();
+                const data = await authenticatedFetch(`/dailypost/posts?user_id=${userId}`, user?.token ?? '');
                 setAlreadyPosted((data.items ?? []).length > 0);
             } catch {
                 // allow posting if check fails
@@ -98,15 +93,14 @@ export default function CreatePostScreen() {
         if (!mediaUri || !mediaType) return null;
         try {
             const ext = mediaUri.split('.').pop()?.split('?')[0] ?? (mediaType === 'video' ? 'mp4' : 'jpg');
-            const contentType = mediaType === 'video' ? `video/${ext}` : `image/${ext}`;
+            const mimeExt = ext.toLowerCase() === 'jpg' ? 'jpeg' : ext.toLowerCase();
+            const contentType = mediaType === 'video' ? `video/${mimeExt}` : `image/${mimeExt}`;
             const fileName = `${Date.now()}.${ext}`;
 
-            const res = await fetch(`${API_BASE_URL}/dailypost/media/upload-url`, {
+            const { upload_url, public_url } = await authenticatedFetch('/dailypost/media/upload-url', user?.token ?? '', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
                 body: JSON.stringify({ user_id: userId, file_name: fileName, content_type: contentType }),
             });
-            const { upload_url, public_url } = await res.json();
             const blob = await fetch(mediaUri).then(r => r.blob());
             await fetch(upload_url, { method: 'PUT', body: blob, headers: { 'Content-Type': contentType } });
             return public_url;
@@ -120,31 +114,22 @@ export default function CreatePostScreen() {
         setPublishing(true);
         try {
             const uploadedUrl = await uploadMedia();
-            const res = await fetch(`${API_BASE_URL}/dailypost/create`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({
-                    user_id: userId,
-                    post: caption.trim(),
-                    media_url: uploadedUrl,
-                    media_type: mediaType,
-                }),
-            });
-            if (res.status === 409) {
-                setAlreadyPosted(true);
-                router.back();
-                return;
+            let postData: any;
+            try {
+                postData = await authenticatedFetch('/dailypost/create', user?.token ?? '', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        user_id: userId,
+                        post: caption.trim(),
+                        media_url: uploadedUrl,
+                        media_type: mediaType,
+                    }),
+                });
+            } catch (err: any) {
+                if (err.message?.startsWith('HTTP 409')) { setAlreadyPosted(true); router.back(); return; }
+                if (err.message?.startsWith('HTTP 403')) { Alert.alert('Too Early', 'The posting window opens at 8:30 AM UTC.'); return; }
+                throw err;
             }
-            if (res.status === 403) {
-                Alert.alert('Too Early', 'The posting window opens at 8:30 AM UTC.');
-                return;
-            }
-            if (!res.ok) {
-                let detail = `HTTP ${res.status}`;
-                try { const errBody = await res.json(); detail = errBody?.detail ?? detail; } catch {}
-                throw new Error(detail);
-            }
-            const postData = await res.json();
             const postId = postData.post_id;
 
             updateUser({ has_posted_today: true });
@@ -152,19 +137,13 @@ export default function CreatePostScreen() {
 
             // Share with all friends automatically
             try {
-                const friendsRes = await fetch(`${API_BASE_URL}/social/friends?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                });
-                if (friendsRes.ok) {
-                    const data = await friendsRes.json();
-                    const allFriendIds: string[] = (data.friends ?? []).map((f: { friend_id: string }) => f.friend_id);
-                    if (allFriendIds.length > 0) {
-                        await fetch(`${API_BASE_URL}/dailypost/share`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                            body: JSON.stringify({ post_id: postId, sender_id: userId, friend_ids: allFriendIds }),
-                        });
-                    }
+                const friendData = await authenticatedFetch(`/social/enriched-friends?user_id=${userId}`, user?.token ?? '');
+                const allFriendIds: string[] = (friendData.friends ?? []).map((f: { user_id: string }) => f.user_id);
+                if (allFriendIds.length > 0) {
+                    await authenticatedFetch('/dailypost/share', user?.token ?? '', {
+                        method: 'POST',
+                        body: JSON.stringify({ post_id: postId, sender_id: userId, friend_ids: allFriendIds }),
+                    });
                 }
             } catch {}
 

@@ -99,7 +99,7 @@ export default function Chats() {
 
         try {
             const data = await authenticatedFetch(
-                `/social/friends?user_id=${user.user_id}`,
+                `/social/enriched-friends?user_id=${user.user_id}`,
                 user.token
             );
             setFriends(data.friends || []);

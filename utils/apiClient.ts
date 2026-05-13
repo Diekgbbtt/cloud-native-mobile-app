@@ -1,4 +1,9 @@
 import { Platform } from 'react-native';
+import {
+    CognitoIdentityProviderClient,
+    InitiateAuthCommand,
+} from "@aws-sdk/client-cognito-identity-provider";
+import storage from '@/app/utils/safeAsyncStorage';
 
 /**
  * Prepend localhost replacement for Android emulator.
@@ -6,6 +11,67 @@ import { Platform } from 'react-native';
  */
 function fixLocalhost(url: string): string {
     return Platform.OS === 'android' ? url.replace('localhost', '10.0.2.2') : url;
+}
+
+// ---------------------------------------------------------------------------
+// Token-refresh callback registration
+//
+// AuthContext registers a callback on mount so that when authenticatedFetch
+// silently refreshes the session it can push the new IdToken back into the
+// React state tree without any caller needing to know.
+// ---------------------------------------------------------------------------
+
+type TokenRefreshCallback = (newIdToken: string) => void;
+let _tokenRefreshCallback: TokenRefreshCallback | null = null;
+
+/**
+ * Register (or replace) the callback that receives a freshly-minted IdToken
+ * after a silent Cognito refresh. AuthContext calls this in a useEffect with
+ * [setUser] as the dependency array so the reference stays current.
+ */
+export function registerTokenRefreshCallback(cb: TokenRefreshCallback): void {
+    _tokenRefreshCallback = cb;
+}
+
+// ---------------------------------------------------------------------------
+// Cognito refresh client — mirrors the configuration in AuthContext.tsx
+// ---------------------------------------------------------------------------
+
+const _cognitoEndpoint = fixLocalhost(
+    process.env.EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT ?? 'http://localhost:4566'
+);
+
+const _cognitoClient = new CognitoIdentityProviderClient({
+    region: "eu-west-3",
+    endpoint: _cognitoEndpoint,
+    credentials: { accessKeyId: "test", secretAccessKey: "test" },
+});
+
+/**
+ * Attempt a Cognito REFRESH_TOKEN_AUTH flow using the stored refresh token.
+ * Returns the new IdToken string on success, or throws on failure.
+ */
+async function _refreshCognitoToken(): Promise<string> {
+    const refreshToken = await storage.getItem('refresh_token');
+
+    if (!refreshToken) {
+        throw new Error('No refresh token available');
+    }
+
+    const command = new InitiateAuthCommand({
+        AuthFlow: "REFRESH_TOKEN_AUTH",
+        ClientId: process.env.EXPO_PUBLIC_COGNITO_CLIENT_ID,
+        AuthParameters: { REFRESH_TOKEN: refreshToken },
+    });
+
+    const result = await _cognitoClient.send(command);
+    const newIdToken = result.AuthenticationResult?.IdToken;
+
+    if (!newIdToken) {
+        throw new Error('Cognito refresh did not return an IdToken');
+    }
+
+    return newIdToken;
 }
 
 interface ApiClientOptions extends RequestInit {
@@ -19,6 +85,7 @@ interface ApiClientOptions extends RequestInit {
  * - Automatic JSON parsing
  * - Error handling
  * - Console logging for debugging
+ * - Automatic single-attempt token refresh on 401/403
  */
 export async function authenticatedFetch(
     endpoint: string,
@@ -26,7 +93,7 @@ export async function authenticatedFetch(
     options: ApiClientOptions = {}
 ): Promise<any> {
     const baseUrl = fixLocalhost(process.env.EXPO_PUBLIC_API_BASE_URL ?? '');
-    
+
     // Ensure endpoint starts with /
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     const fullUrl = `${baseUrl}${cleanEndpoint}`;
@@ -37,24 +104,16 @@ export async function authenticatedFetch(
         console.warn('[API_CLIENT] ⚠️ Warning: No authentication token provided');
     }
 
-    const headers: Record<string, string> = {
+    const buildHeaders = (activeToken: string): Record<string, string> => ({
         'Content-Type': 'application/json',
         ...(options.headers as Record<string, string>),
-    };
+        ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+    });
 
-    // Add authorization header
-    if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-    }
+    const executeRequest = async (activeToken: string): Promise<Response> =>
+        fetch(fullUrl, { ...options, headers: buildHeaders(activeToken) });
 
-    try {
-        const response = await fetch(fullUrl, {
-            ...options,
-            headers,
-        });
-
-        console.log(`[API_CLIENT] Response status: ${response.status}`);
-
+    const parseResponse = async (response: Response): Promise<any> => {
         const responseText = await response.text();
 
         if (!response.ok) {
@@ -62,11 +121,10 @@ export async function authenticatedFetch(
             try {
                 const errorData = JSON.parse(responseText);
                 errorMessage = errorData.detail || errorData.message || responseText;
-            } catch (e) {
+            } catch {
                 // Response is not JSON, use raw text
             }
 
-            // Only log 5xx errors as critical failures. 4xx are expected application-level errors.
             if (response.status >= 500) {
                 console.error(`[API_CLIENT] Server Error: HTTP ${response.status} - ${errorMessage}`);
             } else {
@@ -75,19 +133,53 @@ export async function authenticatedFetch(
             throw new Error(`HTTP ${response.status}: ${errorMessage}`);
         }
 
-        // Parse successful response
         let data;
         try {
             data = responseText ? JSON.parse(responseText) : {};
-        } catch (e) {
+        } catch {
             console.warn('[API_CLIENT] Response is not JSON (might be empty or plain text)');
             data = {};
         }
 
         console.log('[API_CLIENT] ✓ Request successful');
         return data;
+    };
+
+    try {
+        const firstResponse = await executeRequest(token);
+        console.log(`[API_CLIENT] Response status: ${firstResponse.status}`);
+
+        // Attempt silent token refresh on auth failure
+        if (firstResponse.status === 401 || firstResponse.status === 403) {
+            console.log('[API_CLIENT] Auth failure — attempting token refresh');
+
+            let newIdToken: string;
+            try {
+                newIdToken = await _refreshCognitoToken();
+            } catch (refreshError: any) {
+                console.warn(`[API_CLIENT] Token refresh failed: ${refreshError.message}`);
+                throw new Error('Session expired. Please sign in again.');
+            }
+
+            // Notify AuthContext so React state stays in sync
+            if (_tokenRefreshCallback) {
+                _tokenRefreshCallback(newIdToken);
+            }
+
+            // Single retry with the fresh token
+            const retryResponse = await executeRequest(newIdToken);
+            console.log(`[API_CLIENT] Retry response status: ${retryResponse.status}`);
+
+            if (retryResponse.status === 401 || retryResponse.status === 403) {
+                throw new Error('Session expired. Please sign in again.');
+            }
+
+            return parseResponse(retryResponse);
+        }
+
+        return parseResponse(firstResponse);
     } catch (error: any) {
-        // Don't double-log errors - they're already logged in the !response.ok check
+        // Re-throw — errors are logged at their source
         throw error;
     }
 }

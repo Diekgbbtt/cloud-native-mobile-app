@@ -98,7 +98,6 @@ resource "aws_cognito_user_pool_client" "users_client" {
     refresh_token = "days"
   }
 
-  # Prevent user existence errors (security best practice)
   prevent_user_existence_errors = "ENABLED"
 }
 

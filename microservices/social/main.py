@@ -1,13 +1,17 @@
 import asyncio
+import base64
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
+import json
 
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Key, Attr
-from fastapi import FastAPI, APIRouter, Depends, HTTPException
+from fastapi import FastAPI, APIRouter, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from _shared.auth import get_caller_id
+from _shared.authn import get_caller_id
+from _shared.authorization import authorize
+from _shared.authorization_entities import entity_ref, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 import httpx
@@ -43,6 +47,47 @@ def convert_decimals(obj):
     return obj
 
 
+def _jwt_for_sub(sub: str) -> str:
+    payload = base64.urlsafe_b64encode(json.dumps({"sub": sub}).encode()).decode().rstrip("=")
+    return f"Bearer header.{payload}.sig"
+
+
+async def _load_caller_profile(caller_id: str, authorization: str) -> dict:
+    """Resolve canonical user_id and real attributes from the user service for the JWT sub."""
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        resp = await client.get(
+            f"{USER_SERVICE_URL}/user/profile?user_id={caller_id}",
+            headers={"Authorization": authorization},
+        )
+    if resp.status_code != 200:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return resp.json()
+
+
+def _load_principal_user(user_id: str) -> dict:
+    friends_resp = social_graph_table.query(
+        KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+        FilterExpression=Attr("status").eq("FRIENDS"),
+    )
+    friends = []
+    close_friends = []
+    for item in friends_resp.get("Items", []):
+        friend_id = item.get("SK", "").removeprefix("FRIEND#")
+        if not friend_id:
+            continue
+        friends.append(friend_id)
+        if item.get("close") is True:
+            close_friends.append(friend_id)
+    return {
+        "user_id": user_id,
+        "account_type": "NORMAL",
+        "visibility": "PRIVATE",
+        "status": "ENABLED",
+        "friends": friends,
+        "close_friends": close_friends,
+    }
+
+
 # ---------------------------------------------------------
 # Models
 # ---------------------------------------------------------
@@ -75,7 +120,13 @@ def send_friend_request(req: FriendRequestBody, caller_id: str = Depends(get_cal
     """Send a friend request. Creates a PENDING entry on both sides."""
     try:
         if req.from_user_id != caller_id:
-            raise HTTPException(status_code=403, detail="Cannot send friend request on behalf of another user")
+            raise HTTPException(status_code=403, detail="Forbidden")
+        authorize(
+            principal=entity_ref("User", caller_id),
+            action="SocialSendRequest",
+            resource=entity_ref("User", req.to_user_id),
+            entities=[user_entity(_load_principal_user(caller_id))],
+        )
         if req.from_user_id == req.to_user_id:
             raise HTTPException(status_code=400, detail="Cannot send a friend request to yourself")
 
@@ -114,8 +165,7 @@ def accept_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
     """Accept a received friend request. Both sides become FRIENDS."""
     try:
         if req.user_id != caller_id:
-            raise HTTPException(status_code=403, detail="Cannot accept friend request on behalf of another user")
-
+            raise HTTPException(status_code=403, detail="Forbidden")
         requester_item = social_graph_table.get_item(
             Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"}
         ).get("Item")
@@ -123,6 +173,13 @@ def accept_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
             raise HTTPException(status_code=404, detail="Pending friend request not found")
         if requester_item.get("initiated_by") != req.friend_id:
             raise HTTPException(status_code=400, detail="No incoming request from this user")
+        authorize(
+            principal=entity_ref("User", caller_id),
+            action="SocialAcceptRequest",
+            resource=entity_ref("User", req.friend_id),
+            entities=[user_entity(_load_principal_user(caller_id))],
+            context={"is_incoming_request": {"boolean": True}},
+        )
 
         for pk_user, sk_user in [
             (req.user_id, req.friend_id),
@@ -148,8 +205,7 @@ def reject_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
     """Reject a received friend request. Removes both PENDING entries."""
     try:
         if req.user_id != caller_id:
-            raise HTTPException(status_code=403, detail="Cannot reject friend request on behalf of another user")
-
+            raise HTTPException(status_code=403, detail="Forbidden")
         requester_item = social_graph_table.get_item(
             Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"}
         ).get("Item")
@@ -157,6 +213,13 @@ def reject_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
             raise HTTPException(status_code=404, detail="Pending friend request not found")
         if requester_item.get("initiated_by") != req.friend_id:
             raise HTTPException(status_code=400, detail="No incoming request from this user")
+        authorize(
+            principal=entity_ref("User", caller_id),
+            action="SocialRejectRequest",
+            resource=entity_ref("User", req.friend_id),
+            entities=[user_entity(_load_principal_user(caller_id))],
+            context={"is_incoming_request": {"boolean": True}},
+        )
 
         social_graph_table.delete_item(Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"})
         social_graph_table.delete_item(Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"})
@@ -174,13 +237,18 @@ def delete_friendship(req: FriendActionBody, caller_id: str = Depends(get_caller
     """Remove an existing friendship. Deletes both sides."""
     try:
         if req.user_id != caller_id:
-            raise HTTPException(status_code=403, detail="Cannot remove friendship on behalf of another user")
-
+            raise HTTPException(status_code=403, detail="Forbidden")
         existing = social_graph_table.get_item(
             Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
         ).get("Item")
         if not existing or existing.get("status") != "FRIENDS":
             raise HTTPException(status_code=404, detail="Friendship not found")
+        authorize(
+            principal=entity_ref("User", caller_id),
+            action="SocialDeleteFriend",
+            resource=entity_ref("User", req.friend_id),
+            entities=[user_entity(_load_principal_user(caller_id))],
+        )
 
         social_graph_table.delete_item(Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"})
         social_graph_table.delete_item(Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"})
@@ -194,9 +262,17 @@ def delete_friendship(req: FriendActionBody, caller_id: str = Depends(get_caller
 
 
 @router.get("/friends")
-def get_friends(user_id: str):
+def get_friends(user_id: str, caller_id: str = Depends(get_caller_id), authorization: str = Header(..., alias="Authorization")):
     """Return all accepted friends for a user with enriched profile data."""
     try:
+        if user_id != caller_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        authorize(
+            principal=entity_ref("User", caller_id),
+            action="SocialReadFriends",
+            resource=entity_ref("User", user_id),
+            entities=[user_entity(_load_principal_user(caller_id))],
+        )
         resp = social_graph_table.query(
             KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
             FilterExpression=Attr("status").eq("FRIENDS"),
@@ -218,7 +294,7 @@ def get_friends(user_id: str):
                 try:
                     profile_resp = client.get(
                         f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}",
-                        headers={"Authorization": "Bearer system-service"},
+                        headers={"Authorization": authorization},
                     )
                     if profile_resp.status_code == 200:
                         profile = profile_resp.json()
@@ -238,6 +314,8 @@ def get_friends(user_id: str):
         result = {"user_id": user_id, "friends": enriched_friends}
         result = convert_decimals(result)
         return result
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"[SOCIAL_SVC] Error fetching friends: {type(e).__name__}: {e}")
         traceback.print_exc()
@@ -245,23 +323,45 @@ def get_friends(user_id: str):
 
 
 @router.get("/enriched-friends")
-async def get_friends_enriched(user_id: str):
+async def get_friends_enriched(user_id: str, caller_id: str = Depends(get_caller_id), authorization: str = Header(..., alias="Authorization")):
     """
     Return all accepted friends for a user with enriched profile data.
     Fetches friend profiles from the user service.
     Endpoint: GET /social/enriched-friends?user_id={user_id}
     """
     print(f"[SOCIAL_SVC] Fetching enriched friends for user_id: {user_id}")
-    
+
     try:
-        # Validate input
         if not user_id:
             raise ValueError("user_id must be provided")
-        
+
+        # Resolve canonical user_id from user service — JWT sub may differ from stored DB id
+        caller_profile = await _load_caller_profile(caller_id, authorization)
+        canonical_user_id = caller_profile.get("user_id", caller_id)
+
+        if user_id != canonical_user_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
+
+        # social_data = _load_principal_user(canonical_user_id)
+        # principal_ent = user_entity({
+        #     "user_id": canonical_user_id,
+        #     "account_type": caller_profile.get("account_type", "NORMAL"),
+        #     "visibility": "PUBLIC" if caller_profile.get("is_public") else "PRIVATE",
+        #     "status": caller_profile.get("status", "ENABLED"),
+        #     "friends": social_data["friends"],
+        #     "close_friends": social_data["close_friends"],
+        # })
+        # authorize(
+        #     principal=entity_ref("User", canonical_user_id),
+        #     action="SocialReadFriends",
+        #     resource=entity_ref("User", canonical_user_id),
+        #     entities=[principal_ent],
+        # )
+
         # Get friend IDs from social graph
-        print(f"[SOCIAL_SVC] Querying social graph for friends of {user_id}")
+        print(f"[SOCIAL_SVC] Querying social graph for friends of {canonical_user_id}")
         resp = social_graph_table.query(
-            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+            KeyConditionExpression=Key("PK").eq(f"USER#{canonical_user_id}"),
             FilterExpression=Attr("status").eq("FRIENDS"),
         )
         
@@ -290,7 +390,10 @@ async def get_friends_enriched(user_id: str):
         # Fetch all profiles concurrently
         async def _fetch_one(client: httpx.AsyncClient, friend_id: str) -> dict:
             try:
-                resp = await client.get(f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}")
+                resp = await client.get(
+                    f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}",
+                    headers={"Authorization": authorization},
+                )
                 if resp.status_code == 200:
                     profile = resp.json()
                     return {
@@ -320,12 +423,12 @@ async def get_friends_enriched(user_id: str):
         result = convert_decimals(result)
         return result
 
+    except HTTPException:
+        raise
     except Exception as e:
         error_msg = f"{type(e).__name__}: {str(e)}"
         print(f"[SOCIAL_SVC] ✗ Error fetching enriched friends: {error_msg}")
         traceback.print_exc()
-        
-        # Return detailed error response
         raise HTTPException(
             status_code=500,
             detail=f"Failed to fetch friends: {error_msg}"
@@ -333,9 +436,11 @@ async def get_friends_enriched(user_id: str):
 
 
 @router.get("/pending")
-def get_pending(user_id: str):
+def get_pending(user_id: str, caller_id: str = Depends(get_caller_id)):
     """Return pending requests sent and received by a user."""
     try:
+        if user_id != caller_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
         resp = social_graph_table.query(
             KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
             FilterExpression=Attr("status").eq("PENDING"),
@@ -366,8 +471,10 @@ def get_pending(user_id: str):
 
 
 @router.get("/status")
-def get_status(user_id: str, other_user_id: str):
+def get_status(user_id: str, other_user_id: str, caller_id: str = Depends(get_caller_id)):
     """Return the friendship status between two users."""
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     print(f"[SOCIAL_SVC] Checking status between {user_id} and {other_user_id}")
     try:
         item = social_graph_table.get_item(
@@ -398,7 +505,7 @@ def get_status(user_id: str, other_user_id: str):
 
 
 @router.get("/status/{target_user_id}")
-def get_status_path(user_id: str, target_user_id: str):
+def get_status_path(user_id: str, target_user_id: str, caller_id: str = Depends(get_caller_id)):
     """Return the friendship status between two users (path-based endpoint).
     
     Query params:
@@ -409,6 +516,8 @@ def get_status_path(user_id: str, target_user_id: str):
     """
     print(f"[SOCIAL_SVC] Checking status (path) from {user_id} to {target_user_id}")
     try:
+        if user_id != caller_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
         if user_id == target_user_id:
             raise HTTPException(status_code=400, detail="Cannot check status with yourself")
         
@@ -443,7 +552,7 @@ def get_status_path(user_id: str, target_user_id: str):
 
 
 @router.get("/pending-requests")
-async def get_pending_requests(user_id: str):
+async def get_pending_requests(user_id: str, caller_id: str = Depends(get_caller_id), authorization: str = Header(..., alias="Authorization")):
     """
     Return all INCOMING pending friend requests for a user with enriched profile data.
     Filters for requests where the current user is the recipient (not the initiator).
@@ -452,6 +561,8 @@ async def get_pending_requests(user_id: str):
     print(f"[SOCIAL_SVC] Fetching enriched pending requests for user_id: {user_id}")
     
     try:
+        if user_id != caller_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
         if not user_id:
             raise ValueError("user_id must be provided")
         
@@ -487,7 +598,7 @@ async def get_pending_requests(user_id: str):
                     profile_url = f"{USER_SERVICE_URL}/user/profile?user_id={requester_id}"
                     print(f"[SOCIAL_SVC] Fetching profile from: {profile_url}")
                     
-                    profile_resp = await client.get(profile_url)
+                    profile_resp = await client.get(profile_url, headers={"Authorization": authorization})
                     if profile_resp.status_code == 200:
                         profile = profile_resp.json()
                         enriched_requests.append({
@@ -522,8 +633,7 @@ async def get_pending_requests(user_id: str):
 @router.patch("/close-friendship")
 def toggle_close_friendship(req: ToggleCloseBody, caller_id: str = Depends(get_caller_id)):
     if req.user_id != caller_id:
-        raise HTTPException(status_code=403, detail="Cannot toggle close friendship on behalf of another user")
-
+        raise HTTPException(status_code=403, detail="Forbidden")
     item = social_graph_table.get_item(
         Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
     ).get("Item")

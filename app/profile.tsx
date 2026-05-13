@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
     View,
     Text,
@@ -10,7 +10,7 @@ import {
     RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { formatPlace } from '@/app/utils/formatPlace';
 import { useAuth } from '@/app/context/AuthContext';
@@ -186,14 +186,6 @@ export default function ProfileScreen() {
     const regularFriends = friends.filter((friend) => !friend.close);
     const innerFriends = friends.filter((friend) => !!friend.close);
     const displayedFriends = friendsView === 'inner' ? innerFriends : regularFriends;
-
-    useFocusEffect(
-        React.useCallback(() => {
-            fetchProfile();
-            fetchMyEvents();
-            loadParticipatingEventsFromStore();
-        }, [user?.user_id, user?.token])
-    );
 
     async function fetchProfile() {
         if (!user?.user_id || !user?.token) return;
@@ -471,7 +463,7 @@ export default function ProfileScreen() {
             fetchMyEvents(),
         ]).finally(() => setLoading(false));
         loadParticipatingEventsFromStore();
-    }, [user?.user_id, user?.token]);
+    }, [user?.user_id]);
 
     async function onRefresh() {
         if (!user?.user_id || !user?.token) {

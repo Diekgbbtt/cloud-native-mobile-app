@@ -10,3 +10,8 @@ variable "dynamodb_endpoint" {
 variable "aws_region" {
   type = string
 }
+
+variable "connections_table_arn" {
+  description = "ARN of the Connections DynamoDB table"
+  type        = string
+}

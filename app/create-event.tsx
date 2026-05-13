@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '@/app/context/AuthContext';
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 import LocationGate from '@/components/LocationGate';
 import { PlaceAutocomplete } from '@/app/components/PlaceAutocomplete';
 
@@ -25,7 +25,6 @@ const COLORS = {
     green: '#22C55E',
 };
 
-const API_BASE_URL = getApiBaseUrl();
 const DEFAULT_MAX_EVENTS = 5;
 const MAX_TITLE_CHARS = 50;
 const MAX_DESC_WORDS = 50;
@@ -95,13 +94,8 @@ export default function CreateEventScreen() {
                 return;
             }
             try {
-                const res = await fetch(`${API_BASE_URL}/event/daily-count?user_id=${user.user_id}`, {
-                    headers: { Authorization: `Bearer ${user.token}` },
-                });
-                if (res.ok) {
-                    const data = await res.json();
-                    setDailyUsed(data.used ?? 0);
-                }
+                const data = await authenticatedFetch(`/event/daily-count?user_id=${user.user_id}`, user.token);
+                setDailyUsed(data.used ?? 0);
             } catch {}
             finally {
                 setDailyLoading(false);
@@ -118,13 +112,8 @@ export default function CreateEventScreen() {
                 return;
             }
             try {
-                const res = await fetch(`${API_BASE_URL}/user/profile?user_id=${user.user_id}`, {
-                    headers: { Authorization: `Bearer ${user.token}` },
-                });
-                if (res.ok) {
-                    const data = await res.json();
-                    setAccountType(data.account_type ?? 'NORMAL');
-                }
+                const data = await authenticatedFetch(`/user/profile?user_id=${user.user_id}`, user.token);
+                setAccountType(data.account_type ?? 'NORMAL');
             } catch (err) {
                 console.log('[CREATE_EVENT] Failed to fetch account type:', err);
             }
@@ -157,13 +146,10 @@ export default function CreateEventScreen() {
         const ext = coverImageUri.split('.').pop()?.split('?')[0]?.toLowerCase() ?? 'jpg';
         const contentType = `image/${ext === 'jpg' ? 'jpeg' : ext}`;
         const fileName = `cover_${Date.now()}.${ext}`;
-        const urlRes = await fetch(`${API_BASE_URL}/event/media/upload-url`, {
+        const { upload_url } = await authenticatedFetch('/event/media/upload-url', user.token, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
             body: JSON.stringify({ event_id: eventId, file_name: fileName, content_type: contentType }),
         });
-        if (!urlRes.ok) throw new Error('Failed to get upload URL');
-        const { upload_url } = await urlRes.json();
         const blob = await fetch(coverImageUri).then(r => r.blob());
         await fetch(upload_url, { method: 'PUT', body: blob, headers: { 'Content-Type': contentType } });
     }
@@ -212,43 +198,26 @@ export default function CreateEventScreen() {
                 visibility: eventVisibility,
             };
 
-            const res = await fetch(`${API_BASE_URL}${endpoint}`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${user.token}`,
-                },
-                body: JSON.stringify(payload),
-            });
-
-            if (!res.ok) {
-                if (res.status === 403) {
+            let created: any;
+            try {
+                created = await authenticatedFetch(endpoint, user.token, {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                });
+            } catch (err: any) {
+                if (err.message?.startsWith('HTTP 403')) {
                     Alert.alert(
                         'Access Restricted',
                         'Global Bubble events are only available for Business and Influencer accounts.',
                     );
                     return;
                 }
-                let detail = `HTTP ${res.status}`;
-                try {
-                    const raw = await res.text();
-                    if (raw) {
-                        try {
-                            const parsed = JSON.parse(raw);
-                            if (typeof parsed?.detail === 'string') detail = parsed.detail;
-                            else detail = JSON.stringify(parsed);
-                        } catch {
-                            detail = raw;
-                        }
-                    }
-                } catch {}
-                throw new Error(`Create event failed (${endpoint}): ${detail}`);
+                throw err;
             }
 
             // Upload cover image for Global Bubble events (non-fatal if it fails)
             if (eventVisibility === 'GLOBAL_BUBBLE' && coverImageUri) {
                 try {
-                    const created = await res.json();
                     await uploadCoverImage(created.event_id);
                 } catch {
                     // Event created successfully; image upload failure is silent

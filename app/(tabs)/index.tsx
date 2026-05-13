@@ -15,7 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import FeedView from '@/components/FeedView';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
@@ -39,8 +39,6 @@ const COLORS = {
     offWhite: '#F4F4F4',
     black: '#000000',
 };
-
-const API_BASE_URL = getApiBaseUrl();
 
 // ==========================================
 // TYPES
@@ -124,33 +122,24 @@ export default function FeedPage() {
             return;
         }
         try {
-            const [innerCircleRes, eventsRes, friendsPostRes, ownRes, pingRes] = await Promise.all([
-                fetch(`${API_BASE_URL}/feed/inner-circle?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                }),
-                fetch(`${API_BASE_URL}/event/friends-events?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                }),
-                fetch(`${API_BASE_URL}/dailypost/friends-post?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                }),
-                fetch(`${API_BASE_URL}/dailypost/posts?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                }),
-                fetch(`${API_BASE_URL}/event/daily-count?user_id=${userId}`, {
-                    headers: { Authorization: `Bearer ${user?.token}` },
-                }),
+            const token = user?.token ?? '';
+            const [innerCircleResult, eventsResult, friendsPostResult, ownResult, pingResult] = await Promise.allSettled([
+                authenticatedFetch(`/feed/inner-circle?user_id=${userId}`, token),
+                authenticatedFetch(`/event/friends-events?user_id=${userId}`, token),
+                authenticatedFetch(`/dailypost/friends-post?user_id=${userId}`, token),
+                authenticatedFetch(`/dailypost/posts?user_id=${userId}`, token),
+                authenticatedFetch(`/event/daily-count?user_id=${userId}`, token),
             ]);
 
-            const innerCircleData = innerCircleRes.ok ? await innerCircleRes.json() : { items: [] };
-            const friendsPostData = friendsPostRes.ok ? await friendsPostRes.json() : { items: [] };
+            const innerCircleData = innerCircleResult.status === 'fulfilled' ? innerCircleResult.value : { items: [] };
+            const friendsPostData = friendsPostResult.status === 'fulfilled' ? friendsPostResult.value : { items: [] };
 
             setInnerCirclePosts(innerCircleData.items ?? []);
             setFriendsPosts(friendsPostData.items ?? []);
 
             // 8:30 AM UTC window — determine if user has posted today
-            if (ownRes.ok) {
-                const ownData = await ownRes.json();
+            if (ownResult.status === 'fulfilled') {
+                const ownData = ownResult.value;
                 const now = new Date();
                 const windowStart = new Date(now);
                 windowStart.setUTCHours(8, 30, 0, 0);
@@ -161,13 +150,13 @@ export default function FeedPage() {
                 setHasPostedToday(posted);
             }
 
-            if (pingRes.ok) {
-                const pingData = await pingRes.json();
+            if (pingResult.status === 'fulfilled') {
+                const pingData = pingResult.value;
                 setPingRemaining(pingData.remaining ?? null);
                 setPingLimit(pingData.limit ?? 5);
             }
 
-            const friendItems: FriendEvent[] = eventsRes.ok ? ((await eventsRes.json()).items ?? []) : [];
+            const friendItems: FriendEvent[] = eventsResult.status === 'fulfilled' ? (eventsResult.value.items ?? []) : [];
             const sortEvents = (a: FriendEvent, b: FriendEvent) => {
                 if (a.event_type !== b.event_type)
                     return a.event_type === 'SPONTANEOUS' ? -1 : 1;
@@ -265,9 +254,8 @@ export default function FeedPage() {
         }
         setParticipatingIds(new Set(getParticipatingEvents(userId).map(e => e.event_id)));
         try {
-            await fetch(`${API_BASE_URL}/event/rsvp`, {
+            await authenticatedFetch('/event/rsvp', user.token, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
                 body: JSON.stringify({ user_id: userId, event_id: eventId, response }),
             });
         } catch {}
@@ -281,9 +269,8 @@ export default function FeedPage() {
         removeParticipatingEvent(userId, eventId);
         setParticipatingIds(new Set(getParticipatingEvents(userId).map(e => e.event_id)));
         try {
-            await fetch(`${API_BASE_URL}/event/rsvp`, {
+            await authenticatedFetch('/event/rsvp', user.token, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
                 body: JSON.stringify({ user_id: userId, event_id: eventId, response: 'DECLINE' }),
             });
         } catch {}
@@ -302,14 +289,10 @@ export default function FeedPage() {
         setFriendEvents(prev => prev.filter(e => e.event_id !== eventId));
         setGlobalBubbleEvents(prev => prev.filter(e => e.event_id !== eventId));
         try {
-            const res = await fetch(`${API_BASE_URL}/event/delete`, {
+            await authenticatedFetch('/event/delete', user.token, {
                 method: 'DELETE',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
                 body: JSON.stringify({ user_id: userId, event_id: eventId }),
             });
-            if (!res.ok) {
-                throw new Error(`Delete failed: HTTP ${res.status}`);
-            }
             if (deletedEvent && deletedEvent.created_by === userId) {
                 addDeletedEvent(userId, { ...deletedEvent });
             }

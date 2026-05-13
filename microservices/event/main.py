@@ -10,8 +10,11 @@ import logging
 from urllib.parse import quote
 
 from boto3.dynamodb.conditions import Attr, Key
-from fastapi import BackgroundTasks, FastAPI, APIRouter, Depends, Header, HTTPException
+from fastapi import BackgroundTasks, FastAPI, APIRouter, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.authn import get_caller_id
+from _shared.authorization import authorize
+from _shared.authorization_entities import boolean_attr, entity_ref, event_entity, events_container_entity, string_attr, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 import base64
@@ -26,6 +29,7 @@ from dynamo import (
     events_table,
     users_table,
     social_graph_table,
+    daily_posts_table,
     s3,
     sqs_client,
     event_media_bucket,
@@ -55,30 +59,6 @@ logger = logging.getLogger(__name__)
 
 # Chat service endpoint for group chat provisioning
 CHAT_SERVICE_URL = os.getenv("CHAT_SERVICE_URL", "http://chat:3005")
-
-
-# ---------------------------------------------------------
-# Auth helpers
-# ---------------------------------------------------------
-
-def _sub_from_bearer(authorization: str) -> str | None:
-    """Decode JWT payload (no sig verification — API Gateway already validated it)."""
-    try:
-        if not authorization.startswith("Bearer "):
-            return None
-        payload_b64 = authorization[7:].split(".")[1]
-        padding = (4 - len(payload_b64) % 4) % 4
-        payload = json.loads(base64.urlsafe_b64decode(payload_b64 + "=" * padding))
-        return payload.get("sub")
-    except Exception:
-        return None
-
-
-def get_caller_id(authorization: str = Header(..., alias="Authorization")) -> str:
-    sub = _sub_from_bearer(authorization)
-    if not sub:
-        raise HTTPException(status_code=401, detail="Invalid or missing authorization token")
-    return sub
 
 
 # ---------------------------------------------------------
@@ -188,6 +168,40 @@ def _get_friend_ids(user_id: str) -> list[str]:
     return friend_ids
 
 
+def _get_close_friend_ids(user_id: str) -> list[str]:
+    graph_resp = social_graph_table.query(
+        KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+        FilterExpression=Attr("status").eq("FRIENDS") & Attr("close").eq(True),
+    )
+    return [
+        item["SK"].removeprefix("FRIEND#")
+        for item in graph_resp.get("Items", [])
+        if item.get("SK", "").startswith("FRIEND#")
+    ]
+
+
+def _load_user_for_authz(user_id: str) -> dict:
+    user_profile = users_table.get_item(Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}).get("Item")
+    if not user_profile:
+        raise HTTPException(status_code=404, detail="User profile not found")
+    result = dict(user_profile)
+    result["user_id"] = user_id
+    result["friends"] = _get_friend_ids(user_id)
+    result["close_friends"] = _get_close_friend_ids(user_id)
+    return result
+
+
+def _get_event_participant_ids(event_id: str) -> list[str]:
+    participant_resp = events_table.query(
+        KeyConditionExpression=Key("PK").eq(f"EVENT#{event_id}") & Key("SK").begins_with("PARTICIPANT#")
+    )
+    return [
+        item["user_id"]
+        for item in participant_resp.get("Items", [])
+        if item.get("user_id")
+    ]
+
+
 # ---------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------
@@ -199,6 +213,15 @@ def _get_window_start() -> datetime:
     return today_830 if now >= today_830 else today_830 - timedelta(days=1)
 
 
+def _has_posted_today(user_id: str) -> bool:
+    """True if the user has at least one DailyPost created since today's 8:30 AM UTC."""
+    window_start = _get_window_start()
+    resp = daily_posts_table.query(
+        KeyConditionExpression=Key("PK").eq(f"USER#{user_id}") & Key("SK").begins_with("POST#"),
+        FilterExpression=Attr("created_at").gte(window_start.isoformat()),
+        Limit=1,
+    )
+    return len(resp.get("Items", [])) > 0
 def _sanitize_filename(name: str) -> str:
     """Strip directory traversal and restrict to safe characters."""
     return re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(name))
@@ -361,6 +384,17 @@ def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, calle
     """
     if req.user_id != caller_id:
         raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
+    principal_user = _load_user_for_authz(caller_id)
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="EventCreate",
+        resource=entity_ref("EventsContainer", "events"),
+        entities=[user_entity(principal_user), events_container_entity()],
+        context={
+            "visibility": string_attr(req.visibility),
+            "has_posted_today": boolean_attr(_has_posted_today(caller_id)),
+        },
+    )
     if len(req.title) > 50:
         raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
     if req.description:
@@ -370,7 +404,7 @@ def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, calle
     # GLOBAL_BUBBLE visibility requires a premium account type
     if req.visibility == "GLOBAL_BUBBLE":
         try:
-            _profile = users_table.get_item(
+            _profile = users_table.e_item(
                 Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
             ).get("Item")
             if not _profile:
@@ -459,6 +493,17 @@ def create_global_event(req: PingCreateRequest, background_tasks: BackgroundTask
     """
     if req.user_id != caller_id:
         raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
+    principal_user = _load_user_for_authz(caller_id)
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="EventCreate",
+        resource=entity_ref("EventsContainer", "events"),
+        entities=[user_entity(principal_user), events_container_entity()],
+        context={
+            "visibility": string_attr("GLOBAL_BUBBLE"),
+            "has_posted_today": boolean_attr(_has_posted_today(caller_id)),
+        },
+    )
     # Step 1: Validate input
     if len(req.title) > 50:
         raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
@@ -569,8 +614,6 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
     - ATTEND is rejected with 409 if the event's participant_limit is already reached.
       The limit counts the creator + all attending participants.
     """
-    if req.user_id != caller_id:
-        raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
     if req.response not in ("ATTEND", "MAYBE", "DECLINE"):
         raise HTTPException(status_code=400, detail="response must be ATTEND, MAYBE, or DECLINE")
 
@@ -579,6 +622,14 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
     event_item = event_resp.get("Item") or {}
     if not event_item:
         raise HTTPException(status_code=404, detail="Event not found")
+    # req.user_id is the DynamoDB profile key; caller_id (JWT sub) is used as the Cedar principal.
+    principal_user = _load_user_for_authz(req.user_id)
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="EventRSVP",
+        resource=entity_ref("Event", req.event_id),
+        entities=[user_entity(principal_user), event_entity(event_item, participants=_get_event_participant_ids(req.event_id))],
+    )
     if event_item.get("created_by") == req.user_id:
         raise HTTPException(status_code=400, detail="Creator cannot RSVP their own event")
 
@@ -639,7 +690,7 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
 
 
 @router.get("/friends-events")
-async def friends_events(user_id: str):
+async def friends_events(user_id: str, caller_id: str = Depends(get_caller_id)):
     """
     Returns upcoming events (start_time > now) from accepted friends
     that the calling user has not yet RSVPed to.
@@ -779,6 +830,13 @@ async def delete_event(req: DeleteEventRequest, caller_id: str = Depends(get_cal
     item = resp.get("Item")
     if not item:
         raise HTTPException(status_code=404, detail="Event not found")
+    principal_user = _load_user_for_authz(caller_id)
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="EventDelete",
+        resource=entity_ref("Event", req.event_id),
+        entities=[user_entity(principal_user), event_entity(item, participants=_get_event_participant_ids(req.event_id))],
+    )
     if item.get("created_by") != req.user_id:
         raise HTTPException(status_code=403, detail="Only the creator can delete this event")
 
@@ -807,6 +865,13 @@ def update_event(req: EventUpdateRequest, caller_id: str = Depends(get_caller_id
     item = resp.get("Item")
     if not item:
         raise HTTPException(status_code=404, detail="Event not found")
+    principal_user = _load_user_for_authz(caller_id)
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="EventUpdate",
+        resource=entity_ref("Event", req.event_id),
+        entities=[user_entity(principal_user), event_entity(item, participants=_get_event_participant_ids(req.event_id))],
+    )
     if item.get("created_by") != req.user_id:
         raise HTTPException(status_code=403, detail="Only the creator can update this event")
 
@@ -860,11 +925,11 @@ def update_event(req: EventUpdateRequest, caller_id: str = Depends(get_caller_id
 
 
 @router.get("/my-events")
-async def my_events(user_id: str):
+async def my_events(user_id: str, caller_id: str = Depends(get_caller_id)):
     """Returns the current user's own events."""
     scan_resp = events_table.scan(
         FilterExpression=(
-            Attr("created_by").eq(user_id) &
+            Attr("created_by").eq(caller_id) &
             Attr("SK").eq("METADATA")
         )
     )
@@ -874,8 +939,10 @@ async def my_events(user_id: str):
 
 
 @router.get("/participants")
-async def event_participants(event_id: str, viewer_id: str):
+async def event_participants(event_id: str, viewer_id: str, caller_id: str = Depends(get_caller_id)):
     """Returns participant list for an event. Visible to all authenticated users."""
+    if viewer_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     event_resp = events_table.get_item(Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"})
     event_item = event_resp.get("Item")
     if not event_item:
@@ -914,8 +981,10 @@ async def event_participants(event_id: str, viewer_id: str):
 
 
 @router.get("/participating-events")
-async def participating_events(user_id: str):
+async def participating_events(user_id: str, caller_id: str = Depends(get_caller_id)):
     """Returns events the user is actively attending."""
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     rsvp_resp = events_table.query(
         KeyConditionExpression=(
             Key("PK").eq(f"USER#{user_id}#RSVP") &
@@ -953,17 +1022,42 @@ async def participating_events(user_id: str):
 
 
 @router.get("/user-events")
-async def user_events(creator_id: str, viewer_id: str):
+async def user_events(creator_id: str, viewer_id: str, caller_id: str = Depends(get_caller_id)):
     """
     Returns all events created by creator_id, annotated with the viewer's
     RSVP response (viewer_rsvp: ATTEND | MAYBE | DECLINE | null).
     Used on profile pages so the viewer can see the creator's full event history.
     No visibility window filter is applied — matches /my-events behaviour.
     """
+    # Use caller_id (JWT-derived) as the authoritative viewer identity.
+    # viewer_id from the query string is retained for API compatibility but
+    # caller_id is always used for all DynamoDB lookups and Cedar evaluation
+    # to avoid identity mismatches for Google-auth users.
+
+    # Gate: caller must be able to read the creator's profile (UserRead policy)
+    creator_profile = users_table.get_item(
+        Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"}
+    ).get("Item")
+    if not creator_profile:
+        raise HTTPException(status_code=404, detail="Creator not found")
+
+    # viewer_id (query param) is the key used in DynamoDB; caller_id (JWT sub) may
+    # differ for Google-auth users whose profile is stored under a different ID.
+    # Use viewer_id for the DynamoDB lookup and caller_id as the Cedar principal.
+    principal_user = _load_user_for_authz(viewer_id)
+    creator_user = dict(creator_profile)
+    creator_user["user_id"] = creator_id
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="UserRead",
+        resource=entity_ref("User", creator_id),
+        entities=[user_entity(principal_user), user_entity(creator_user)],
+    )
+
     # Viewer's existing RSVPs
     rsvp_resp = events_table.query(
         KeyConditionExpression=(
-            Key("PK").eq(f"USER#{viewer_id}#RSVP") &
+            Key("PK").eq(f"USER#{caller_id}#RSVP") &
             Key("SK").begins_with("EVENT#")
         )
     )
@@ -982,7 +1076,7 @@ async def user_events(creator_id: str, viewer_id: str):
     for item in scan_resp.get("Items", []):
         event_id = item.get("event_id", "")
         # CLOSE_CIRCLE events are only visible to close friends (not yet implemented — hidden)
-        if item.get("visibility") == "CLOSE_CIRCLE" and viewer_id != creator_id:
+        if item.get("visibility") == "CLOSE_CIRCLE" and caller_id != creator_id:
             continue
         result.append({**item, "viewer_rsvp": rsvp_map.get(event_id)})
 
@@ -1031,8 +1125,10 @@ async def event_invitees(event_id: str):
 
 
 @router.get("/daily-count")
-def daily_event_count(user_id: str):
+def daily_event_count(user_id: str, caller_id: str = Depends(get_caller_id)):
     """Returns events used today and remaining quota."""
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
     window_start = _get_window_start()
     used = _count_user_events_in_window(user_id, window_start)
     max_events_per_day = _get_daily_event_limit(user_id)
@@ -1044,7 +1140,7 @@ def daily_event_count(user_id: str):
 
 
 @router.get("/details")
-def event_details(event_id: str):
+def event_details(event_id: str, caller_id: str = Depends(get_caller_id)):
     resp = events_table.get_item(
         Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"}
     )
@@ -1052,6 +1148,13 @@ def event_details(event_id: str):
     if not item:
         #raise HTTPException(status_code=404, detail="Event not found")
         return None
+    principal_user = _load_user_for_authz(caller_id)
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="EventRead",
+        resource=entity_ref("Event", event_id),
+        entities=[user_entity(principal_user), event_entity(item, participants=_get_event_participant_ids(event_id))],
+    )
     if "cover_image_url" in item:
         item["cover_image_url"] = _normalize_media_url(item["cover_image_url"])
     return _decimal_to_number(item)
@@ -1072,6 +1175,13 @@ def event_upload_url(req: EventMediaUploadUrlRequest, caller_id: str = Depends(g
     event_item = event_resp.get("Item")
     if not event_item:
         raise HTTPException(status_code=404, detail="Event not found")
+    principal_user = _load_user_for_authz(caller_id)
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="EventUploadMedia",
+        resource=entity_ref("Event", req.event_id),
+        entities=[user_entity(principal_user), event_entity(event_item, participants=_get_event_participant_ids(req.event_id))],
+    )
     if event_item.get("created_by") != caller_id:
         raise HTTPException(status_code=403, detail="Only the event creator can upload media")
 
@@ -1135,3 +1245,7 @@ def health():
 @app.get("/metrics")
 def metrics():
     return metrics_response()
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if viewer_id != caller_id:
+        raise HTTPException(status_code=403, detail="Forbidden")

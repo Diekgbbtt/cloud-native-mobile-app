@@ -62,7 +62,23 @@ password : TestPass123A
 
 ## Auth flow
 
-The app supports one sign-in method: **Google Sign-In**.
+The app supports two sign-in methods: **Email/Password (Cognito)** and **Google Sign-In**.
+
+### Token lifecycle and silent refresh
+
+Cognito tokens expire after 1 hour (`id_token_validity = 1`). The app handles expiry transparently:
+
+- On every sign-in (both flows), the Cognito `RefreshToken` is persisted to AsyncStorage under the key `refresh_token`. It is removed on sign-out.
+- `utils/apiClient.ts` (`authenticatedFetch`) intercepts any **401 or 403** response. It reads `refresh_token` from AsyncStorage and calls Cognito `REFRESH_TOKEN_AUTH` to obtain a new `IdToken`.
+- On success the new `IdToken` is pushed back into `AuthContext` state via a registered callback (`registerTokenRefreshCallback`) so all components immediately use the fresh token.
+- The original request is retried once with the new token. If the retry is still 401/403, or if the refresh call itself fails, `authenticatedFetch` throws `"Session expired. Please sign in again."` — callers must handle this (e.g. show an alert, redirect to login).
+- Direct `fetch` calls that do **not** go through `authenticatedFetch` are **not** covered by silent refresh.
+
+### Email/Password Sign-In
+
+`signIn` in `app/context/AuthContext.tsx` calls Cognito `USER_PASSWORD_AUTH` flow. On success it stores the `IdToken` as `user.token` and persists the `RefreshToken` to AsyncStorage.
+
+### Google Sign-In
 
 ### Google Sign-In
 

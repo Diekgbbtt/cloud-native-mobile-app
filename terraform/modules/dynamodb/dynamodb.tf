@@ -387,3 +387,6 @@ resource "aws_dynamodb_table" "affinity_tracker" {
 
   point_in_time_recovery { enabled = true }
 }
+output "connections_table_arn" {
+  value = aws_dynamodb_table.connections.arn
+}

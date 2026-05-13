@@ -8,6 +8,8 @@ import {
 import Constants from 'expo-constants';
 import { getApiBaseUrl } from '@/constants/apiUrl';
 import { initKeyInfrastructure } from '@/utils/cryptoKeys';
+import storage from '@/app/utils/safeAsyncStorage';
+import { registerTokenRefreshCallback } from '@/utils/apiClient';
 
 const isExpoGo = Constants.appOwnership === 'expo';
 
@@ -69,6 +71,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     useEffect(() => { setIsLoading(false); }, []);
 
+    // Re-register whenever setUser reference changes (stable in practice, but
+    // this satisfies exhaustive-deps and keeps the closure fresh).
+    useEffect(() => {
+        registerTokenRefreshCallback((newIdToken: string) => {
+            setUser((prev: any) => prev ? { ...prev, token: newIdToken } : prev);
+        });
+    }, [setUser]);
+
     const signIn = async (usernameOrEmail: string, password: string) => {
         setIsLoading(true);
         try {
@@ -79,8 +89,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             });
             const response = await cognitoClient.send(command);
             const token = response.AuthenticationResult?.IdToken ?? '';
+            const refreshToken = response.AuthenticationResult?.RefreshToken ?? '';
             const payload = decodeJwtPayload(token);
             const sub = payload.sub as string;
+
+            // Persist refresh token for silent session renewal in apiClient
+            if (refreshToken) {
+                await storage.setItem('refresh_token', refreshToken);
+            }
 
             let is_new_user = false;
             try {
@@ -218,6 +234,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 throw new Error(data.error || 'Google sign-in failed on the backend');
             }
 
+            // Persist refresh token for silent session renewal in apiClient
+            if (data.RefreshToken) {
+                await storage.setItem('refresh_token', data.RefreshToken);
+            }
+
             setUser({
                 user_id: data.user_id,
                 email: data.email,
@@ -247,7 +268,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     };
 
-    const signOut = () => { setUser(null); };
+    const signOut = () => {
+        storage.removeItem('refresh_token').catch((err: any) =>
+            console.warn('[Auth] Failed to clear refresh_token from storage:', err)
+        );
+        setUser(null);
+    };
 
     const updateUser = (updates: Partial<typeof user>) => {
         setUser((prevUser: any) => ({ ...prevUser, ...updates }));
