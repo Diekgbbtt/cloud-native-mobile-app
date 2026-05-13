@@ -13,7 +13,7 @@ jobs:
 
   integration-tests:
     name: "🏗️ Integration Tests"
-    runs-on: macos-latest
+    runs-on: macos-13
     timeout-minutes: 60
 
     env:
@@ -168,7 +168,7 @@ jobs:
 
   open-bug-on-failure:
     name: "🐛 Auto Bug Report"
-    runs-on: macos-latest
+    runs-on: macos-13
     needs: [integration-tests]
     if: failure()
 
