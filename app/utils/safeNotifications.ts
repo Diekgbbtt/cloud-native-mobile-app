@@ -4,6 +4,7 @@ const fallbackSubscription = {
 
 const fallbackNotifications = {
   setNotificationHandler: () => {},
+  setNotificationChannelAsync: async () => null,
   getPermissionsAsync: async () => ({ status: 'undetermined' as const }),
   requestPermissionsAsync: async () => ({ status: 'undetermined' as const }),
   getExpoPushTokenAsync: async () => ({ data: 'mock-token-native-unavailable' }),

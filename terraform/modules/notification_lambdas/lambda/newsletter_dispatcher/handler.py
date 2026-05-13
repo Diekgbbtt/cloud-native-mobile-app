@@ -55,8 +55,12 @@ def _get_active_connections(user_id: str) -> list[str]:
 
 
 def _get_device_token(user_id: str) -> str | None:
-    response = _users.get_item(Key={"PK": f"USER#{user_id}", "SK": "DEVICE_TOKEN#ios"})
-    return response.get("Item", {}).get("expo_token")
+    for platform in ("ios", "android"):
+        response = _users.get_item(Key={"PK": f"USER#{user_id}", "SK": f"DEVICE_TOKEN#{platform}"})
+        token = response.get("Item", {}).get("expo_token")
+        if token:
+            return token
+    return None
 
 
 def _post_to_connection(connection_id: str, data: dict) -> bool:
@@ -82,7 +86,13 @@ def _post_to_connection(connection_id: str, data: dict) -> bool:
 
 
 def _send_push(expo_token: str, data: dict) -> str | None:
-    payload = json.dumps({"to": expo_token, "data": data, "sound": "default"}).encode()
+    payload = json.dumps({
+        "to": expo_token,
+        "title": "Your Daily Digest",
+        "body": "Your bubble newsletter is ready",
+        "data": data,
+        "sound": "default",
+    }).encode()
     request = urllib.request.Request(
         "https://exp.host/--/api/v2/push/send",
         data=payload,

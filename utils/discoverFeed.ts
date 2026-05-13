@@ -21,7 +21,7 @@ export type DiscoverFeedItem = {
   distance_label?: string;
   radius_km?: number;
   radius_label?: string;
-  viewer_rsvp?: 'ATTEND' | 'DECLINE' | 'MAYBE' | null;
+  viewer_rsvp?: 'ATTEND' | 'DECLINE' | null;
 };
 
 type FeedEnvelope = {

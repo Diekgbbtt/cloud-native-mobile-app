@@ -27,7 +27,10 @@ const mockGetPermissionsAsync = jest.fn();
 const mockRequestPermissionsAsync = jest.fn();
 const mockGetExpoPushTokenAsync = jest.fn();
 
+const mockSetNotificationHandler = jest.fn();
+
 jest.mock('expo-notifications', () => ({
+  setNotificationHandler: (...args: unknown[]) => mockSetNotificationHandler(...args),
   getPermissionsAsync: (...args: unknown[]) => mockGetPermissionsAsync(...args),
   requestPermissionsAsync: (...args: unknown[]) => mockRequestPermissionsAsync(...args),
   getExpoPushTokenAsync: (...args: unknown[]) => mockGetExpoPushTokenAsync(...args),

@@ -7,7 +7,6 @@ on:
   push:
     branches:
       - "feature/**"        # Every push to feature/<anything>
-      - "bug-fixes"         # Bug-fix branch
 
   pull_request:
     branches:

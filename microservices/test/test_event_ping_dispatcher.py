@@ -113,7 +113,7 @@ class TestEventPingDispatcher:
         _seed_device_token(users, "fa", "ExpoToken[fa]")
         _seed_device_token(users, "fb", "ExpoToken[fb]")
         call_count = {"n": 0}
-        def failing_first(token, data):
+        def failing_first(token, data, title, body):
             call_count["n"] += 1
             if call_count["n"] == 1:
                 raise Exception("Expo down")

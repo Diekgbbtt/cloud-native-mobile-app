@@ -105,7 +105,7 @@ class EventUpdateRequest(BaseModel):
 class RSVPRequest(BaseModel):
     user_id: str
     event_id: str
-    response: str   # "ATTEND" | "MAYBE" | "DECLINE"
+    response: str   # "ATTEND" | "DECLINE"
 
 
 class DeleteEventRequest(BaseModel):
@@ -608,14 +608,14 @@ def _join_event_group_chat(event_id: str, user_id: str) -> None:
 @router.post("/rsvp")
 def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: str = Depends(get_caller_id)):
     """
-    Record a user's RSVP for an event (ATTEND / MAYBE / DECLINE).
+    Record a user's RSVP for an event (ATTEND / DECLINE).
     - Storing the RSVP dismisses the event from both Feed and Newsletter for this user.
-    - ATTEND and MAYBE also add the user as a participant (for future group chat).
+    - ATTEND adds the user as a participant and joins the event group chat.
     - ATTEND is rejected with 409 if the event's participant_limit is already reached.
       The limit counts the creator + all attending participants.
     """
-    if req.response not in ("ATTEND", "MAYBE", "DECLINE"):
-        raise HTTPException(status_code=400, detail="response must be ATTEND, MAYBE, or DECLINE")
+    if req.response not in ("ATTEND", "DECLINE"):
+        raise HTTPException(status_code=400, detail="response must be ATTEND or DECLINE")
 
     # Fetch event once — needed for creator guard and limit check
     event_resp = events_table.get_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
@@ -633,7 +633,7 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
     if event_item.get("created_by") == req.user_id:
         raise HTTPException(status_code=400, detail="Creator cannot RSVP their own event")
 
-    if req.response in ("ATTEND", "MAYBE"):
+    if req.response == "ATTEND":
         limit = event_item.get("participant_limit")
         if limit:
             try:
@@ -651,7 +651,7 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
                     item["user_id"]
                     for item in participant_resp.get("Items", [])
                 }
-                # Exclude self so MAYBE→ATTEND upgrades are always allowed
+                # Exclude self so re-attending after a decline is always allowed
                 existing_ids.discard(req.user_id)
                 # limit - 1 slots are available for non-creator attendees
                 if len(existing_ids) >= limit_int - 1:
@@ -668,7 +668,7 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
     events_table.put_item(Item=rsvp_item)
 
     # Keep participant membership in sync with RSVP status
-    if req.response in ("ATTEND", "MAYBE"):
+    if req.response == "ATTEND":
         participant_item = {
             "PK": f"EVENT#{req.event_id}",
             "SK": f"PARTICIPANT#{req.user_id}",
@@ -685,6 +685,19 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
 
     if req.response == "ATTEND":
         background_tasks.add_task(_join_event_group_chat, req.event_id, req.user_id)
+        try:
+            creator_id = event_item.get("created_by")
+            if creator_id and creator_id != req.user_id and events_notification_queue_url:
+                sqs_client.send_message(
+                    QueueUrl=events_notification_queue_url,
+                    MessageBody=json.dumps({
+                        "event_id": req.event_id,
+                        "target_user_id": creator_id,
+                        "notification_type": "EVENT_RSVP",
+                    }),
+                )
+        except Exception:
+            logger.exception("Failed to notify event creator of RSVP")
 
     return {"status": "ok", "event_id": req.event_id, "response": req.response}
 
@@ -840,6 +853,24 @@ async def delete_event(req: DeleteEventRequest, caller_id: str = Depends(get_cal
     if item.get("created_by") != req.user_id:
         raise HTTPException(status_code=403, detail="Only the creator can delete this event")
 
+    # Collect participants to notify before records are deleted
+    participants_to_notify: list[str] = []
+    try:
+        if events_notification_queue_url:
+            participant_resp = events_table.query(
+                KeyConditionExpression=(
+                    Key("PK").eq(f"EVENT#{req.event_id}") &
+                    Key("SK").begins_with("PARTICIPANT#")
+                )
+            )
+            participants_to_notify = [
+                p_item.get("user_id")
+                for p_item in participant_resp.get("Items", [])
+                if p_item.get("user_id") and p_item.get("user_id") != req.user_id
+            ]
+    except Exception:
+        logger.exception("Failed to query participants before event deletion")
+
     # Delete METADATA first, then cascade-delete all PARTICIPANT# and INVITE# records
     events_table.delete_item(Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"})
     all_records = events_table.query(
@@ -848,6 +879,20 @@ async def delete_event(req: DeleteEventRequest, caller_id: str = Depends(get_cal
     with events_table.batch_writer() as batch:
         for record in all_records.get("Items", []):
             batch.delete_item(Key={"PK": record["PK"], "SK": record["SK"]})
+
+    # Notify participants that the event was cancelled
+    try:
+        for participant_id in participants_to_notify:
+            sqs_client.send_message(
+                QueueUrl=events_notification_queue_url,
+                MessageBody=json.dumps({
+                    "event_id": req.event_id,
+                    "target_friend_id": participant_id,
+                    "notification_type": "EVENT_CANCELLED",
+                }),
+            )
+    except Exception:
+        logger.exception("Failed to notify participants of event deletion")
 
     return {"status": "deleted", "event_id": req.event_id}
 
@@ -914,9 +959,11 @@ def update_event(req: EventUpdateRequest, caller_id: str = Depends(get_caller_id
                 if participant_id and participant_id != req.user_id:
                     sqs_client.send_message(
                         QueueUrl=events_notification_queue_url,
-                        MessageBody=json.dumps(
-                            {"event_id": req.event_id, "target_friend_id": participant_id}
-                        ),
+                        MessageBody=json.dumps({
+                            "event_id": req.event_id,
+                            "target_friend_id": participant_id,
+                            "notification_type": "EVENT_UPDATED",
+                        }),
                     )
     except Exception:
         logger.exception("Failed to notify participants of event update")
@@ -1025,7 +1072,7 @@ async def participating_events(user_id: str, caller_id: str = Depends(get_caller
 async def user_events(creator_id: str, viewer_id: str, caller_id: str = Depends(get_caller_id)):
     """
     Returns all events created by creator_id, annotated with the viewer's
-    RSVP response (viewer_rsvp: ATTEND | MAYBE | DECLINE | null).
+    RSVP response (viewer_rsvp: ATTEND | DECLINE | null).
     Used on profile pages so the viewer can see the creator's full event history.
     No visibility window filter is applied — matches /my-events behaviour.
     """

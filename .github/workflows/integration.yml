@@ -30,6 +30,9 @@ jobs:
       - name: Create Docker network
         run: docker network create localstack-net || true
 
+      - name: Pre-pull Lambda runtime image
+        run: docker pull public.ecr.aws/lambda/python:3.11
+
       - name: Start LocalStack Pro
         env:
           LOCALSTACK_AUTH_TOKEN: ${{ secrets.LOCALSTACK_AUTH_TOKEN }}
@@ -167,6 +170,10 @@ jobs:
       - name: Stop LocalStack
         if: always()
         run: docker stop localstack-main || true
+
+      - name: Prune stale Lambda images
+        if: always()
+        run: docker image prune -f
 
   open-bug-on-failure:
     name: "🐛 Auto Bug Report"

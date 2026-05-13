@@ -222,7 +222,9 @@ pytest test_google_auth_lambda.py -v
 
 #### Event service create-event tests (`test_event_service.py` — `TestCreateEvent`)
 
-`POST /event/create` now requires `creator_user_id` and publishes an SQS notification after a successful DynamoDB write.
+`POST /event/create` now requires `creator_user_id` and publishes an SQS `EVENT_PING` notification after a successful DynamoDB write.
+
+**RSVP (`POST /event/rsvp`):** `response` must be `"ATTEND"` or `"DECLINE"` — `"MAYBE"` is no longer accepted (returns HTTP 400). ATTENDing an event notifies the event creator via an `EVENT_RSVP` SQS message and automatically adds the attendee to the event group chat. Deleting an event sends `EVENT_CANCELLED` to all participants; editing an event sends `EVENT_UPDATED` to all participants.
 
 **Request body fields:**
 
@@ -357,7 +359,7 @@ pytest test_device_token_lambda.py -v
 
 #### Event ping dispatcher Lambda tests (`test_event_ping_dispatcher.py`)
 
-`test_event_ping_dispatcher.py` tests the Lambda at `terraform/modules/notification_lambdas/lambda/event_ping_dispatcher/handler.py` directly (not via FastAPI). It is SQS-triggered and fans out EVENT_PING notifications to a creator's friends via WebSocket or Expo push.
+`test_event_ping_dispatcher.py` tests the Lambda at `terraform/modules/notification_lambdas/lambda/event_ping_dispatcher/handler.py` directly (not via FastAPI). It is SQS-triggered and handles four notification types: `EVENT_PING`, `EVENT_UPDATED`, `EVENT_CANCELLED`, and `EVENT_RSVP`.
 
 Run only the Lambda tests:
 
@@ -365,19 +367,26 @@ Run only the Lambda tests:
 pytest test_event_ping_dispatcher.py -v
 ```
 
+**Routing logic:**
+
+| SQS field present | Behaviour |
+|---|---|
+| `target_user_id` | Dispatch directly to that user — no radius/friend check (used for EVENT_UPDATED, EVENT_CANCELLED, EVENT_RSVP) |
+| `target_friend_id` | Dispatch to that user via the friend radius gate |
+| `creator_user_id` | Fan-out: query SocialGraph for close friends (`status=FRIENDS AND close=True`) and dispatch to each (EVENT_PING) |
+
 **Behaviour contracts established by the tests:**
 
+- Each SQS record reads `notification_type` (default `"EVENT_PING"`); the push payload `title`/`body` are looked up from a per-type copy dict.
 - An empty `Records` list returns `{"statusCode": 200}` immediately (no-op).
-- Each SQS record body must be valid JSON with at least `event_id`; malformed JSON or missing `event_id` is silently skipped — the handler never crashes.
-- If `target_friend_id` is present in the body, dispatch goes only to that user (social-graph query is bypassed entirely).
-- If only `creator_user_id` is present, the SocialGraph table is queried (`PK=USER#{creator_user_id}`, `FilterExpression status=FRIENDS AND close=True`); only items with both `status="FRIENDS"` and `close=True` are dispatched to — non-close friends and `PENDING` relationships are excluded.
-- Per-friend dispatch: first checks the Connections table via `UserConnectionsIndex` GSI (`SK=USER#{friend_id}`, `status=ACTIVE`). If an active connection exists, `PostToConnection` is called (first connection ID used). A `GoneException` (410) from API Gateway Management is silently swallowed.
-- If no active WebSocket connection exists, the Users table is checked for `PK=USER#{friend_id}`, `SK=DEVICE_TOKEN#ios`. If an Expo token is found, a push is sent via `https://exp.host/--/api/v2/push/send`; the returned `data.id` is stored as `receipt_id`.
-- A Notification record is always written regardless of delivery path: `PK=USER#{friend_id}`, `SK=NOTIF#{ts_ms}`, `type=EVENT_PING`, `reference_id=event_id`. `receipt_id` and `delivery_verified=False` are added only when a push ticket was obtained.
-- If no WebSocket connection and no device token are found, the notification record is still written (without `receipt_id`).
-- A per-friend exception (e.g. Expo API down) must not abort fan-out for remaining friends — each friend dispatch is independently wrapped in try/except.
+- Malformed JSON or missing `event_id` is silently skipped — the handler never crashes.
+- SPONTANEOUS events apply a radius gate for non-close friends (EVENT_PING only); LONG_PLAN and all direct-user dispatches bypass it.
+- Per-user dispatch: checks WebSocket (Connections table via `UserConnectionsIndex` GSI) first; falls back to Expo push (`DEVICE_TOKEN#ios` then `DEVICE_TOKEN#android`).
+- A `GoneException` (410) from API Gateway Management is silently swallowed.
+- A Notification record is always written regardless of delivery path; `receipt_id` and `delivery_verified=False` are added only when a push ticket was obtained.
+- Per-user exceptions must not abort fan-out for remaining recipients.
 - The handler always returns `{"statusCode": 200}`.
-- `_creds_kw` must not contain `endpoint_url` — `_post_to_connection` passes `endpoint_url=_WS_EXECUTE_API_ENDPOINT` as a named arg; a duplicate kwarg would silently drop all NOTIF# writes (regression guard: `test_creds_kw_excludes_endpoint_url`).
+- `_creds_kw` must not contain `endpoint_url` (regression guard: `test_creds_kw_excludes_endpoint_url`).
 
 ---
 

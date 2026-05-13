@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import {
     View,
     Text,
@@ -22,6 +22,7 @@ import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { addDeletedEvent } from '@/utils/deletedEventsStore';
 import { addParticipatingEvent, removeParticipatingEvent, getParticipatingEvents } from '@/utils/participatingEventsStore';
 import { formatPlace } from '@/app/utils/formatPlace';
+import { useNotifications } from '@/app/context/NotificationContext';
 
 // ==========================================
 // BUBBLE ELECTRIC BRAND PALETTE
@@ -76,6 +77,63 @@ interface FriendEvent {
 }
 
 // ==========================================
+// FEED REFRESH CONSTANTS & HELPERS
+// ==========================================
+
+// Minimum ms between full-feed loads triggered by useFocusEffect.
+// Pull-to-refresh and EVENT_PING reactions bypass this guard.
+const FEED_STALE_MS = 90_000;
+
+function sortEvents(a: FriendEvent, b: FriendEvent): number {
+    if (a.event_type !== b.event_type)
+        return a.event_type === 'SPONTANEOUS' ? -1 : 1;
+    return new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
+}
+
+interface AppliedEventData {
+    friendEvents: FriendEvent[];
+    globalBubbleEvents: FriendEvent[];
+    participatingIds: Set<string>;
+}
+
+// Splits a raw list of friend events into the two feed buckets (Inner vs Feed)
+// and merges in any events the user is already participating in from the
+// in-memory store (so attending events stay visible even if the backend
+// omits them from the friends-events response).
+// Inner  = events whose creator the viewer has marked as a close friend,
+//          excluding GLOBAL_BUBBLE events (those always go to Feed).
+// Feed   = everything else (non-close creators or GLOBAL_BUBBLE visibility).
+function applyEventData(friendItems: FriendEvent[], userId: string): AppliedEventData {
+    const innerCircleEvents = friendItems.filter(
+        ev => ev.creator_is_close_friend === true && ev.visibility !== 'GLOBAL_BUBBLE'
+    );
+    const feedEvents = friendItems.filter(
+        ev => ev.creator_is_close_friend !== true || ev.visibility === 'GLOBAL_BUBBLE'
+    );
+
+    const storedParticipating = getParticipatingEvents(userId);
+    const nowMs = Date.now();
+    const participating24h = storedParticipating.filter(ev => {
+        if (ev.event_type === 'SPONTANEOUS') return true;
+        return (new Date(ev.start_time).getTime() - nowMs) <= 24 * 60 * 60 * 1000;
+    });
+
+    const mergedIds = new Set([...innerCircleEvents, ...feedEvents].map(e => e.event_id));
+    const extra = participating24h
+        .filter(e => !mergedIds.has(e.event_id))
+        .map(e => e as unknown as FriendEvent);
+
+    const extraInner = extra.filter(e => e.creator_is_close_friend === true && e.visibility !== 'GLOBAL_BUBBLE');
+    const extraFeed  = extra.filter(e => e.creator_is_close_friend !== true || e.visibility === 'GLOBAL_BUBBLE');
+
+    return {
+        friendEvents:       [...innerCircleEvents, ...extraInner].sort(sortEvents),
+        globalBubbleEvents: [...feedEvents,        ...extraFeed ].sort(sortEvents),
+        participatingIds:   new Set(storedParticipating.map(e => e.event_id)),
+    };
+}
+
+// ==========================================
 // HEADER
 // ==========================================
 
@@ -104,6 +162,13 @@ export default function FeedPage() {
     const [eventTypeFilter, setEventTypeFilter] = useState<'all' | 'spontaneous' | 'long_plan'>('all');
 
     const userId = user?.user_id;
+
+    // Tracks when the last full loadAll() completed so useFocusEffect can
+    // skip redundant refetches when the user swipes between tabs rapidly.
+    const lastFetchedRef = useRef<number>(0);
+    // True only while this tab is the active screen. Prevents the EVENT_PING
+    // reaction from triggering a background refresh on non-focused tabs.
+    const isFocusedRef = useRef(false);
 
     const [innerCirclePosts, setInnerCirclePosts] = useState<DeliveredPost[]>([]);
     const [friendsPosts, setFriendsPosts] = useState<DeliveredPost[]>([]);
@@ -157,59 +222,62 @@ export default function FeedPage() {
             }
 
             const friendItems: FriendEvent[] = eventsResult.status === 'fulfilled' ? (eventsResult.value.items ?? []) : [];
-            const sortEvents = (a: FriendEvent, b: FriendEvent) => {
-                if (a.event_type !== b.event_type)
-                    return a.event_type === 'SPONTANEOUS' ? -1 : 1;
-                return new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
-            };
-            
-            // Split events by creator relationship:
-            // INNER tab = events from friends the viewer marked as close (inner circle)
-            // FEED tab  = events from non-close friends + all GLOBAL_BUBBLE events
-            const innerCircleEvents = friendItems.filter(
-                ev => ev.creator_is_close_friend === true && ev.visibility !== 'GLOBAL_BUBBLE'
-            );
-            const feedEvents = friendItems.filter(
-                ev => ev.creator_is_close_friend !== true || ev.visibility === 'GLOBAL_BUBBLE'
-            );
-
-            const mergedInner = [...innerCircleEvents].sort(sortEvents);
-            const mergedFeed = [...feedEvents].sort(sortEvents);
-
-            // Merge participating events from local store (within 24h window for LONG_PLAN)
-            const storedParticipating = getParticipatingEvents(userId);
-            const nowMs = Date.now();
-            const participating24h = storedParticipating.filter(ev => {
-                if (ev.event_type === 'SPONTANEOUS') return true;
-                return (new Date(ev.start_time).getTime() - nowMs) <= 24 * 60 * 60 * 1000;
-            });
-            const mergedIds = new Set([...mergedInner, ...mergedFeed].map(e => e.event_id));
-            const extra = participating24h
-                .filter(e => !mergedIds.has(e.event_id))
-                .map(e => e as unknown as FriendEvent);
-
-            // Participating events without close-friend info default to FEED
-            const extraInner = extra.filter(e => e.creator_is_close_friend === true && e.visibility !== 'GLOBAL_BUBBLE');
-            const extraFeed = extra.filter(e => e.creator_is_close_friend !== true || e.visibility === 'GLOBAL_BUBBLE');
-
-            setFriendEvents([...mergedInner, ...extraInner].sort(sortEvents));
-            setGlobalBubbleEvents([...mergedFeed, ...extraFeed].sort(sortEvents));
-            setParticipatingIds(new Set(storedParticipating.map(e => e.event_id)));
+            const applied = applyEventData(friendItems, userId);
+            setFriendEvents(applied.friendEvents);
+            setGlobalBubbleEvents(applied.globalBubbleEvents);
+            setParticipatingIds(applied.participatingIds);
         } catch {
             // keep state as-is
         } finally {
             setPostsLoading(false);
             setEventsLoading(false);
+            lastFetchedRef.current = Date.now();
+        }
+    }
+
+    // Fetches only the events portion of the feed and re-applies the Inner/Feed
+    // bucket split. Used for surgical refreshes triggered by EVENT_PING so we
+    // don't re-fetch posts unnecessarily.
+    async function refreshEventsOnly() {
+        if (!userId || !user?.token) return;
+        try {
+            const eventsResult = await authenticatedFetch(
+                `/event/friends-events?user_id=${userId}`,
+                user.token
+            );
+            const freshItems: FriendEvent[] = eventsResult.items ?? [];
+            const applied = applyEventData(freshItems, userId);
+            setFriendEvents(applied.friendEvents);
+            setGlobalBubbleEvents(applied.globalBubbleEvents);
+            setParticipatingIds(applied.participatingIds);
+        } catch {
+            // keep state as-is on network error
         }
     }
 
     useFocusEffect(
         useCallback(() => {
-            setPostsLoading(true);
-            setEventsLoading(true);
-            loadAll();
+            isFocusedRef.current = true;
+            // Skip refetch if data was loaded recently (e.g. user swiping between tabs).
+            // Pull-to-refresh and EVENT_PING reactions always bypass this guard.
+            if (Date.now() - lastFetchedRef.current >= FEED_STALE_MS) {
+                setPostsLoading(true);
+                setEventsLoading(true);
+                loadAll();
+            }
+            return () => { isFocusedRef.current = false; };
         }, [userId])
     );
+
+    // React to incoming EVENT_PING WebSocket messages by refreshing only the
+    // events section — only when this tab is currently active so background
+    // tabs don't fire silent network requests.
+    const { latestWsMessage } = useNotifications();
+    useEffect(() => {
+        if (!latestWsMessage || latestWsMessage.type !== 'EVENT_PING' || !userId) return;
+        if (!isFocusedRef.current) return;
+        refreshEventsOnly();
+    }, [latestWsMessage, userId]);
 
     const onRefresh = async () => {
         setRefreshing(true);
