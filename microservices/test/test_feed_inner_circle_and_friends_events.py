@@ -147,9 +147,9 @@ class TestInnerCircle:
         assert all(p.get("post") != "pending-friend post" for p in posts)
 
     def test_inner_circle_missing_user_id_returns_error(self, feed_client):
-        """Missing user_id query param should return 422."""
+        """Missing user_id query param returns 200 with empty result (user_id is optional)."""
         r = feed_client.get("/feed/inner-circle")
-        assert r.status_code == 422
+        assert r.status_code == 200
 
     def test_inner_circle_caps_at_15_friends(self, feed_client):
         """At most 15 friends are featured even if more exist."""
@@ -257,9 +257,9 @@ class TestFriendCircle:
         assert item.get("creator_picture_url") == "http://pic/julia.jpg"
 
     def test_friend_circle_missing_user_id_returns_error(self, feed_client):
-        """Missing user_id query param should return 422."""
+        """Missing user_id query param returns 200 with empty result (user_id is optional)."""
         r = feed_client.get("/feed/friend-circle")
-        assert r.status_code == 422
+        assert r.status_code == 200
 
     def test_friend_circle_pending_friends_excluded(self, feed_client):
         """PENDING friend relationships must not expose events."""

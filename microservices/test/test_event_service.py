@@ -6,6 +6,18 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 
+def _seed_user_for_authz(user_id: str):
+    """Seed a minimal Users table record so _load_user_for_authz succeeds."""
+    boto3.resource("dynamodb", region_name="eu-west-3").Table("Users").put_item(Item={
+        "PK": f"USER#{user_id}",
+        "SK": "PROFILE",
+        "user_id": user_id,
+        "username": user_id,
+        "account_type": "NORMAL",
+        "is_public": True,
+    })
+
+
 class TestHealth:
     def test_root(self, event_client):
         r = event_client.get("/")
@@ -83,6 +95,11 @@ def valid_ping_payload():
 
 class TestPingCreate:
     """Tests for POST /event/ping — the active event creation endpoint."""
+
+    @pytest.fixture(autouse=True)
+    def seed_users(self):
+        _seed_user_for_authz("user-ping-1")
+        _seed_user_for_authz("creator-abc")
 
     def test_ping_create_returns_200_and_event_id(self, event_client, valid_ping_payload):
         """Happy path: valid payload returns 200 with a non-empty event_id UUID."""
@@ -451,6 +468,7 @@ def test_create_ping_validation_and_storage(monkeypatch):
 
     # monkeypatch provisioning to avoid HTTP
     monkeypatch.setattr(event_main, "_provision_event_group_chat", lambda *a, **k: {"chat_id": "c1"})
+    _seed_user_for_authz("u2")
     out = event_main.create_ping(payload2, bg, caller_id="u2")
     assert out["event_id"]
     stored = events.get_item(Key={"PK": f"EVENT#{out['event_id']}", "SK": "METADATA"}).get("Item")
@@ -658,8 +676,9 @@ class TestEventMediaUpload:
     """Tests for generating presigned URLs for event media uploads."""
 
     @staticmethod
-    def _seed_event(event_id: str, user_id: str = "alice"):
+    def _seed_event(event_id: str, user_id: str = "test-user"):
         """Seed a minimal event owned by user_id so the ownership check passes."""
+        _seed_user_for_authz(user_id)
         boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(
             Item={
                 "PK": f"EVENT#{event_id}",
@@ -672,7 +691,7 @@ class TestEventMediaUpload:
         )
 
     def test_presigned_url(self, event_client):
-        self._seed_event("e1")  # override returns "alice" for missing user_id
+        self._seed_event("e1")  # no user_id in body → caller_id defaults to "test-user"
         r = event_client.post(
             "/event/media/upload-url",
             json={"event_id": "e1", "file_name": "cover.jpg"},
@@ -701,6 +720,7 @@ class TestEventMediaUpload:
     def test_presigned_url_wrong_owner_returns_403(self, event_client):
         """A user who didn't create the event must be denied a presigned URL."""
         self._seed_event("e2", user_id="real-owner")
+        _seed_user_for_authz("test-user")
         # No user_id in body → override returns "test-user" ≠ "real-owner"
         r = event_client.post(
             "/event/media/upload-url",
@@ -820,7 +840,8 @@ class TestRSVPFlow:
 
     @staticmethod
     def _seed_event(event_id: str, creator_id: str, participant_limit: int | None = None):
-        """Create a test event."""
+        """Create a test event and seed the creator in Users table for authz."""
+        _seed_user_for_authz(creator_id)
         boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
             "PK": f"EVENT#{event_id}",
             "SK": "METADATA",
@@ -836,6 +857,7 @@ class TestRSVPFlow:
     def test_rsvp_attend_stores_response(self, event_client):
         """ATTEND response must be stored in RSVP item."""
         self._seed_event("ev1", "creator")
+        _seed_user_for_authz("u1")
         r = event_client.post("/event/rsvp", json={
             "user_id": "u1",
             "event_id": "ev1",
@@ -853,6 +875,7 @@ class TestRSVPFlow:
     def test_rsvp_attend_creates_participant_record(self, event_client):
         """ATTEND response must create PARTICIPANT# record."""
         self._seed_event("ev2", "creator")
+        _seed_user_for_authz("u1")
         r = event_client.post("/event/rsvp", json={
             "user_id": "u1",
             "event_id": "ev2",
@@ -869,6 +892,7 @@ class TestRSVPFlow:
     def test_rsvp_maybe_creates_participant_record(self, event_client):
         """MAYBE response must also create PARTICIPANT# record."""
         self._seed_event("ev3", "creator")
+        _seed_user_for_authz("u1")
         r = event_client.post("/event/rsvp", json={
             "user_id": "u1",
             "event_id": "ev3",
@@ -885,6 +909,7 @@ class TestRSVPFlow:
     def test_rsvp_decline_deletes_participant_record(self, event_client):
         """DECLINE response must delete PARTICIPANT# record."""
         self._seed_event("ev4", "creator")
+        _seed_user_for_authz("u1")
         # First attend to create participant record
         event_client.post("/event/rsvp", json={
             "user_id": "u1",
@@ -948,7 +973,9 @@ class TestRSVPFlow:
             "response": "ATTEND",
             "joined_at": "2026-01-01T00:00:00Z",
         })
-        
+        _seed_user_for_authz("u2")
+        _seed_user_for_authz("u3")
+
         # Second attendee should succeed (limit=3 means 2 non-creator slots, only u1 taken)
         r = event_client.post("/event/rsvp", json={
             "user_id": "u2",
@@ -956,7 +983,7 @@ class TestRSVPFlow:
             "response": "ATTEND",
         })
         assert r.status_code == 200
-        
+
         # Third attendee should fail (now at limit: u1 + u2 = 2 non-creator slots filled)
         r = event_client.post("/event/rsvp", json={
             "user_id": "u3",
@@ -969,14 +996,16 @@ class TestRSVPFlow:
     def test_rsvp_maybe_respects_participant_limit(self, event_client):
         """MAYBE should also respect participant limit."""
         self._seed_event("ev8", "creator", participant_limit=2)
-        
+        _seed_user_for_authz("u1")
+        _seed_user_for_authz("u2")
+
         r = event_client.post("/event/rsvp", json={
             "user_id": "u1",
             "event_id": "ev8",
             "response": "MAYBE",
         })
         assert r.status_code == 200
-        
+
         r = event_client.post("/event/rsvp", json={
             "user_id": "u2",
             "event_id": "ev8",
@@ -987,14 +1016,15 @@ class TestRSVPFlow:
     def test_rsvp_decline_ignores_participant_limit(self, event_client):
         """DECLINE should always succeed regardless of limit."""
         self._seed_event("ev10", "creator", participant_limit=1)
-        
+        _seed_user_for_authz("u1")
+
         # First user
         event_client.post("/event/rsvp", json={
             "user_id": "u1",
             "event_id": "ev10",
             "response": "ATTEND",
         })
-        
+
         # Decline should work
         r = event_client.post("/event/rsvp", json={
             "user_id": "u1",
@@ -1013,7 +1043,8 @@ class TestEventDelete:
 
     @staticmethod
     def _seed_event_with_participants(event_id: str, creator_id: str, num_participants: int = 0):
-        """Create event with optional participants."""
+        """Create event with optional participants and seed creator in Users table for authz."""
+        _seed_user_for_authz(creator_id)
         boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
             "PK": f"EVENT#{event_id}",
             "SK": "METADATA",
@@ -1042,6 +1073,7 @@ class TestEventDelete:
     def test_delete_event_non_creator_forbidden(self, event_client):
         """Non-creator should get 403."""
         self._seed_event_with_participants("ev2", "creator")
+        _seed_user_for_authz("other-user")
         r = event_client.request("DELETE", "/event/delete", json={
             "user_id": "other-user",
             "event_id": "ev2",
@@ -1090,8 +1122,9 @@ class TestEventUpdate:
 
     @staticmethod
     def _seed_event(event_id: str, creator_id: str, event_type: str = "SPONTANEOUS"):
-        """Create a test event."""
+        """Create a test event and seed the creator in Users table for authz."""
         from decimal import Decimal
+        _seed_user_for_authz(creator_id)
         boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
             "PK": f"EVENT#{event_id}",
             "SK": "METADATA",
@@ -1126,6 +1159,7 @@ class TestEventUpdate:
     def test_update_event_non_creator_forbidden(self, event_client):
         """Non-creator should get 403."""
         self._seed_event("ev2", "creator")
+        _seed_user_for_authz("other-user")
         r = event_client.put("/event/update", json={
             "user_id": "other-user",
             "event_id": "ev2",
@@ -1361,10 +1395,11 @@ class TestUserEvents:
     @staticmethod
     def _seed_events_and_rsvps(creator_id: str, viewer_id: str, num_events: int):
         """Create events from creator and RSVP entries from viewer."""
+        _seed_user_for_authz(creator_id)
         for i in range(num_events):
             event_id = f"ev{i}"
             visibility = "FRIEND_CIRCLE" if i % 2 == 0 else "CLOSE_CIRCLE"
-            
+
             boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
                 "PK": f"EVENT#{event_id}",
                 "SK": "METADATA",
@@ -1374,7 +1409,7 @@ class TestUserEvents:
                 "created_at": "2026-01-01T00:00:00Z",
                 "visibility": visibility,
             })
-            
+
             # Add viewer RSVP for some events
             if i % 2 == 0:
                 boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
@@ -1386,6 +1421,7 @@ class TestUserEvents:
 
     def test_user_events_includes_viewer_rsvp_status(self, event_client):
         """Response must include viewer_rsvp field."""
+        _seed_user_for_authz("creator")
         # Create 3 events: ev0 (RSVP), ev1 (no RSVP, CLOSE_CIRCLE hidden), ev2 (no RSVP visible)
         boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(Item={
             "PK": "EVENT#ev0",

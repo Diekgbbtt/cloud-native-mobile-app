@@ -50,7 +50,7 @@ class TestSendMessage:
             "/chat/send",
             json={"chat_id": chat_id, "sender_id": "alice", "encrypted_payload": "Second"},
         )
-        r = chat_client.get("/chat/history", params={"chat_id": chat_id})
+        r = chat_client.get("/chat/history", params={"chat_id": chat_id, "caller_id": "alice"})
         messages = r.json()["messages"]
         payloads = [m["encrypted_payload"] for m in messages]
         assert "Second" in payloads
@@ -65,7 +65,7 @@ class TestChatHistory:
         )
         chat_id = resp.json()["chat_id"]
         
-        r = chat_client.get("/chat/history", params={"chat_id": chat_id})
+        r = chat_client.get("/chat/history", params={"chat_id": chat_id, "caller_id": "alice"})
         assert r.status_code == 200
         assert r.json()["messages"] == []
 
@@ -86,7 +86,7 @@ class TestChatHistory:
             "/chat/send",
             json={"chat_id": chat_id, "sender_id": "bob", "encrypted_payload": "Hey"},
         )
-        r = chat_client.get("/chat/history", params={"chat_id": chat_id})
+        r = chat_client.get("/chat/history", params={"chat_id": chat_id, "caller_id": "alice"})
         messages = r.json()["messages"]
         assert len(messages) == 2
 
@@ -116,8 +116,8 @@ class TestChatHistory:
         )
         
         # Verify isolation
-        r1 = chat_client.get("/chat/history", params={"chat_id": chat_id1})
-        r2 = chat_client.get("/chat/history", params={"chat_id": chat_id2})
+        r1 = chat_client.get("/chat/history", params={"chat_id": chat_id1, "caller_id": "alice"})
+        r2 = chat_client.get("/chat/history", params={"chat_id": chat_id2, "caller_id": "alice"})
         assert len(r1.json()["messages"]) == 1
         assert len(r2.json()["messages"]) == 1
 
@@ -612,7 +612,7 @@ class TestChatHistoryMediaOnly:
             json={"chat_id": chat_id, "sender_id": "alice", "encrypted_payload": "img", "has_media": True, "media_type": "IMAGE"},
         )
 
-        r = chat_client.get("/chat/history", params={"chat_id": chat_id, "media_only": "true"})
+        r = chat_client.get("/chat/history", params={"chat_id": chat_id, "media_only": "true", "caller_id": "alice"})
         assert r.status_code == 200
         messages = r.json()["messages"]
         assert all(m["has_media"] for m in messages)

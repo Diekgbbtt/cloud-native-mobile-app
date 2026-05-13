@@ -4,6 +4,7 @@ import {
     InitiateAuthCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import storage from '@/app/utils/safeAsyncStorage';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 
 /**
  * Prepend localhost replacement for Android emulator.
@@ -92,7 +93,7 @@ export async function authenticatedFetch(
     token: string,
     options: ApiClientOptions = {}
 ): Promise<any> {
-    const baseUrl = fixLocalhost(process.env.EXPO_PUBLIC_API_BASE_URL ?? '');
+    const baseUrl = getApiBaseUrl();
 
     // Ensure endpoint starts with /
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
