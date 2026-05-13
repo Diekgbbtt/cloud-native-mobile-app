@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
@@ -15,6 +16,13 @@ from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+
+def _sanitize_filename(name: str) -> str:
+    """Strip directory traversal and restrict to safe characters."""
+    return re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(name))
+
+
 from dynamo import (
     users_table,
     verification_codes_table,
@@ -37,7 +45,7 @@ class UserType(str, Enum):
 
 class RegisterRequest(BaseModel):
     user_id: str
-    username: str
+    username: str = Field(..., max_length=50)
     email: str
     location_lat: float
     location_lon: float
@@ -45,8 +53,8 @@ class RegisterRequest(BaseModel):
     account_type: UserType
     profile_picture_url: str
     created_at: str | None = None
-    first_name: str = ""
-    last_name: str = ""
+    first_name: str = Field("", max_length=100)
+    last_name: str = Field("", max_length=100)
     is_public: bool | None = False
 
 
@@ -59,10 +67,10 @@ class ProfileMediaUploadUrlRequest(BaseModel):
 
 class ProfilePatchRequest(BaseModel):
     """Partial profile update - all fields are optional"""
-    username: str | None = None
-    first_name: str | None = None
-    last_name: str | None = None
-    bio: str | None = None
+    username: str | None = Field(None, max_length=50)
+    first_name: str | None = Field(None, max_length=100)
+    last_name: str | None = Field(None, max_length=100)
+    bio: str | None = Field(None, max_length=300)
     profile_picture_url: str | None = None
     event_discovery_radius_km: int | None = None
     account_type: UserType | None = None
@@ -81,7 +89,7 @@ class PaidAccountType(str, Enum):
 
 class CompleteRegistrationRequest(BaseModel):
     user_id: str
-    username: str
+    username: str = Field(..., max_length=50)
     account_type: UserType
     visibility: VisibilityType
     location_lat: float | None = None
@@ -231,7 +239,7 @@ def update_profile(req: RegisterRequest, caller_id: str = Depends(get_caller_id)
     if req.user_id != caller_id:
         raise HTTPException(status_code=403, detail="Forbidden")
     print(f"[USER_SVC] Upserting profile for user_id: {req.user_id}")
-    
+
     created_at = req.created_at or datetime.now(timezone.utc).isoformat()
 
     item = {
@@ -251,7 +259,6 @@ def update_profile(req: RegisterRequest, caller_id: str = Depends(get_caller_id)
         "visibility": "public" if bool(req.is_public) else "private",
     }
 
-    print(f"[USER_SVC] Writing profile: username={req.username}, email={req.email}")
     users_table.put_item(Item=item)
     print(f"[USER_SVC] ✓ Profile upserted successfully")
     return item
@@ -537,7 +544,7 @@ def profile_upload_url(req: ProfileMediaUploadUrlRequest, caller_id: str = Depen
     if req.file_size_bytes > _MAX_IMAGE_BYTES:
         raise HTTPException(status_code=400, detail="File size must not exceed 5 MB")
 
-    object_key = f"{req.user_id}/{os.path.basename(req.file_name)}"
+    object_key = f"{req.user_id}/{_sanitize_filename(req.file_name)}"
 
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",
@@ -1024,10 +1031,15 @@ def get_public_key(user_id: str, caller_id: str = Depends(get_caller_id)):
 
 app = FastAPI(title="User Service")
 
-# Add CORS middleware
+_allowed_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8081").split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -459,6 +459,104 @@ describe('NotificationContext / NotificationProvider', () => {
   });
 
   // -------------------------------------------------------------------------
+  // 14b. Received notification with null data — latestNotification not set
+  // -------------------------------------------------------------------------
+  it('does not set latestNotification when notification data is null', async () => {
+    mockFetchOk();
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    act(() => {
+      mockReceivedNotificationListener?.({ request: { content: { data: null } } });
+    });
+
+    expect(result.current.latestNotification).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // 14c. Received notification with array data — latestNotification not set
+  // -------------------------------------------------------------------------
+  it('does not set latestNotification when notification data is an array', async () => {
+    mockFetchOk();
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    act(() => {
+      mockReceivedNotificationListener?.({ request: { content: { data: [] } } });
+    });
+
+    expect(result.current.latestNotification).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // 14d. Response listener with null data — latestNotification not set
+  // -------------------------------------------------------------------------
+  it('does not set latestNotification when response notification data is null', async () => {
+    mockFetchOk();
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    act(() => {
+      mockResponseNotificationListener?.({
+        notification: { request: { content: { data: null } } },
+      });
+    });
+
+    expect(result.current.latestNotification).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // 14e. getLastNotificationResponseAsync returns non-null — latestNotification is set
+  // -------------------------------------------------------------------------
+  it('sets latestNotification from getLastNotificationResponseAsync when response is present', async () => {
+    mockFetchOk();
+    mockGetLastNotificationResponseAsync.mockResolvedValueOnce(
+      buildNotificationResponse({ type: 'EVENT_PING', reference_id: 'last-ref' }),
+    );
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    expect(result.current.latestNotification).toMatchObject({
+      type: 'EVENT_PING',
+      reference_id: 'last-ref',
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 14f. getLastNotificationResponseAsync returns response with null data — not set
+  // -------------------------------------------------------------------------
+  it('does not set latestNotification when getLastNotificationResponseAsync data is null', async () => {
+    mockFetchOk();
+    mockGetLastNotificationResponseAsync.mockResolvedValueOnce({
+      notification: { request: { content: { data: null } } },
+    });
+
+    const { result } = renderHook(() => useNotifications(), {
+      wrapper: makeWrapper(buildAuthValue()),
+    });
+
+    await act(async () => {});
+
+    expect(result.current.latestNotification).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
   // 15. Notification tap / launch response — latestNotification is set and clearable
   // -------------------------------------------------------------------------
   it('captures the last newsletter notification response and clears it on demand', async () => {

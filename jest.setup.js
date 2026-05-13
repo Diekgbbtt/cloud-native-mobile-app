@@ -28,3 +28,4 @@ jest.mock('@react-native-google-signin/google-signin', () => ({
 jest.mock('@ungap/structured-clone', () => ({
   default: (value) => JSON.parse(JSON.stringify(value)),
 }));
+

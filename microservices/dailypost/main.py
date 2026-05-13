@@ -1,11 +1,18 @@
 import asyncio
 import base64
 import logging
+import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
+
+
+def _sanitize_filename(name: str) -> str:
+    """Strip directory traversal and restrict to safe characters."""
+    return re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(name))
 
 import httpx
 from boto3.dynamodb.conditions import Attr, Key
@@ -15,8 +22,8 @@ from _shared.authn import get_caller_id
 from _shared.authorization import authorize
 from _shared.authorization_entities import daily_post_entity, daily_posts_container_entity, entity_ref, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
-from pydantic import BaseModel
 import json
+from pydantic import BaseModel, Field
 from dynamo import (
     daily_posts_table,
     dailypost_media_bucket,
@@ -43,7 +50,7 @@ class DailyPostEvent(BaseModel):
 
 class CreatePostRequest(BaseModel):
     user_id: str
-    post: str
+    post: str = Field(..., max_length=500)
     events: list[DailyPostEvent] = []
     media_url: str | None = None
     media_type: str | None = None  # "image" or "video"
@@ -250,12 +257,16 @@ async def create_post(req: CreatePostRequest, caller_id: str = Depends(get_calle
     """
     if req.user_id != caller_id:
         raise HTTPException(status_code=403, detail="Forbidden")
-    authorize(
-        principal=entity_ref("User", caller_id),
-        action="DailyPostCreate",
-        resource=entity_ref("DailyPostsContainer", "daily-posts"),
-        entities=[user_entity(_load_principal_user(caller_id, authorization)), daily_posts_container_entity()],
-    )
+    try:
+      authorize(
+          principal=entity_ref("User", caller_id),
+          action="DailyPostCreate",
+          resource=entity_ref("DailyPostsContainer", "daily-posts"),
+          entities=[user_entity(_load_principal_user(caller_id, authorization)), daily_posts_container_entity()],
+      )
+    except Exception:
+      raise HTTPException(status_code=403, detail="Cannot create post on behalf of another user")
+
     post_id = str(uuid.uuid4())
     now_utc = datetime.now(timezone.utc)
     created_at = now_utc.isoformat()
@@ -436,7 +447,7 @@ def media_upload_url(req: MediaUploadUrlRequest, caller_id: str = Depends(get_ca
     if req.file_size_bytes > _MAX_IMAGE_BYTES:
         raise HTTPException(status_code=400, detail="File size must not exceed 5 MB")
 
-    object_key = f"{req.user_id}/{req.file_name}"
+    object_key = f"{req.user_id}/{_sanitize_filename(req.file_name)}"
 
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",
@@ -650,9 +661,16 @@ async def cleanup_expired_posts(caller_id: str = Depends(get_caller_id)):
 # ---------------------------------------------------------
 
 app = FastAPI(title="Daily Post Service")
+
+_allowed_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8081").split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

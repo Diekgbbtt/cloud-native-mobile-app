@@ -658,7 +658,7 @@ class TestEventMediaUpload:
     """Tests for generating presigned URLs for event media uploads."""
 
     @staticmethod
-    def _seed_event(event_id: str, user_id: str = "test-user"):
+    def _seed_event(event_id: str, user_id: str = "alice"):
         """Seed a minimal event owned by user_id so the ownership check passes."""
         boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(
             Item={
@@ -672,7 +672,7 @@ class TestEventMediaUpload:
         )
 
     def test_presigned_url(self, event_client):
-        self._seed_event("e1")  # override returns "test-user" for missing user_id
+        self._seed_event("e1")  # override returns "alice" for missing user_id
         r = event_client.post(
             "/event/media/upload-url",
             json={"event_id": "e1", "file_name": "cover.jpg"},

@@ -625,7 +625,7 @@ class TestPatchProfile:
         monkeypatch.setattr(user_main, "users_table", BrokenUsersTable())
 
         with pytest.raises(user_main.HTTPException) as exc_info:
-            user_main.patch_profile("u-patch-fail", user_main.ProfilePatchRequest(username="patched"))
+            user_main.patch_profile("u-patch-fail", user_main.ProfilePatchRequest(username="patched"), caller_id="u-patch-fail")
 
         assert exc_info.value.status_code == 500
 
@@ -644,7 +644,7 @@ class TestDeleteProfile:
         monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
         monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
 
-        result = user_main.delete_profile("u-delete")
+        result = user_main.delete_profile("u-delete", caller_id="u-delete")
         assert result["user_id"] == "u-delete"
         # The first attempt uses the email from the profile (now the Cognito username)
         assert calls[0]["UserPoolId"] == "pool-1"
@@ -674,7 +674,7 @@ class TestDeleteProfile:
         monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
         monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
 
-        result = user_main.delete_profile("u-delete-noemail")
+        result = user_main.delete_profile("u-delete-noemail", caller_id="u-delete-noemail")
         assert result["user_id"] == "u-delete-noemail"
         assert calls[0]["Username"] == "u-delete-noemail"
 
@@ -691,7 +691,7 @@ class TestDeleteProfile:
         monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
         monkeypatch.setattr(user_main, "cognito_client", FakeCognito())
 
-        result = user_main.delete_profile("u-delete-2")
+        result = user_main.delete_profile("u-delete-2", caller_id="u-delete-2")
         assert result["user_id"] == "u-delete-2"
 
     def test_empty_user_id_returns_400(self, user_client):
@@ -1094,3 +1094,142 @@ class TestPublicKey:
     def test_get_empty_user_id_returns_400(self, user_client):
         r = user_client.get("/user/public-key", params={"user_id": ""})
         assert r.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage tests
+# ---------------------------------------------------------------------------
+
+class TestCheckUsername:
+    def test_available_username(self, user_client):
+        r = user_client.get("/user/check-username", params={"username": "available_xyz"})
+        assert r.status_code == 200
+        assert r.json()["available"] is True
+
+    def test_taken_username(self, user_client):
+        import boto3
+
+        table = boto3.resource("dynamodb", region_name="eu-west-3").Table("Users")
+        table.put_item(Item={"PK": "USER#ucheck", "SK": "PROFILE", "username": "takenname"})
+        r = user_client.get("/user/check-username", params={"username": "takenname"})
+        assert r.status_code == 200
+        assert r.json()["available"] is False
+
+    def test_empty_username_returns_400(self, user_client):
+        r = user_client.get("/user/check-username", params={"username": ""})
+        assert r.status_code == 400
+
+    def test_whitespace_username_returns_400(self, user_client):
+        r = user_client.get("/user/check-username", params={"username": "   "})
+        assert r.status_code == 400
+
+
+class TestProfileUploadUrl:
+    def test_wrong_caller_returns_403(self, user_client):
+        _seed_profile("u-upload")
+        # caller_id="alice" != body.user_id="other-user" → 403
+        r = user_client.post(
+            "/user/media/profile-upload-url",
+            params={"caller_id": "alice"},
+            json={
+                "user_id": "other-user",
+                "file_name": "avatar.jpg",
+                "content_type": "image/jpeg",
+                "file_size_bytes": 1024,
+            },
+        )
+        assert r.status_code == 403
+
+    def test_unsupported_content_type_returns_400(self, user_client):
+        _seed_profile("u-upload2")
+        r = user_client.post(
+            "/user/media/profile-upload-url",
+            json={
+                "user_id": "u-upload2",
+                "file_name": "avatar.gif",
+                "content_type": "image/gif",
+                "file_size_bytes": 1024,
+            },
+        )
+        assert r.status_code == 400
+
+    def test_too_large_returns_400(self, user_client):
+        _seed_profile("u-upload3")
+        r = user_client.post(
+            "/user/media/profile-upload-url",
+            json={
+                "user_id": "u-upload3",
+                "file_name": "big.jpg",
+                "content_type": "image/jpeg",
+                "file_size_bytes": 10 * 1024 * 1024,
+            },
+        )
+        assert r.status_code == 400
+
+
+class TestPatchLocationExtra:
+    def test_wrong_caller_returns_403(self, user_client):
+        _seed_profile("u-loc")
+        # caller_id="alice" != user_id="other" → 403; captured_at required by model
+        r = user_client.patch(
+            "/user/location",
+            params={"user_id": "other", "caller_id": "alice"},
+            json={"lat": 47.3769, "lon": 8.5417, "captured_at": "2026-04-27T10:00:00Z"},
+        )
+        assert r.status_code == 403
+
+    def test_profile_not_found_returns_404(self, user_client):
+        r = user_client.patch(
+            "/user/location",
+            params={"user_id": "ghost-loc"},
+            json={"lat": 47.3769, "lon": 8.5417, "captured_at": "2026-04-27T10:00:00Z"},
+        )
+        assert r.status_code == 404
+
+    def test_invalid_lat_returns_400(self, user_client):
+        _seed_profile("u-loc2")
+        r = user_client.patch(
+            "/user/location",
+            params={"user_id": "u-loc2"},
+            json={"lat": 999.0, "lon": 8.5417, "captured_at": "2026-04-27T10:00:00Z"},
+        )
+        assert r.status_code == 400
+
+    def test_empty_user_id_returns_400(self, user_client):
+        r = user_client.patch(
+            "/user/location",
+            params={"user_id": ""},
+            json={"lat": 47.3769, "lon": 8.5417, "captured_at": "2026-04-27T10:00:00Z"},
+        )
+        assert r.status_code == 400
+
+
+class TestUpdateProfileAuth:
+    def test_wrong_caller_returns_403(self, user_client):
+        # caller_id="alice" != body.user_id="other-user" → 403
+        r = user_client.put(
+            "/user/profile",
+            params={"caller_id": "alice"},
+            json={
+                "user_id": "other-user",
+                "username": "bob",
+                "email": "bob@example.com",
+                "location_lat": 0.0,
+                "location_lon": 0.0,
+                "event_discovery_radius_km": 20,
+                "account_type": "NORMAL",
+                "profile_picture_url": "",
+            },
+        )
+        assert r.status_code == 403
+
+
+class TestMockPayAuth:
+    def test_wrong_caller_returns_403(self, user_client):
+        # caller_id="alice" != body.user_id="other" → 403
+        r = user_client.post(
+            "/user/subscription/mock-pay",
+            params={"caller_id": "alice"},
+            json={"user_id": "other", "account_type": "INFLUENCER", "is_public": True},
+        )
+        assert r.status_code == 403

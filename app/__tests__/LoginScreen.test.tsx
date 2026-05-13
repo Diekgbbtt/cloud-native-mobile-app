@@ -198,16 +198,137 @@ describe('LoginScreen', () => {
       mockSignIn.mockResolvedValueOnce({ success: false, needsVerification: true });
 
       render(<LoginScreen />);
-      
+
       const inputs = screen.UNSAFE_getAllByType('TextInput');
       fireEvent.changeText(inputs[0], 'unverified@example.com');
       fireEvent.changeText(inputs[1], 'password123');
-      
+
       const authenticateButton = screen.getByText('AUTHENTICATE');
       fireEvent.press(authenticateButton);
 
       await waitFor(() => {
         expect(screen.getByText('CONFIRM & ENTER')).toBeTruthy();
+      });
+    });
+
+    it('CONFIRM button is disabled when verification code input is empty', async () => {
+      mockSignIn.mockResolvedValueOnce({ success: false, needsVerification: true });
+
+      render(<LoginScreen />);
+      const loginInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(loginInputs[0], 'user@example.com');
+      fireEvent.changeText(loginInputs[1], 'password123');
+      fireEvent.press(screen.getByText('AUTHENTICATE'));
+
+      await waitFor(() => screen.getByText('CONFIRM & ENTER'));
+
+      // With empty code, pressing CONFIRM does nothing (button is disabled)
+      fireEvent.press(screen.getByText('CONFIRM & ENTER'));
+      expect(mockConfirmAndSignIn).not.toHaveBeenCalled();
+    });
+
+    it('handleVerify: routes to complete-profile for new user on success', async () => {
+      mockSignIn.mockResolvedValueOnce({ success: false, needsVerification: true });
+      mockConfirmAndSignIn.mockResolvedValueOnce({ success: true, is_new_user: true });
+
+      render(<LoginScreen />);
+      const loginInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(loginInputs[0], 'user@example.com');
+      fireEvent.changeText(loginInputs[1], 'password123');
+      fireEvent.press(screen.getByText('AUTHENTICATE'));
+
+      await waitFor(() => screen.getByText('CONFIRM & ENTER'));
+
+      const verifyInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(verifyInputs[verifyInputs.length - 1], '123456');
+      fireEvent.press(screen.getByText('CONFIRM & ENTER'));
+
+      await waitFor(() => {
+        expect(mockConfirmAndSignIn).toHaveBeenCalled();
+        expect(mockReplace).toHaveBeenCalledWith('/complete-profile');
+      });
+    });
+
+    it('handleVerify: routes to feed for existing user on success', async () => {
+      mockSignIn.mockResolvedValueOnce({ success: false, needsVerification: true });
+      mockConfirmAndSignIn.mockResolvedValueOnce({ success: true, is_new_user: false });
+
+      render(<LoginScreen />);
+      const loginInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(loginInputs[0], 'user@example.com');
+      fireEvent.changeText(loginInputs[1], 'password123');
+      fireEvent.press(screen.getByText('AUTHENTICATE'));
+
+      await waitFor(() => screen.getByText('CONFIRM & ENTER'));
+
+      const verifyInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(verifyInputs[verifyInputs.length - 1], '654321');
+      fireEvent.press(screen.getByText('CONFIRM & ENTER'));
+
+      await waitFor(() => {
+        expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+      });
+    });
+
+    it('handleVerify: shows error when confirmAndSignIn returns failure', async () => {
+      mockSignIn.mockResolvedValueOnce({ success: false, needsVerification: true });
+      mockConfirmAndSignIn.mockResolvedValueOnce({ success: false });
+
+      render(<LoginScreen />);
+      const loginInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(loginInputs[0], 'user@example.com');
+      fireEvent.changeText(loginInputs[1], 'password123');
+      fireEvent.press(screen.getByText('AUTHENTICATE'));
+
+      await waitFor(() => screen.getByText('CONFIRM & ENTER'));
+
+      const verifyInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(verifyInputs[verifyInputs.length - 1], '000000');
+      fireEvent.press(screen.getByText('CONFIRM & ENTER'));
+
+      await waitFor(() => {
+        expect(screen.queryByText('INVALID CODE. CHECK YOUR EMAIL AND TRY AGAIN.')).toBeTruthy();
+      });
+    });
+
+    it('handleVerify: clearing the code input clears the error message', async () => {
+      mockSignIn.mockResolvedValueOnce({ success: false, needsVerification: true });
+
+      render(<LoginScreen />);
+      const loginInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(loginInputs[0], 'user@example.com');
+      fireEvent.changeText(loginInputs[1], 'password123');
+      fireEvent.press(screen.getByText('AUTHENTICATE'));
+
+      await waitFor(() => screen.getByText('CONFIRM & ENTER'));
+
+      // Trigger error first, then type in the code input to clear it
+      fireEvent.press(screen.getByText('CONFIRM & ENTER'));
+
+      await waitFor(() => screen.queryByText('ENTER THE CODE FROM YOUR EMAIL.'));
+
+      const verifyInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(verifyInputs[verifyInputs.length - 1], '1');
+
+      await waitFor(() => {
+        expect(screen.queryByText('ENTER THE CODE FROM YOUR EMAIL.')).toBeNull();
+      });
+    });
+
+    it('CANCEL button restores the normal login UI', async () => {
+      mockSignIn.mockResolvedValueOnce({ success: false, needsVerification: true });
+
+      render(<LoginScreen />);
+      const loginInputs = screen.UNSAFE_getAllByType('TextInput');
+      fireEvent.changeText(loginInputs[0], 'user@example.com');
+      fireEvent.changeText(loginInputs[1], 'password123');
+      fireEvent.press(screen.getByText('AUTHENTICATE'));
+
+      await waitFor(() => screen.getByText('CANCEL'));
+      fireEvent.press(screen.getByText('CANCEL'));
+
+      await waitFor(() => {
+        expect(screen.getByText('AUTHENTICATE')).toBeTruthy();
       });
     });
   });
@@ -220,6 +341,27 @@ describe('LoginScreen', () => {
       fireEvent.press(signupLink);
 
       expect(mockNavigate).toHaveBeenCalledWith('/signup');
+    });
+  });
+
+  describe('password visibility toggle', () => {
+    it('shows loading indicator instead of AUTHENTICATE text when isLoading is true', () => {
+      mockUseAuth.mockReturnValue({
+        signIn: mockSignIn,
+        confirmAndSignIn: mockConfirmAndSignIn,
+        signInWithGoogle: mockSignInWithGoogle,
+        isLoading: true,
+      });
+      render(<LoginScreen />);
+      // When isLoading is true, the button shows ActivityIndicator, not the AUTHENTICATE text
+      expect(screen.queryByText('AUTHENTICATE')).toBeFalsy();
+    });
+
+    it('navigates to forgot-password when FORGET PASSWORD link is pressed', () => {
+      render(<LoginScreen />);
+      const forgotLink = screen.getByText('FORGET PASSWORD?');
+      fireEvent.press(forgotLink);
+      expect(mockNavigate).toHaveBeenCalledWith('/forgot-password');
     });
   });
 
