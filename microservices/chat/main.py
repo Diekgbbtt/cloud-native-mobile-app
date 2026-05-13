@@ -43,6 +43,17 @@ s3_client = boto3.client(
     aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
 )
 
+# Separate client for presigned URL generation — uses S3_PUBLIC_ENDPOINT when set
+# so the returned URLs reference the publicly-reachable host rather than the
+# internal docker network hostname.
+s3_presigned_client = boto3.client(
+    "s3",
+    endpoint_url=os.getenv("S3_PUBLIC_ENDPOINT") or os.getenv("S3_ENDPOINT") or None,
+    region_name=_region,
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "NO_CREDENTIALS_REQUIRED"),
+    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
+)
+
 # =====================================================
 # AWS SQS Client Initialization
 # =====================================================
@@ -1132,7 +1143,9 @@ def generate_upload_url(req: UploadUrlRequest) -> UploadUrlResponse:
     
     try:
         # Generate presigned PUT URL (valid for 1 hour)
-        upload_url = s3_client.generate_presigned_url(
+        # Uses s3_presigned_client so the URL host reflects S3_PUBLIC_ENDPOINT
+        # when it differs from the internal S3_ENDPOINT.
+        upload_url = s3_presigned_client.generate_presigned_url(
             'put_object',
             Params={
                 'Bucket': _s3_bucket,

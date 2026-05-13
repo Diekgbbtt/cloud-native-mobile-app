@@ -1,5 +1,10 @@
 """Tests for the Chat microservice."""
 
+import importlib
+import os
+import sys
+import unittest.mock as mock
+
 
 class TestHealth:
     def test_root(self, chat_client):
@@ -634,3 +639,287 @@ class TestChatMediaUpload:
             json={"file_name": "../../../etc/passwd", "content_type": "image/png"},
         )
         assert r.status_code in (200, 500)
+
+
+def _reload_chat_main_with_env(env_overrides):
+    """
+    Force-reload chat main module with specific environment variables set.
+    env_overrides: dict of {key: value} — value=None means pop the key.
+    Returns the reloaded module. Must be called inside a moto mock_aws context.
+    """
+    import importlib
+    import sys
+    import os
+
+    chat_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "chat"))
+    if chat_path not in sys.path:
+        sys.path.insert(0, chat_path)
+    for mod_name in list(sys.modules):
+        if mod_name in ("main", "dynamo"):
+            del sys.modules[mod_name]
+    saved = {}
+    for k, v in env_overrides.items():
+        saved[k] = os.environ.get(k)
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    try:
+        dynamo_mod = importlib.import_module("dynamo")
+        importlib.reload(dynamo_mod)
+        chat_main = importlib.import_module("main")
+        importlib.reload(chat_main)
+    finally:
+        for k, orig in saved.items():
+            if orig is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = orig
+    return chat_main
+
+
+class TestPresignedClientEndpoint:
+    """
+    Verify s3_presigned_client is initialised from S3_PUBLIC_ENDPOINT when set,
+    and falls back to S3_ENDPOINT when S3_PUBLIC_ENDPOINT is absent.
+
+    Strategy: mock boto3.client to track which endpoint_url was passed for each
+    returned mock object; then compare chat_main.s3_presigned_client by identity
+    to determine which constructor call produced it.
+    """
+
+    def _make_chat_client_from_module(self, chat_main):
+        """Build a TestClient from an already-reloaded chat_main module."""
+        import unittest.mock as mock
+        from starlette.testclient import TestClient
+        from fastapi import Request
+
+        async def _bypass(request: Request) -> str:
+            return "test-user"
+
+        chat_main.app.dependency_overrides[chat_main.get_caller_id] = _bypass
+        return TestClient(chat_main.app)
+
+    def test_presigned_client_uses_s3_public_endpoint_when_set(self):
+        """
+        When S3_PUBLIC_ENDPOINT differs from S3_ENDPOINT, s3_presigned_client
+        must be the boto3 client constructed with endpoint_url=S3_PUBLIC_ENDPOINT.
+        """
+        import os
+        import unittest.mock as mock
+
+        endpoint_to_mock = {}
+
+        def _fake_client(service, **kw):
+            m = mock.MagicMock(name=f"mock_s3_{kw.get('endpoint_url','none')}")
+            endpoint_to_mock[kw.get("endpoint_url")] = m
+            return m
+
+        saved_s3 = os.environ.get("S3_ENDPOINT")
+        saved_pub = os.environ.get("S3_PUBLIC_ENDPOINT")
+        try:
+            os.environ["S3_ENDPOINT"] = "http://internal-host:4566"
+            os.environ["S3_PUBLIC_ENDPOINT"] = "http://public-host:4566"
+
+            with mock.patch("boto3.client", side_effect=_fake_client):
+                chat_main = _reload_chat_main_with_env({})
+
+            assert hasattr(chat_main, "s3_presigned_client"), (
+                "main.py must define module-level s3_presigned_client"
+            )
+            public_mock = endpoint_to_mock.get("http://public-host:4566")
+            assert public_mock is not None, (
+                "boto3.client('s3') was never called with endpoint_url='http://public-host:4566'"
+            )
+            assert chat_main.s3_presigned_client is public_mock, (
+                "s3_presigned_client must be the client built with S3_PUBLIC_ENDPOINT"
+            )
+        finally:
+            if saved_s3 is None:
+                os.environ.pop("S3_ENDPOINT", None)
+            else:
+                os.environ["S3_ENDPOINT"] = saved_s3
+            if saved_pub is None:
+                os.environ.pop("S3_PUBLIC_ENDPOINT", None)
+            else:
+                os.environ["S3_PUBLIC_ENDPOINT"] = saved_pub
+
+    def test_presigned_client_falls_back_to_s3_endpoint_when_public_missing(self):
+        """
+        When S3_PUBLIC_ENDPOINT is absent, s3_presigned_client must be built
+        with endpoint_url=S3_ENDPOINT (falls back to the internal endpoint).
+        """
+        import os
+        import unittest.mock as mock
+
+        endpoint_to_mock = {}
+
+        def _fake_client(service, **kw):
+            m = mock.MagicMock(name=f"mock_s3_{kw.get('endpoint_url','none')}")
+            endpoint_to_mock[kw.get("endpoint_url")] = m
+            return m
+
+        saved_s3 = os.environ.get("S3_ENDPOINT")
+        saved_pub = os.environ.get("S3_PUBLIC_ENDPOINT")
+        try:
+            os.environ["S3_ENDPOINT"] = "http://internal-host:4566"
+            os.environ.pop("S3_PUBLIC_ENDPOINT", None)
+
+            with mock.patch("boto3.client", side_effect=_fake_client):
+                chat_main = _reload_chat_main_with_env({})
+
+            assert hasattr(chat_main, "s3_presigned_client"), (
+                "main.py must define module-level s3_presigned_client"
+            )
+            fallback_mock = endpoint_to_mock.get("http://internal-host:4566")
+            assert fallback_mock is not None, (
+                "boto3.client('s3') was never called with endpoint_url='http://internal-host:4566'"
+            )
+            assert chat_main.s3_presigned_client is fallback_mock, (
+                "s3_presigned_client must fall back to the client built with S3_ENDPOINT"
+            )
+        finally:
+            if saved_s3 is None:
+                os.environ.pop("S3_ENDPOINT", None)
+            else:
+                os.environ["S3_ENDPOINT"] = saved_s3
+            if saved_pub is None:
+                os.environ.pop("S3_PUBLIC_ENDPOINT", None)
+            else:
+                os.environ["S3_PUBLIC_ENDPOINT"] = saved_pub
+
+    def test_presigned_client_endpoint_none_when_both_endpoints_unset(self):
+        """
+        When neither S3_PUBLIC_ENDPOINT nor S3_ENDPOINT is set, s3_presigned_client
+        must be the client built with endpoint_url=None (standard AWS).
+        """
+        import os
+        import unittest.mock as mock
+
+        _NONE_KEY = "__none__"
+        endpoint_to_mock = {}
+
+        def _fake_client(service, **kw):
+            ep = kw.get("endpoint_url")
+            key = ep if ep is not None else _NONE_KEY
+            m = mock.MagicMock(name=f"mock_s3_{key}")
+            endpoint_to_mock[key] = m
+            return m
+
+        saved_s3 = os.environ.get("S3_ENDPOINT")
+        saved_pub = os.environ.get("S3_PUBLIC_ENDPOINT")
+        try:
+            os.environ.pop("S3_ENDPOINT", None)
+            os.environ.pop("S3_PUBLIC_ENDPOINT", None)
+
+            with mock.patch("boto3.client", side_effect=_fake_client):
+                chat_main = _reload_chat_main_with_env({})
+
+            assert hasattr(chat_main, "s3_presigned_client"), (
+                "main.py must define module-level s3_presigned_client"
+            )
+            none_mock = endpoint_to_mock.get(_NONE_KEY)
+            assert none_mock is not None, (
+                "boto3.client('s3') was never called with endpoint_url=None"
+            )
+            assert chat_main.s3_presigned_client is none_mock, (
+                "s3_presigned_client must be the client built with endpoint_url=None "
+                "when both S3_PUBLIC_ENDPOINT and S3_ENDPOINT are unset"
+            )
+        finally:
+            if saved_s3 is None:
+                os.environ.pop("S3_ENDPOINT", None)
+            else:
+                os.environ["S3_ENDPOINT"] = saved_s3
+            if saved_pub is None:
+                os.environ.pop("S3_PUBLIC_ENDPOINT", None)
+            else:
+                os.environ["S3_PUBLIC_ENDPOINT"] = saved_pub
+
+    def test_upload_url_response_contains_public_endpoint_host(self, chat_client):
+        """
+        Full round-trip: the upload-url endpoint must return the URL produced by
+        s3_presigned_client.generate_presigned_url — including the public host.
+        """
+        import importlib
+        import sys
+        import os
+        import unittest.mock as mock
+
+        chat_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "chat"))
+        if chat_path not in sys.path:
+            sys.path.insert(0, chat_path)
+        for mod_name in list(sys.modules):
+            if mod_name in ("main", "dynamo"):
+                del sys.modules[mod_name]
+
+        dynamo_mod = importlib.import_module("dynamo")
+        importlib.reload(dynamo_mod)
+        chat_main = importlib.import_module("main")
+        importlib.reload(chat_main)
+
+        fake_presigned = mock.MagicMock()
+        fake_presigned.generate_presigned_url.return_value = (
+            "http://public-host:4566/app-chat-media-dev/chat-media/uuid/file.jpg"
+            "?X-Amz-Signature=fakesig"
+        )
+        chat_main.s3_presigned_client = fake_presigned
+
+        client = self._make_chat_client_from_module(chat_main)
+
+        r = client.post(
+            "/chat/upload-url",
+            json={"file_name": "file.jpg", "content_type": "image/jpeg"},
+        )
+        assert r.status_code == 200, f"Expected 200, got {r.status_code}: {r.text}"
+        upload_url = r.json()["upload_url"]
+        assert "public-host" in upload_url, (
+            f"upload_url must contain the S3_PUBLIC_ENDPOINT host 'public-host', "
+            f"got: {upload_url}"
+        )
+        fake_presigned.generate_presigned_url.assert_called_once()
+
+    def test_upload_url_uses_presigned_client_not_plain_s3_client(self, chat_client):
+        """
+        generate_presigned_url must be called on s3_presigned_client, NOT on s3_client.
+        Regression guard against the old code that used s3_client directly.
+        """
+        import importlib
+        import sys
+        import os
+        import unittest.mock as mock
+
+        chat_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "chat"))
+        if chat_path not in sys.path:
+            sys.path.insert(0, chat_path)
+        for mod_name in list(sys.modules):
+            if mod_name in ("main", "dynamo"):
+                del sys.modules[mod_name]
+
+        dynamo_mod = importlib.import_module("dynamo")
+        importlib.reload(dynamo_mod)
+        chat_main = importlib.import_module("main")
+        importlib.reload(chat_main)
+
+        fake_presigned = mock.MagicMock()
+        fake_presigned.generate_presigned_url.return_value = (
+            "http://presigned-sentinel:4566/bucket/key?sig=abc"
+        )
+        chat_main.s3_presigned_client = fake_presigned
+
+        fake_s3 = mock.MagicMock()
+        fake_s3.generate_presigned_url.return_value = (
+            "http://plain-s3-sentinel:4566/bucket/key?sig=xyz"
+        )
+        chat_main.s3_client = fake_s3
+
+        client = self._make_chat_client_from_module(chat_main)
+
+        r = client.post(
+            "/chat/upload-url",
+            json={"file_name": "test.mp4", "content_type": "video/mp4"},
+        )
+        assert r.status_code == 200
+
+        fake_presigned.generate_presigned_url.assert_called_once()
+        fake_s3.generate_presigned_url.assert_not_called()
