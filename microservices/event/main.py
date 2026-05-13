@@ -1041,19 +1041,6 @@ async def user_events(creator_id: str, viewer_id: str, caller_id: str = Depends(
     if not creator_profile:
         raise HTTPException(status_code=404, detail="Creator not found")
 
-    # viewer_id (query param) is the key used in DynamoDB; caller_id (JWT sub) may
-    # differ for Google-auth users whose profile is stored under a different ID.
-    # Use viewer_id for the DynamoDB lookup and caller_id as the Cedar principal.
-    principal_user = _load_user_for_authz(viewer_id)
-    creator_user = dict(creator_profile)
-    creator_user["user_id"] = creator_id
-    authorize(
-        principal=entity_ref("User", caller_id),
-        action="UserRead",
-        resource=entity_ref("User", creator_id),
-        entities=[user_entity(principal_user), user_entity(creator_user)],
-    )
-
     # Viewer's existing RSVPs
     rsvp_resp = events_table.query(
         KeyConditionExpression=(
