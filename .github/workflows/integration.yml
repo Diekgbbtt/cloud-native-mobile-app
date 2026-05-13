@@ -27,11 +27,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Docker via Colima (macOS)
-        run: |
-          brew install docker colima
-          colima start --cpu 2 --memory 6 --disk 30
-          sudo ln -sf $HOME/.colima/default/docker.sock /var/run/docker.sock
+      - name: Set up Docker (macOS)
+        uses: crazy-max/ghaction-setup-docker@v4
+        with:
+          daemon-config: '{"dns":["8.8.8.8"]}'
 
       - name: Create Docker network
         run: docker network create localstack-net || true
