@@ -71,6 +71,7 @@ jobs:
           AWS_ACCESS_KEY_ID: test
           AWS_SECRET_ACCESS_KEY: test
           AWS_DEFAULT_REGION: eu-west-3
+          TF_VAR_geoapify_api_key: ${{ secrets.GEOAPIFY_API_KEY }}
         run: |
           terraform init
           terraform apply -auto-approve -var="repo_root=${{ github.workspace }}"
