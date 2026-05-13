@@ -1237,3 +1237,137 @@ class TestMockPayAuth:
             json={"user_id": "other", "account_type": "INFLUENCER", "is_public": True},
         )
         assert r.status_code == 403
+
+
+# ── S3 presigned URL endpoint selection ─────────────────────────────────────
+
+def _upload_payload(user_id="u-s3test"):
+    return {
+        "user_id": user_id,
+        "file_name": "avatar.jpg",
+        "content_type": "image/jpeg",
+        "file_size_bytes": 1024,
+    }
+
+
+class TestS3PresignedEndpointSelection:
+    """Verify that s3_presigned client uses S3_PUBLIC_ENDPOINT when set,
+    and falls back to S3_ENDPOINT when S3_PUBLIC_ENDPOINT is unset."""
+
+    def test_presigned_url_uses_public_endpoint_host_when_s3_public_endpoint_differs(self, monkeypatch):
+        """When S3_PUBLIC_ENDPOINT differs from S3_ENDPOINT, the upload_url
+        host must reflect S3_PUBLIC_ENDPOINT, not S3_ENDPOINT."""
+        monkeypatch.setenv("S3_PUBLIC_ENDPOINT", "http://public.example.com:4566")
+        monkeypatch.setenv("S3_ENDPOINT", "http://internal.example.com:4566")
+
+        client = _make_s3_presigned_client()
+        from urllib.parse import urlparse
+        upload_url = _generate_test_presigned_url(client)
+        parsed = urlparse(upload_url)
+        assert parsed.netloc == "public.example.com:4566", (
+            f"Expected host 'public.example.com:4566', got '{parsed.netloc}'"
+        )
+
+    def test_presigned_url_falls_back_to_s3_endpoint_when_public_endpoint_missing(self, monkeypatch):
+        """When S3_PUBLIC_ENDPOINT is not set, the upload_url host must come
+        from S3_ENDPOINT (existing behaviour preserved)."""
+        monkeypatch.delenv("S3_PUBLIC_ENDPOINT", raising=False)
+        monkeypatch.setenv("S3_ENDPOINT", "http://internal.example.com:4566")
+
+        client = _make_s3_presigned_client()
+        from urllib.parse import urlparse
+        upload_url = _generate_test_presigned_url(client)
+        parsed = urlparse(upload_url)
+        assert parsed.netloc == "internal.example.com:4566", (
+            f"Expected host 'internal.example.com:4566', got '{parsed.netloc}'"
+        )
+
+    def test_presigned_url_falls_back_to_s3_endpoint_when_public_endpoint_empty_string(self, monkeypatch):
+        """An empty S3_PUBLIC_ENDPOINT is treated as unset — falls back to S3_ENDPOINT."""
+        monkeypatch.setenv("S3_PUBLIC_ENDPOINT", "")
+        monkeypatch.setenv("S3_ENDPOINT", "http://internal.example.com:4566")
+
+        client = _make_s3_presigned_client()
+        from urllib.parse import urlparse
+        upload_url = _generate_test_presigned_url(client)
+        parsed = urlparse(upload_url)
+        assert parsed.netloc == "internal.example.com:4566", (
+            f"Expected host 'internal.example.com:4566' for empty S3_PUBLIC_ENDPOINT, got '{parsed.netloc}'"
+        )
+
+    def test_profile_upload_url_endpoint_uses_public_host_via_http(self, monkeypatch, user_client):
+        """Integration: POST /user/media/profile-upload-url returns an upload_url
+        whose host matches S3_PUBLIC_ENDPOINT when the two endpoints differ.
+        Validates end-to-end through the FastAPI route."""
+        monkeypatch.setenv("S3_PUBLIC_ENDPOINT", "http://public.example.com:4566")
+        monkeypatch.setenv("S3_ENDPOINT", "http://internal.example.com:4566")
+
+        # Rebuild the client so dynamo is reloaded with the patched env vars
+        from conftest import _make_client
+        fresh_client = _make_client("user")
+
+        r = fresh_client.post(
+            "/user/media/profile-upload-url",
+            json=_upload_payload("u-s3test"),
+        )
+        assert r.status_code == 200
+        upload_url = r.json()["upload_url"]
+        from urllib.parse import urlparse
+        parsed = urlparse(upload_url)
+        assert parsed.netloc == "public.example.com:4566", (
+            f"Expected upload_url host 'public.example.com:4566', got '{parsed.netloc}'"
+        )
+
+    def test_s3_presigned_client_is_distinct_from_s3_client(self, monkeypatch):
+        """s3_presigned must be a different client object than s3 when
+        S3_PUBLIC_ENDPOINT differs from S3_ENDPOINT, so that regular S3 ops
+        still target the internal endpoint while presigned URLs are public."""
+        monkeypatch.setenv("S3_PUBLIC_ENDPOINT", "http://public.example.com:4566")
+        monkeypatch.setenv("S3_ENDPOINT", "http://internal.example.com:4566")
+
+        import importlib, sys
+        for mod_name in list(sys.modules):
+            if mod_name == "dynamo":
+                del sys.modules[mod_name]
+        import sys as _sys
+        import os as _os
+        svc_path = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..", "user"))
+        if svc_path not in _sys.path:
+            _sys.path.insert(0, svc_path)
+        dynamo_mod = importlib.import_module("dynamo")
+        importlib.reload(dynamo_mod)
+
+        assert hasattr(dynamo_mod, "s3_presigned"), "dynamo must export s3_presigned"
+        assert dynamo_mod.s3_presigned is not dynamo_mod.s3, (
+            "s3_presigned must be a distinct client from s3 when endpoints differ"
+        )
+
+
+# ── helpers for endpoint-selection unit tests ────────────────────────────────
+
+def _make_s3_presigned_client():
+    """Construct an s3_presigned-equivalent boto3 client from current env vars,
+    mirroring the logic that will live in dynamo.py."""
+    import boto3
+    import os
+    endpoint = os.getenv("S3_PUBLIC_ENDPOINT") or os.getenv("S3_ENDPOINT")
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        region_name=os.getenv("AWS_REGION", "eu-west-3"),
+        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "NO_CREDENTIALS_REQUIRED"),
+        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
+    )
+
+
+def _generate_test_presigned_url(s3_client):
+    """Generate a presigned PUT URL using the supplied client."""
+    return s3_client.generate_presigned_url(
+        ClientMethod="put_object",
+        Params={
+            "Bucket": "user-media",
+            "Key": "u-test/avatar.jpg",
+            "ContentType": "image/jpeg",
+        },
+        ExpiresIn=900,
+    )

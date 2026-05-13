@@ -27,6 +27,7 @@ from dynamo import (
     users_table,
     verification_codes_table,
     s3,
+    s3_presigned,
     cognito_client,
     user_media_bucket,
     media_public_base_url,
@@ -546,7 +547,7 @@ def profile_upload_url(req: ProfileMediaUploadUrlRequest, caller_id: str = Depen
 
     object_key = f"{req.user_id}/{_sanitize_filename(req.file_name)}"
 
-    upload_url = s3.generate_presigned_url(
+    upload_url = s3_presigned.generate_presigned_url(
         ClientMethod="put_object",
         Params={
             "Bucket": user_media_bucket,

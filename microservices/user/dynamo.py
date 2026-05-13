@@ -17,6 +17,17 @@ s3 = boto3.client(
     aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
 )
 
+# Client used exclusively for generating presigned URLs.
+# S3_PUBLIC_ENDPOINT is the host that browsers/clients can reach (e.g. localhost:4566).
+# Falls back to S3_ENDPOINT when S3_PUBLIC_ENDPOINT is not set.
+s3_presigned = boto3.client(
+    "s3",
+    endpoint_url=os.getenv("S3_PUBLIC_ENDPOINT") or os.getenv("S3_ENDPOINT"),
+    region_name=os.getenv("AWS_REGION", "eu-west-3"),
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "NO_CREDENTIALS_REQUIRED"),
+    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
+)
+
 cognito_client = boto3.client(
     "cognito-idp",
     endpoint_url=os.getenv("COGNITO_ENDPOINT"),
