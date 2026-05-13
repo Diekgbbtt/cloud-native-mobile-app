@@ -73,3 +73,6 @@ package-lock 2.json
 
 # LocalStack persistence volume
 localstack-data/
+
+# Test environment secrets — never commit
+terraform/environments/test/terraform.tfvars
