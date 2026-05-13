@@ -325,11 +325,13 @@ def _make_client(service_dir, app_attr="app"):
         from fastapi import Request
 
         async def _test_get_caller_id(request: Request) -> str:
+            params = request.query_params
+            if params.get("caller_id"):
+                return params.get("caller_id")
             try:
                 body = await request.json()
             except Exception:
                 body = {}
-            params = request.query_params
             return (
                 body.get("user_id")
                 or body.get("from_user_id")

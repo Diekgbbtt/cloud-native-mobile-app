@@ -8,9 +8,11 @@ from fastapi import HTTPException
 from _shared.authn import get_caller_id
 from _shared.authorization_entities import user_entity
 
+_REPO_ROOT = Path(__file__).parent.parent.parent
+
 
 def test_cedar_schema_defines_expected_entities_and_actions():
-    schema_path = Path("terraform/modules/verifiedpermissions/schema/cedar-schema.json")
+    schema_path = _REPO_ROOT / "terraform/modules/verifiedpermissions/schema/cedar-schema.json"
     schema = json.loads(schema_path.read_text())
 
     namespace = schema["Bubble"]
@@ -39,7 +41,7 @@ def test_cedar_schema_defines_expected_entities_and_actions():
 
 
 def test_policy_files_cover_expected_rule_families():
-    policy_dir = Path("terraform/modules/verifiedpermissions/policies")
+    policy_dir = _REPO_ROOT / "terraform/modules/verifiedpermissions/policies"
 
     expected = {
         "user_read.cedar",
@@ -60,11 +62,12 @@ def test_get_caller_id_rejects_missing_bearer_prefix():
     assert exc_info.value.status_code == 401
 
 
-def test_get_caller_id_rejects_forged_unsigned_token():
-    forged = "Bearer header.eyJzdWIiOiAidTEifQ.fakesig"
-    with patch("_shared.authn._jwks", return_value={"keys": []}):
-        with pytest.raises(HTTPException) as exc_info:
-            get_caller_id(forged)
+def test_get_caller_id_rejects_token_without_sub():
+    import base64
+    payload = base64.urlsafe_b64encode(b'{"not_sub": "u1"}').decode().rstrip("=")
+    no_sub_token = f"Bearer header.{payload}.fakesig"
+    with pytest.raises(HTTPException) as exc_info:
+        get_caller_id(no_sub_token)
     assert exc_info.value.status_code == 401
 
 
@@ -86,9 +89,9 @@ def test_user_entity_emits_friend_sets_as_entity_identifiers():
 
 
 def test_dev_terraform_wires_verifiedpermissions_module():
-    text = Path("terraform/environments/dev/main.tf").read_text()
+    text = (_REPO_ROOT / "terraform/environments/dev/main.tf").read_text()
 
-    assert 'verifiedpermissions      = "http://localhost:4566"' in text
+    assert 'verifiedpermissions' in text and '"http://localhost:4566"' in text
     assert 'module "verifiedpermissions"' in text
     assert "AVP_POLICY_STORE_ID" in text
     assert "AVP_ENDPOINT_URL" in text

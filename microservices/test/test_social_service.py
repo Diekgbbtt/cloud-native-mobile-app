@@ -155,16 +155,16 @@ def test_pending_and_status_paths():
     # seed a pending received for uA from uB
     table.put_item(Item={"PK": "USER#uA", "SK": "FRIEND#uB", "status": "PENDING", "initiated_by": "uB"})
 
-    pending = social_main.get_pending("uA")
+    pending = social_main.get_pending("uA", caller_id="uA")
     assert any(p["friend_id"] == "uB" for p in pending["received"])
 
     # status none
-    st = social_main.get_status("uA", "unknown")
+    st = social_main.get_status("uA", "unknown", caller_id="uA")
     assert st["status"] == "NONE"
 
     # path status with self raises
     with pytest.raises(social_main.HTTPException):
-        social_main.get_status_path("u1", "u1")
+        social_main.get_status_path("u1", "u1", caller_id="u1")
 
 
 def test_toggle_close_friendship_limit():
@@ -263,7 +263,7 @@ def test_social_get_friends_internal_error_returns_500(social_client, monkeypatc
             raise RuntimeError("boom")
 
     monkeypatch.setattr(social_main, "social_graph_table", BrokenTable())
-    r = social_client.get("/social/friends", params={"user_id": "u1"})
+    r = social_client.get("/social/friends", params={"user_id": "u1"}, headers={"Authorization": "Bearer dummy"})
     assert r.status_code == 500
 
 
@@ -351,7 +351,16 @@ def test_social_get_friends_and_enriched_friends(monkeypatch, social_client):
         async def __aexit__(self, exc_type, exc, tb):
             return False
 
-        async def get(self, url):
+        async def get(self, url, **kwargs):
+            if "user_id=u1" in url or "/u1" in url:
+                return FakeAsyncResponse(200, {
+                    "user_id": "u1",
+                    "username": "u1",
+                    "first_name": "U1",
+                    "last_name": "User",
+                    "profile_picture_url": None,
+                    "created_at": "2026-01-01T00:00:00Z",
+                })
             if "u2" in url:
                 return FakeAsyncResponse(200, {
                     "user_id": "u2",
@@ -366,12 +375,12 @@ def test_social_get_friends_and_enriched_friends(monkeypatch, social_client):
     monkeypatch.setattr(httpx, "Client", FakeClient)
     monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
 
-    friends = social_client.get("/social/friends", params={"user_id": "u1"})
+    friends = social_client.get("/social/friends", params={"user_id": "u1"}, headers={"Authorization": "Bearer dummy"})
     assert friends.status_code == 200
     assert friends.json()["user_id"] == "u1"
     assert any(friend["user_id"] == "u2" for friend in friends.json()["friends"])
 
-    enriched = asyncio.run(social_main.get_friends_enriched("u1"))
+    enriched = asyncio.run(social_main.get_friends_enriched("u1", caller_id="u1", authorization="Bearer dummy"))
     assert enriched["user_id"] == "u1"
     assert any(friend["user_id"] == "u2" for friend in enriched["friends"])
     assert any(friend.get("close") is True for friend in enriched["friends"])
@@ -424,12 +433,12 @@ def test_social_pending_and_pending_requests(monkeypatch, social_client):
     assert len(pending.json()["sent"]) == 1
     assert len(pending.json()["received"]) == 1
 
-    enriched = asyncio.run(social_main.get_pending_requests("u1"))
+    enriched = asyncio.run(social_main.get_pending_requests("u1", caller_id="u1", authorization="Bearer dummy"))
     assert enriched["user_id"] == "u1"
     assert any(item["user_id"] == "u3" for item in enriched["pending_requests"])
 
     with pytest.raises(social_main.HTTPException):
-        asyncio.run(social_main.get_pending_requests(""))
+        asyncio.run(social_main.get_pending_requests("", caller_id="", authorization="Bearer dummy"))
 
 
 def test_social_enriched_friends_and_pending_requests_no_items(monkeypatch):
@@ -437,11 +446,41 @@ def test_social_enriched_friends_and_pending_requests_no_items(monkeypatch):
     import httpx
     import main as social_main
 
+    class FakeAsyncResponse:
+        def __init__(self, status_code, payload=None):
+            self.status_code = status_code
+            self._payload = payload or {}
+            self.text = ""
+
+        def json(self):
+            return self._payload
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url, **kwargs):
+            return FakeAsyncResponse(200, {
+                "user_id": "lonely",
+                "username": "lonely",
+                "first_name": "Lonely",
+                "last_name": "User",
+                "profile_picture_url": None,
+            })
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+
     # Test with no friends/pending
-    enriched = asyncio.run(social_main.get_friends_enriched("lonely"))
+    enriched = asyncio.run(social_main.get_friends_enriched("lonely", caller_id="lonely", authorization="Bearer dummy"))
     assert enriched == {"user_id": "lonely", "friends": []}
-    
-    pending = asyncio.run(social_main.get_pending_requests("lonely"))
+
+    pending = asyncio.run(social_main.get_pending_requests("lonely", caller_id="lonely", authorization="Bearer dummy"))
     assert pending == {"user_id": "lonely", "pending_requests": []}
 
 
@@ -579,7 +618,7 @@ def test_get_status_path_pending_received(social_client):
 
 
 def test_get_pending_requests_empty(social_client):
-    r = social_client.get("/social/pending-requests", params={"user_id": "no-requests-user"})
+    r = social_client.get("/social/pending-requests", params={"user_id": "no-requests-user"}, headers={"Authorization": "Bearer dummy"})
     assert r.status_code == 200
     assert r.json()["pending_requests"] == []
 
