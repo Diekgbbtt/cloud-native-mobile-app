@@ -9,18 +9,18 @@ locals {
 # ── Start monitoring containers ──────────────────────────────────────────────
 resource "null_resource" "monitoring_stack" {
   triggers = {
-    prometheus_config    = filemd5("${local.config_dir}/prometheus.yml")
-    alerts_config        = filemd5("${local.config_dir}/alerts.yml")
-    blackbox_config      = filemd5("${local.config_dir}/blackbox.yml")
-    grafana_ds_config    = filemd5("${local.config_dir}/grafana/provisioning/datasources/prometheus.yml")
-    grafana_db_config    = filemd5("${local.config_dir}/grafana/provisioning/dashboards/dashboards.yml")
-    grafana_dashboard    = filemd5("${local.config_dir}/grafana/provisioning/dashboards/bubble_dashboard.json")
-    image_build_id       = var.image_build_id
+    prometheus_config = filemd5("${local.config_dir}/prometheus.yml")
+    alerts_config     = filemd5("${local.config_dir}/alerts.yml")
+    blackbox_config   = filemd5("${local.config_dir}/blackbox.yml")
+    grafana_ds_config = filemd5("${local.config_dir}/grafana/provisioning/datasources/prometheus.yml")
+    grafana_db_config = filemd5("${local.config_dir}/grafana/provisioning/dashboards/dashboards.yml")
+    grafana_dashboard = filemd5("${local.config_dir}/grafana/provisioning/dashboards/bubble_dashboard.json")
+    image_build_id    = var.image_build_id
   }
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
-    command = <<-EOT
+    command     = <<-EOT
       set -e
       # Prevent Git Bash from converting Unix container paths to Windows paths
       export MSYS_NO_PATHCONV=1
@@ -37,7 +37,7 @@ resource "null_resource" "monitoring_stack" {
         --name ${local.prometheus} \
         --network bubble-monitoring \
         --add-host host.docker.internal:host-gateway \
-        -p 127.0.0.1:${var.prometheus_port}:9090 \
+        -p ${var.bind_address}:${var.prometheus_port}:9090 \
         -v ${local.config_dir}:/etc/prometheus:ro \
         prom/prometheus:latest \
         --config.file=/etc/prometheus/prometheus.yml \
@@ -49,10 +49,10 @@ resource "null_resource" "monitoring_stack" {
         --name ${local.grafana} \
         --network bubble-monitoring \
         --add-host host.docker.internal:host-gateway \
-        -p 127.0.0.1:${var.grafana_port}:3000 \
+        -p ${var.bind_address}:${var.grafana_port}:3000 \
         -e GF_SECURITY_ADMIN_USER=admin \
         -e GF_SECURITY_ADMIN_PASSWORD=admin \
-        -e GF_AUTH_ANONYMOUS_ENABLED=true \
+        -e GF_AUTH_ANONYMOUS_ENABLED=${var.grafana_anonymous_access} \
         -v ${local.config_dir}/grafana/provisioning:/etc/grafana/provisioning:ro \
         grafana/grafana:latest
 
@@ -96,7 +96,7 @@ resource "null_resource" "monitoring_stack" {
   provisioner "local-exec" {
     when        = destroy
     interpreter = ["bash", "-c"]
-    command = <<-EOT
+    command     = <<-EOT
       docker stop bubble-prometheus bubble-grafana bubble-blackbox bubble-cadvisor 2>/dev/null || true
       docker rm   bubble-prometheus bubble-grafana bubble-blackbox bubble-cadvisor 2>/dev/null || true
     EOT

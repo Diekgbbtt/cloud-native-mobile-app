@@ -31,3 +31,15 @@ variable "cadvisor_port" {
   type        = number
   default     = 8080
 }
+
+variable "bind_address" {
+  description = "Host IP to bind Prometheus and Grafana ports. 127.0.0.1 = local only, 0.0.0.0 = all interfaces."
+  type        = string
+  default     = "127.0.0.1"
+}
+
+variable "grafana_anonymous_access" {
+  description = "Whether to enable Grafana anonymous read access. Set to false when publicly exposed."
+  type        = string
+  default     = "true"
+}
