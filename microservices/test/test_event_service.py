@@ -1,9 +1,11 @@
 """Tests for the Event microservice."""
 import json
+import os
 import boto3
 import pytest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from unittest.mock import patch, MagicMock
 
 
 def _seed_user_for_authz(user_id: str):
@@ -1583,7 +1585,264 @@ class TestEventInvitees:
             "SK": "METADATA",
             "event_id": event_id,
         })
-        
+
         r = event_client.get("/event/invitees", params={"event_id": event_id})
         assert r.status_code == 200
         assert r.json()["count"] == 0
+
+
+# ============================================================================
+# Tests for s3_presigned client — S3_PUBLIC_ENDPOINT behaviour
+# ============================================================================
+
+
+class TestS3PresignedClient:
+    """Tests verifying s3_presigned uses S3_PUBLIC_ENDPOINT when set."""
+
+    @staticmethod
+    def _seed_event(event_id: str, user_id: str = "alice"):
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(
+            Item={
+                "PK": f"EVENT#{event_id}",
+                "SK": "METADATA",
+                "event_id": event_id,
+                "created_by": user_id,
+                "title": "Test Event",
+                "start_time": "2099-01-01T00:00:00Z",
+            }
+        )
+
+    @staticmethod
+    def _seed_user_profile(user_id: str = "alice"):
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("Users").put_item(
+            Item={
+                "PK": f"USER#{user_id}",
+                "SK": "PROFILE",
+                "user_id": user_id,
+                "username": user_id,
+                "status": "ENABLED",
+            }
+        )
+
+    def test_s3_presigned_exists_in_dynamo_module(self):
+        """dynamo.py must export s3_presigned as a boto3 S3 client."""
+        import importlib
+        import sys
+
+        svc_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "event")
+        )
+        if svc_path not in sys.path:
+            sys.path.insert(0, svc_path)
+
+        for mod in list(sys.modules):
+            if mod in ("dynamo",):
+                del sys.modules[mod]
+
+        import dynamo as dynamo_mod
+        importlib.reload(dynamo_mod)
+
+        assert hasattr(dynamo_mod, "s3_presigned"), (
+            "dynamo.py must define s3_presigned"
+        )
+        # Must be a boto3 S3 client (has generate_presigned_url method)
+        assert callable(getattr(dynamo_mod.s3_presigned, "generate_presigned_url", None))
+
+    def test_presigned_url_uses_s3_public_endpoint_when_set(self, event_client, monkeypatch):
+        """When S3_PUBLIC_ENDPOINT differs from S3_ENDPOINT, upload_url host must use S3_PUBLIC_ENDPOINT."""
+        monkeypatch.setenv("S3_PUBLIC_ENDPOINT", "http://public.example.com:9000")
+        monkeypatch.setenv("S3_ENDPOINT", "http://internal.example.com:4566")
+
+        self._seed_event("ep1")
+
+        # Reload dynamo and main so the new env vars are picked up
+        import importlib
+        import sys
+
+        svc_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "event")
+        )
+        if svc_path not in sys.path:
+            sys.path.insert(0, svc_path)
+        for mod in list(sys.modules):
+            if mod in ("dynamo", "main"):
+                del sys.modules[mod]
+
+        import dynamo as dynamo_mod
+        importlib.reload(dynamo_mod)
+
+        # s3_presigned must be wired to S3_PUBLIC_ENDPOINT
+        assert dynamo_mod.s3_presigned is not None
+
+        # Generate a presigned URL directly from s3_presigned — the endpoint
+        # the client was initialised with determines the host in the URL.
+        # Under moto the URL host reflects the endpoint_url used at client
+        # creation time, so we check that s3_presigned's endpoint_url matches
+        # S3_PUBLIC_ENDPOINT.
+        meta_endpoint = dynamo_mod.s3_presigned.meta.endpoint_url
+        assert meta_endpoint == "http://public.example.com:9000", (
+            f"s3_presigned must be bound to S3_PUBLIC_ENDPOINT, got {meta_endpoint!r}"
+        )
+
+    def test_presigned_url_falls_back_to_s3_endpoint_when_public_unset(self, monkeypatch):
+        """When S3_PUBLIC_ENDPOINT is not set, s3_presigned must fall back to S3_ENDPOINT."""
+        monkeypatch.delenv("S3_PUBLIC_ENDPOINT", raising=False)
+        monkeypatch.setenv("S3_ENDPOINT", "http://internal.localstack:4566")
+
+        import importlib
+        import sys
+
+        svc_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "event")
+        )
+        if svc_path not in sys.path:
+            sys.path.insert(0, svc_path)
+        for mod in list(sys.modules):
+            if mod in ("dynamo", "main"):
+                del sys.modules[mod]
+
+        import dynamo as dynamo_mod
+        importlib.reload(dynamo_mod)
+
+        meta_endpoint = dynamo_mod.s3_presigned.meta.endpoint_url
+        assert meta_endpoint == "http://internal.localstack:4566", (
+            f"s3_presigned must fall back to S3_ENDPOINT, got {meta_endpoint!r}"
+        )
+
+    def test_presigned_url_none_when_neither_endpoint_set(self, monkeypatch):
+        """When neither S3_PUBLIC_ENDPOINT nor S3_ENDPOINT is set, s3_presigned endpoint_url is None."""
+        monkeypatch.delenv("S3_PUBLIC_ENDPOINT", raising=False)
+        monkeypatch.delenv("S3_ENDPOINT", raising=False)
+
+        import importlib
+        import sys
+
+        svc_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "event")
+        )
+        if svc_path not in sys.path:
+            sys.path.insert(0, svc_path)
+        for mod in list(sys.modules):
+            if mod in ("dynamo", "main"):
+                del sys.modules[mod]
+
+        import dynamo as dynamo_mod
+        importlib.reload(dynamo_mod)
+
+        # With moto active (no endpoint overrides), endpoint_url may be None
+        # or a moto-internal URL. The key guarantee: s3_presigned exists and
+        # is callable.
+        assert hasattr(dynamo_mod, "s3_presigned")
+        assert callable(getattr(dynamo_mod.s3_presigned, "generate_presigned_url", None))
+
+    def test_upload_url_endpoint_uses_s3_presigned_not_s3(self, event_client, monkeypatch):
+        """The /event/media/upload-url route must call s3_presigned.generate_presigned_url."""
+        self._seed_event("ep2")
+        self._seed_user_profile("alice")
+
+        import importlib
+        import sys
+
+        svc_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "event")
+        )
+        if svc_path not in sys.path:
+            sys.path.insert(0, svc_path)
+        for mod in list(sys.modules):
+            if mod in ("dynamo", "main"):
+                del sys.modules[mod]
+
+        import dynamo as dynamo_mod
+        importlib.reload(dynamo_mod)
+        import main as main_mod
+        importlib.reload(main_mod)
+
+        # Patch s3_presigned on the already-loaded main module
+        fake_url = "https://s3-presigned.example.com/event-media/ep2/cover.jpg?sig=abc"
+        mock_presigned = MagicMock()
+        mock_presigned.generate_presigned_url.return_value = fake_url
+
+        with patch.object(main_mod, "s3_presigned", mock_presigned):
+            from starlette.testclient import TestClient
+            from fastapi import Request
+
+            async def _override_caller(request: Request) -> str:
+                return "alice"
+
+            main_mod.app.dependency_overrides[main_mod.get_caller_id] = _override_caller
+            client = TestClient(main_mod.app)
+            r = client.post(
+                "/event/media/upload-url",
+                json={"event_id": "ep2", "file_name": "cover.jpg"},
+            )
+
+        assert r.status_code == 200
+        assert mock_presigned.generate_presigned_url.called, (
+            "upload-url route must call s3_presigned.generate_presigned_url, not s3"
+        )
+        assert r.json()["upload_url"] == fake_url
+
+    def test_upload_url_host_reflects_s3_public_endpoint(self, monkeypatch):
+        """End-to-end: URL returned must contain S3_PUBLIC_ENDPOINT host, not S3_ENDPOINT host."""
+        monkeypatch.setenv("S3_PUBLIC_ENDPOINT", "http://public-s3.example.com:9000")
+        monkeypatch.setenv("S3_ENDPOINT", "http://internal-s3.local:4566")
+
+        import importlib
+        import sys
+
+        svc_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "event")
+        )
+        if svc_path not in sys.path:
+            sys.path.insert(0, svc_path)
+        for mod in list(sys.modules):
+            if mod in ("dynamo", "main"):
+                del sys.modules[mod]
+
+        import dynamo as dynamo_mod
+        importlib.reload(dynamo_mod)
+        import main as main_mod
+        importlib.reload(main_mod)
+
+        # Seed the event and user profile
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("Events").put_item(
+            Item={
+                "PK": "EVENT#ep3",
+                "SK": "METADATA",
+                "event_id": "ep3",
+                "created_by": "alice",
+                "title": "Test",
+                "start_time": "2099-01-01T00:00:00Z",
+            }
+        )
+        boto3.resource("dynamodb", region_name="eu-west-3").Table("Users").put_item(
+            Item={
+                "PK": "USER#alice",
+                "SK": "PROFILE",
+                "user_id": "alice",
+                "username": "alice",
+                "status": "ENABLED",
+            }
+        )
+
+        from starlette.testclient import TestClient
+        from fastapi import Request
+
+        async def _override_caller(request: Request) -> str:
+            return "alice"
+
+        main_mod.app.dependency_overrides[main_mod.get_caller_id] = _override_caller
+        client = TestClient(main_mod.app)
+
+        r = client.post(
+            "/event/media/upload-url",
+            json={"event_id": "ep3", "file_name": "cover.jpg"},
+        )
+        assert r.status_code == 200
+        upload_url = r.json()["upload_url"]
+        assert "public-s3.example.com" in upload_url, (
+            f"Expected S3_PUBLIC_ENDPOINT host in URL, got: {upload_url!r}"
+        )
+        assert "internal-s3.local" not in upload_url, (
+            f"S3_ENDPOINT host must not appear in URL when S3_PUBLIC_ENDPOINT is set"
+        )

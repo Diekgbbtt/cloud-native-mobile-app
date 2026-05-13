@@ -21,6 +21,14 @@ s3 = boto3.client(
     aws_secret_access_key=_secret_key,
 )
 
+s3_presigned = boto3.client(
+    "s3",
+    endpoint_url=os.getenv("S3_PUBLIC_ENDPOINT") or os.getenv("S3_ENDPOINT") or None,
+    region_name=_region,
+    aws_access_key_id=_access_key,
+    aws_secret_access_key=_secret_key,
+)
+
 sqs_client = boto3.client(
     "sqs",
     endpoint_url=os.getenv("SQS_ENDPOINT") or None,
