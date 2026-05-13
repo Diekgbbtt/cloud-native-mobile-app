@@ -458,7 +458,7 @@ def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, calle
     # Provision GROUP chat after response is sent — do not block the caller
     background_tasks.add_task(_provision_event_group_chat, event_id, req.user_id, req.title)
 
-    # Push notifications only for SPONTANEOUS events; LONG_PLAN is sent without push notification.
+    # Push notifications for SPONTANEOUS events; LONG_PLAN appears only in the Feed.
     if req.event_type == 'SPONTANEOUS':
         try:
             if events_notification_queue_url:
@@ -469,6 +469,7 @@ def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, calle
                             "event_id": event_id,
                             "creator_user_id": req.user_id,
                             "event_type": req.event_type,
+                            "visibility": req.visibility,
                             "location_lat": float(req.location_lat),
                             "location_lon": float(req.location_lon),
                         }

@@ -71,6 +71,9 @@ function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventDat
                     })();
                 };
             }
+            if (type === 'FRIEND_REQUEST') {
+                return () => router.navigate('/notifications' as any);
+            }
             return undefined;
         },
         [authToken, onEventSelect, router, showToast],
@@ -123,6 +126,9 @@ function CustomPillTabBar({ state, descriptors, navigation }: MaterialTopTabBarP
             <View style={styles.headerRow}>
                 <Text style={styles.logoText}>bubble</Text>
                 <View style={styles.headerIcons}>
+                    <TouchableOpacity onPress={() => router.push('/notifications')} style={styles.iconButton}>
+                        <Ionicons name="notifications" size={20} color={COLORS.white} />
+                    </TouchableOpacity>
                     <TouchableOpacity onPress={() => router.push('/Chats')} style={styles.iconButton}>
                         <Ionicons name="chatbubbles" size={20} color={COLORS.white} />
                     </TouchableOpacity>
@@ -181,6 +187,7 @@ export default function TabLayout() {
     const [selectedEvent, setSelectedEvent] = useState<EventData | null>(null);
     const { user } = useAuth();
     const router = useRouter();
+    const { showToast } = useToast();
 
     const currentUserId: string = (user as any)?.user_id ?? (user as any)?.userId ?? (user as any)?.sub ?? '';
     const currentUsername: string = (user as any)?.username ?? (user as any)?.preferred_username ?? '';
@@ -218,6 +225,19 @@ export default function TabLayout() {
                                 method: 'POST',
                                 body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'ATTEND' }),
                             });
+                            setTimeout(async () => {
+                                try {
+                                    const chatRes = await fetch(`${getApiBaseUrl()}/chat/group/${eventId}`, {
+                                        headers: { Authorization: `Bearer ${authToken}` },
+                                    });
+                                    if (chatRes.ok) {
+                                        const { chat_id } = await chatRes.json();
+                                        showToast("You're in! Group chat is ready", 'success', 5000, () =>
+                                            router.push(`/chat/${chat_id}` as any)
+                                        );
+                                    }
+                                } catch {}
+                            }, 1500);
                         } catch {}
                     }}
                     onDecline={async (eventId) => {

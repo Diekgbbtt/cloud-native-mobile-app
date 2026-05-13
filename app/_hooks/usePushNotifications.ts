@@ -63,7 +63,10 @@ export function usePushNotifications(authToken: string | null) {
         // 2. Get Expo push token
         let token: string | null = null;
         try {
-          const tokenData = await Notifications.getExpoPushTokenAsync();
+          const projectId = Constants.expoConfig?.extra?.projectId || process.env.EXPO_PUBLIC_PROJECT_ID || 'bubble-mobile-app';
+          const tokenData = await Notifications.getExpoPushTokenAsync({
+            projectId,
+          });
           token = tokenData.data;
         } catch (err: any) {
           // Simulator or physical device without a valid project ID — swallow
