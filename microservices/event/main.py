@@ -1,5 +1,6 @@
 import sys
 import pathlib
+import re
 import uuid
 import os
 from datetime import datetime, timedelta, timezone
@@ -12,7 +13,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from fastapi import BackgroundTasks, FastAPI, APIRouter, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.metrics import LatencyMiddleware, metrics_response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import base64
 import httpx
 
@@ -94,8 +95,8 @@ class EventPlace(BaseModel):
 
 class PingCreateRequest(BaseModel):
     user_id: str
-    title: str                     # max 50 chars
-    description: str | None = None  # max 50 words
+    title: str = Field(..., max_length=100)
+    description: str | None = Field(None, max_length=500)
     place: EventPlace
     location_lat: float
     location_lon: float
@@ -110,8 +111,8 @@ class PingCreateRequest(BaseModel):
 class EventUpdateRequest(BaseModel):
     user_id: str
     event_id: str
-    title: str
-    description: str | None = None
+    title: str = Field(..., max_length=100)
+    description: str | None = Field(None, max_length=500)
     place: EventPlace
     location_lat: float
     location_lon: float
@@ -196,6 +197,11 @@ def _get_window_start() -> datetime:
     now = datetime.now(timezone.utc)
     today_830 = now.replace(hour=8, minute=30, second=0, microsecond=0)
     return today_830 if now >= today_830 else today_830 - timedelta(days=1)
+
+
+def _sanitize_filename(name: str) -> str:
+    """Strip directory traversal and restrict to safe characters."""
+    return re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(name))
 
 
 def _public_media_url(bucket_name: str, object_key: str) -> str:
@@ -1069,7 +1075,7 @@ def event_upload_url(req: EventMediaUploadUrlRequest, caller_id: str = Depends(g
     if event_item.get("created_by") != caller_id:
         raise HTTPException(status_code=403, detail="Only the event creator can upload media")
 
-    object_key = f"{req.event_id}/{req.file_name}"
+    object_key = f"{req.event_id}/{_sanitize_filename(req.file_name)}"
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",
         Params={
@@ -1099,9 +1105,16 @@ def event_upload_url(req: EventMediaUploadUrlRequest, caller_id: str = Depends(g
 # ---------------------------------------------------------
 
 app = FastAPI(title="Event Service")
+
+_allowed_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8081").split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

@@ -337,7 +337,7 @@ resource "aws_security_group" "microservices" {
     from_port   = 0
     to_port     = 65535
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = [local.microservice_network.vpc_cidr]
   }
 
   egress {

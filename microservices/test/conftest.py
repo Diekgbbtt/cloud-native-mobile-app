@@ -9,6 +9,7 @@ import os
 import sys
 import boto3
 import pytest
+from fastapi import Request
 from moto import mock_aws
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
@@ -90,7 +91,7 @@ def aws_mocks():
         # Simple PK/SK tables (no GSIs needed)
         for table_name in ("SocialGraph", "Chat", "Content", "DailyPosts"):
             _create_table(dynamodb, table_name)
-        # Chats table: partition key = chat_id
+        # Chats table: partition key = chat_id, EventIdIndex GSI for group chat join
         dynamodb.create_table(
             TableName="Chats",
             KeySchema=[
@@ -98,6 +99,14 @@ def aws_mocks():
             ],
             AttributeDefinitions=[
                 {"AttributeName": "chat_id", "AttributeType": "S"},
+                {"AttributeName": "event_id", "AttributeType": "S"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "EventIdIndex",
+                    "KeySchema": [{"AttributeName": "event_id", "KeyType": "HASH"}],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
             ],
             BillingMode="PAY_PER_REQUEST",
         )
@@ -252,12 +261,38 @@ def aws_mocks():
         yield
 
 
+async def _test_get_caller_id(request: Request) -> str:
+    """
+    Universal JWT bypass for tests.  Reads caller identity from:
+    1. ?caller_id= query param (explicit override for 403 tests)
+    2. ?user_id= query param (used by many endpoints)
+    3. Request body: user_id → sender_id → from_user_id (common field names)
+    4. "alice" fallback (alice is always a participant in chat test fixtures)
+    """
+    caller_override = request.query_params.get("caller_id")
+    if caller_override:
+        return caller_override
+    user_id = request.query_params.get("user_id")
+    if user_id:
+        return user_id
+    try:
+        body = await request.json()
+        return (
+            body.get("user_id")
+            or body.get("sender_id")
+            or body.get("from_user_id")
+            or "alice"
+        )
+    except Exception:
+        return "alice"
+
+
 def _make_client(service_dir, app_attr="app"):
     """
     Import a service's FastAPI app and return an httpx TestClient.
     Adds the service directory to sys.path temporarily.
+    Automatically overrides get_caller_id so tests run without real JWTs.
     """
-    from httpx import ASGITransport, AsyncClient
     from starlette.testclient import TestClient
 
     svc_path = os.path.join(os.path.dirname(__file__), "..", service_dir)
@@ -283,6 +318,11 @@ def _make_client(service_dir, app_attr="app"):
     importlib.reload(main_mod)
 
     app = getattr(main_mod, app_attr)
+
+    # Bypass JWT auth for any service that uses get_caller_id
+    if hasattr(main_mod, "get_caller_id"):
+        app.dependency_overrides[main_mod.get_caller_id] = _test_get_caller_id
+
     return TestClient(app)
 
 
@@ -303,22 +343,7 @@ def feed_client():
 
 @pytest.fixture()
 def event_client():
-    from fastapi import Request
-    client = _make_client("event")
-    # Override JWT auth for tests: extract user_id from request body so all
-    # existing tests work without needing real tokens.  In production the
-    # real dependency validates the JWT via API Gateway.
-    import sys
-    main_mod = sys.modules.get("main")
-    if main_mod and hasattr(main_mod, "get_caller_id"):
-        async def _test_get_caller_id(request: Request) -> str:
-            try:
-                body = await request.json()
-                return body.get("user_id") or "test-user"
-            except Exception:
-                return "test-user"
-        main_mod.app.dependency_overrides[main_mod.get_caller_id] = _test_get_caller_id
-    return client
+    return _make_client("event")
 
 
 @pytest.fixture()

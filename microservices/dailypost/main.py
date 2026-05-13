@@ -1,17 +1,25 @@
 import asyncio
 import logging
+import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
+
+def _sanitize_filename(name: str) -> str:
+    """Strip directory traversal and restrict to safe characters."""
+    return re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(name))
+
 import httpx
 from boto3.dynamodb.conditions import Attr, Key
-from fastapi import FastAPI, APIRouter, BackgroundTasks, HTTPException
+from fastapi import FastAPI, APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from _shared.auth import get_caller_id
 from _shared.metrics import LatencyMiddleware, metrics_response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from dynamo import (
     daily_posts_table,
     dailypost_media_bucket,
@@ -38,7 +46,7 @@ class DailyPostEvent(BaseModel):
 
 class CreatePostRequest(BaseModel):
     user_id: str
-    post: str
+    post: str = Field(..., max_length=500)
     events: list[DailyPostEvent] = []
     media_url: str | None = None
     media_type: str | None = None  # "image" or "video"
@@ -195,7 +203,7 @@ def _delete_user_posts_before_window(user_id: str, window_start: datetime) -> in
 # ---------------------------------------------------------
 
 @router.post("/create")
-async def create_post(req: CreatePostRequest):
+async def create_post(req: CreatePostRequest, caller_id: str = Depends(get_caller_id)):
     """
     Create a daily post with optional media and events.
     Single-table item: PK=USER#{user_id}, SK=POST#{post_id}
@@ -203,6 +211,9 @@ async def create_post(req: CreatePostRequest):
     Post remains visible for exactly 24 hours from creation (expires_at timestamp).
     DynamoDB TTL will automatically clean up expired posts.
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot create post on behalf of another user")
+
     post_id = str(uuid.uuid4())
     now_utc = datetime.now(timezone.utc)
     created_at = now_utc.isoformat()
@@ -356,13 +367,15 @@ _MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 @router.post("/media/upload-url")
-def media_upload_url(req: MediaUploadUrlRequest):
+def media_upload_url(req: MediaUploadUrlRequest, caller_id: str = Depends(get_caller_id)):
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot request upload URL for another user")
     if req.content_type not in _ALLOWED_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Only image/jpeg and image/png are supported")
     if req.file_size_bytes > _MAX_IMAGE_BYTES:
         raise HTTPException(status_code=400, detail="File size must not exceed 5 MB")
 
-    object_key = f"{req.user_id}/{req.file_name}"
+    object_key = f"{req.user_id}/{_sanitize_filename(req.file_name)}"
 
     upload_url = s3.generate_presigned_url(
         ClientMethod="put_object",
@@ -387,7 +400,7 @@ def media_upload_url(req: MediaUploadUrlRequest):
 
 
 @router.post("/share")
-async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
+async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks, caller_id: str = Depends(get_caller_id)):
     """
     Share a daily post with up to 10 friends.
     Writes delivery records into the same DailyPosts table:
@@ -395,6 +408,8 @@ async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks):
     Delivery is simulated: records are marked delivered after a 1-second delay
     (production would schedule for next morning at 8:30 AM).
     """
+    if req.sender_id != caller_id:
+        raise HTTPException(status_code=403, detail="Cannot share post on behalf of another user")
     if len(req.friend_ids) > 15:
         raise HTTPException(
             status_code=400,
@@ -574,9 +589,16 @@ async def cleanup_expired_posts():
 # ---------------------------------------------------------
 
 app = FastAPI(title="Daily Post Service")
+
+_allowed_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8081").split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

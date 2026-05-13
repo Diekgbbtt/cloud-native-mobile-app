@@ -105,6 +105,61 @@ describe('SubscriptionScreen — renders role title', () => {
   });
 });
 
+describe('SubscriptionScreen — step 1 navigation', () => {
+  it('navigates back to complete-profile when NOT NOW is pressed', () => {
+    const { getByText } = renderScreen();
+    fireEvent.press(getByText('NOT NOW — GO BACK'));
+    expect(mockRouterReplace).toHaveBeenCalledWith('/complete-profile');
+  });
+
+  it('uses INFLUENCER benefits when accountType is unknown', () => {
+    const { getByText } = renderScreen({ account_type: 'UNKNOWN', role: 'UNKNOWN' });
+    // INFLUENCER benefits should be shown as fallback
+    expect(getByText('Verified profile badge')).toBeTruthy();
+  });
+});
+
+describe('SubscriptionScreen — step 2 navigation', () => {
+  it('shows step 2 payment form after pressing CONTINUE TO PAYMENT', async () => {
+    const screen = renderScreen();
+    fireEvent.press(screen.getByText('CONTINUE TO PAYMENT'));
+
+    await waitFor(() => {
+      expect(screen.getByText('PAYMENT /')).toBeTruthy();
+    });
+  });
+
+  it('returns to step 1 when BACK TO PLAN is pressed in step 2', async () => {
+    const screen = renderScreen();
+    fireEvent.press(screen.getByText('CONTINUE TO PAYMENT'));
+
+    await waitFor(() => {
+      expect(screen.getByText('BACK TO PLAN')).toBeTruthy();
+    });
+
+    fireEvent.press(screen.getByText('BACK TO PLAN'));
+
+    await waitFor(() => {
+      expect(screen.getByText('CONTINUE TO PAYMENT')).toBeTruthy();
+    });
+  });
+
+  it('returns to step 1 when BACK TO PLAN OVERVIEW cancel link is pressed', async () => {
+    const screen = renderScreen();
+    fireEvent.press(screen.getByText('CONTINUE TO PAYMENT'));
+
+    await waitFor(() => {
+      expect(screen.getByText('BACK TO PLAN OVERVIEW')).toBeTruthy();
+    });
+
+    fireEvent.press(screen.getByText('BACK TO PLAN OVERVIEW'));
+
+    await waitFor(() => {
+      expect(screen.getByText('CONTINUE TO PAYMENT')).toBeTruthy();
+    });
+  });
+});
+
 describe('SubscriptionScreen — payment flow', () => {
   function fillPaymentForm(getByPlaceholderText: any) {
     fireEvent.changeText(getByPlaceholderText('JANE DOE'), 'Jane Doe');
@@ -204,6 +259,69 @@ describe('SubscriptionScreen — payment flow', () => {
 
     await waitFor(() => {
       expect(alertSpy).toHaveBeenCalledWith('Payment Failed', 'PAYMENT FAILED. PLEASE TRY AGAIN.');
+    }, { timeout: 6000 });
+  });
+
+  it('throws SESSION EXPIRED error when no auth token is available', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+
+    // Render with no token and no accessToken
+    const screen = renderScreen({}, { token: null, accessToken: null });
+    fireEvent.press(screen.getByText('CONTINUE TO PAYMENT'));
+
+    await waitFor(() => {
+      expect(screen.getByText('PAY $10.00')).toBeTruthy();
+    });
+
+    fillPaymentForm(screen.getByPlaceholderText);
+    fireEvent.press(screen.getByText('PAY $10.00'));
+
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Payment Failed',
+        'SESSION EXPIRED. PLEASE GO BACK AND TRY AGAIN.',
+      );
+    }, { timeout: 6000 });
+  });
+
+  it('throws USER ID MISSING error when user_id is absent', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+
+    const screen = renderScreen({}, { user_id: null });
+    fireEvent.press(screen.getByText('CONTINUE TO PAYMENT'));
+
+    await waitFor(() => {
+      expect(screen.getByText('PAY $10.00')).toBeTruthy();
+    });
+
+    fillPaymentForm(screen.getByPlaceholderText);
+    fireEvent.press(screen.getByText('PAY $10.00'));
+
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Payment Failed',
+        'USER ID MISSING. PLEASE GO BACK AND TRY AGAIN.',
+      );
+    }, { timeout: 6000 });
+  });
+
+  it('sends is_public=false when visibility is private', async () => {
+    (authenticatedFetch as jest.Mock).mockResolvedValue({});
+
+    const screen = renderScreen({ visibility: 'private' });
+    fireEvent.press(screen.getByText('CONTINUE TO PAYMENT'));
+
+    await waitFor(() => {
+      expect(screen.getByText('PAY $10.00')).toBeTruthy();
+    });
+
+    fillPaymentForm(screen.getByPlaceholderText);
+    fireEvent.press(screen.getByText('PAY $10.00'));
+
+    await waitFor(() => {
+      const callArgs = (authenticatedFetch as jest.Mock).mock.calls[0];
+      const body = JSON.parse(callArgs[2].body);
+      expect(body.is_public).toBe(false);
     }, { timeout: 6000 });
   });
 });

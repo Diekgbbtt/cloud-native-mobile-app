@@ -202,8 +202,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             });
 
             const rawText = await response.text();
-            if (!rawText || rawText.trim() === '') {
-                throw new Error(`Backend returned empty response (Status: ${response.status}).`);
+
+            if (!rawText || rawText.trim() === "") {
+                throw new Error(`Backend returned a completely empty 0-byte response (Status: ${response.status}). The Lambda may not be returning a body.`);
             }
 
             let data;

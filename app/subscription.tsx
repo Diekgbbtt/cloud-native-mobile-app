@@ -94,7 +94,6 @@ export default function SubscriptionScreen() {
         const t = user?.token ?? user?.accessToken ?? null;
         if (t) {
             tokenRef.current = t;
-            console.log('[SUBSCRIPTION] Token cached in ref.');
         }
     }, [user?.token, user?.accessToken]);
 
@@ -120,8 +119,6 @@ export default function SubscriptionScreen() {
                 throw new Error('USER ID MISSING. PLEASE GO BACK AND TRY AGAIN.');
             }
 
-            console.log('[SUBSCRIPTION] Token source:', user?.token ? 'context' : 'ref');
-
             // Simulate banking gateway latency.
             await new Promise((resolve) => setTimeout(resolve, 1500));
 
@@ -132,8 +129,6 @@ export default function SubscriptionScreen() {
                 is_public: isPublic,
             };
 
-            console.log('[SUBSCRIPTION] POST /user/subscription/mock-pay', paymentPayload);
-
             await authenticatedFetch(
                 '/user/subscription/mock-pay',
                 authToken,
@@ -143,7 +138,6 @@ export default function SubscriptionScreen() {
                 }
             );
 
-            console.log('[SUBSCRIPTION] Mock payment succeeded — account upgraded.');
             updateUser({
                 is_new_user: false,
                 account_type: accountType,
