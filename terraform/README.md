@@ -332,7 +332,35 @@ docker exec -it localstack-main bash /seed/seed.sh
 ``` 
 ## Testing
 
-To run the test suite you can execute individual tests directly in the specific module folders.
-Currently there are integration scripts like `test_dynamodb.sh` available in `modules/dynamodb`.
+### 6.6 Test Environment Config Tests (no LocalStack required)
 
-Make sure that `LocalStack` container is running (`docker ps | grep localstack-main`) and `terraform apply` has been run on dev environment before starting the tests.
+The `terraform/environments/test/` environment ships with a static configuration
+test suite that runs without LocalStack, terraform plan, or AWS credentials.
+The tests parse the `.tf` source files directly and assert structural contracts.
+
+```bash
+cd terraform/environments/test/tests
+pytest -v
+```
+
+**Prerequisites**: Python 3.12+ and pytest (`pip install pytest`). No LocalStack, no
+`terraform init`, no AWS credentials required.
+
+| Test file | Run blocks | Key contracts |
+|---|---|---|
+| `test_server_ip_patches.py` | 8 | All nine server-IP patches: `server_public_ip` variable is required + undefaulted; `media_public_base_url` uses `var.server_public_ip`; S3_PUBLIC_ENDPOINT uses `var.server_public_ip` for user/event/chat/dailypost; SQS URL rewritten localhost→host.docker.internal; websocket_url output uses `var.server_public_ip:4510`; monitoring binds 0.0.0.0 with Grafana auth; seed triggers use `run_once = "true"` not timestamp(); frontend env sync propagates server_public_ip |
+| `test_output_wiring.py` | 7 | All 18 expected outputs declared; Cognito/API Gateway/media/websocket/monitoring outputs delegate to correct modules; URL pattern outputs embed both base URL and bucket references; cross-module wiring (notification_lambdas, google_auth_lambda, apigateway ← cognito) |
+| `test_microservice_env_vars.py` | 7 | DYNAMODB_ENDPOINT uses host.docker.internal for all 7 services; S3 endpoint split (internal vs public) for S3-enabled services; DynamoDB table name env vars match exact table names; bucket names come from module.media_storage outputs; AVP env vars consistent across enabled services; service-to-service URLs use host.docker.internal + local.microservices port reference; AWS credential placeholders and region consistent |
+
+**What these tests guard against**: accidentally reverting any of the nine patches
+that distinguish the test environment from dev (e.g. swapping `var.server_public_ip`
+back to `localhost` in media URLs, re-enabling `timestamp()` seeding triggers, or
+missing an output declaration after refactoring).
+
+To run the legacy integration test suite (requires LocalStack running):
+
+```bash
+bash terraform/environments/dev/tests/run_tests.sh
+```
+
+Make sure that `LocalStack` container is running (`docker ps | grep localstack-main`) and `terraform apply` has been run on dev environment before starting the integration tests.
