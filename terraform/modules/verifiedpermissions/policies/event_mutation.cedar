@@ -14,6 +14,16 @@ when {
   !(principal.account_type in ["BUSINESS", "INFLUENCER"])
 };
 
+forbid (
+  principal,
+  action == Bubble::Action::"EventCreate",
+  resource == Bubble::EventsContainer::"events"
+)
+when {
+  principal.account_type == "NORMAL" &&
+  !context.has_posted_today
+};
+
 permit (
   principal,
   action in [

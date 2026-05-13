@@ -9,7 +9,7 @@ import * as Location from 'expo-location';
 import { useAuth } from '@/app/context/AuthContext';
 import { useLocation } from '@/app/context/LocationContext';
 import { BubbleColors, DesignSystem } from '@/constants/theme';
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { addParticipatingEvent, getParticipatingEvents, removeParticipatingEvent } from '@/utils/participatingEventsStore';
 import { clearCachedFeed, getCachedFeed, setCachedFeed } from '@/utils/feedCache';
@@ -26,7 +26,6 @@ const COLORS = {
     borderColor: BubbleColors.border,
 };
 
-const API_BASE_URL = getApiBaseUrl();
 const DEFAULT_EVENT_IMAGE = 'https://images.unsplash.com/photo-1511578314322-379afb476865?w=800&auto=format&fit=crop';
 
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -147,15 +146,10 @@ export default function Discover() {
     // Fetch account type + discovery radius once
     useEffect(() => {
         if (!user?.user_id || !user?.token) return;
-        fetch(`${API_BASE_URL}/user/profile?user_id=${user.user_id}`, {
-            headers: { Authorization: `Bearer ${user.token}` },
-        })
-            .then((r) => (r.ok ? r.json() : null))
+        authenticatedFetch(`/user/profile?user_id=${user.user_id}`, user.token)
             .then((data) => {
-                if (data) {
-                    setAccountType(data.account_type ?? 'NORMAL');
-                    setDiscoveryRadius(Number(data.event_discovery_radius_km) || 20);
-                }
+                setAccountType(data.account_type ?? 'NORMAL');
+                setDiscoveryRadius(Number(data.event_discovery_radius_km) || 20);
             })
             .catch(() => {});
     }, [user?.user_id]);
@@ -174,12 +168,10 @@ export default function Discover() {
                     if (cached) return normalizeDiscoverFeedItems(cached, participatingEventIds) as DiscoverEvent[];
                 }
 
-                const res = await fetch(
-                    `${API_BASE_URL}/feed/${type}?user_id=${encodeURIComponent(user.user_id)}&lat=${lat}&lon=${lon}&offset=${offset}&limit=${limit}`,
-                    { headers: { Authorization: `Bearer ${user.token}` } }
+                const data = await authenticatedFetch(
+                    `/feed/${type}?user_id=${encodeURIComponent(user.user_id)}&lat=${lat}&lon=${lon}&offset=${offset}&limit=${limit}`,
+                    user.token,
                 );
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                const data = await res.json();
                 const items = normalizeDiscoverFeedItems(data, participatingEventIds) as DiscoverEvent[];
                 if (offset === 0 && !isSearch) {
                     await setCachedFeed(type, lat, lon, items);
@@ -267,9 +259,8 @@ export default function Discover() {
             viewer_rsvp: 'ATTEND',
         });
         try {
-            await fetch(`${API_BASE_URL}/event/rsvp`, {
+            await authenticatedFetch('/event/rsvp', user.token, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
                 body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'ATTEND' }),
             });
         } catch {}
@@ -284,9 +275,8 @@ export default function Discover() {
         setSearchGlobalEvents((prev) => prev.filter((e) => e.event_id !== eventId));
         removeParticipatingEvent(currentUserId, eventId);
         try {
-            await fetch(`${API_BASE_URL}/event/rsvp`, {
+            await authenticatedFetch('/event/rsvp', user.token, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
                 body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'DECLINE' }),
             });
         } catch {}
@@ -304,12 +294,10 @@ export default function Discover() {
             // Only fetch /feed/around at the searched location.
             // /feed/beyond returns events OUTSIDE the area — merging it would show
             // everything globally, not just the searched place.
-            const res = await fetch(
-                `${API_BASE_URL}/feed/around?user_id=${encodeURIComponent(user.user_id)}&lat=${place.lat}&lon=${place.lon}&offset=0&limit=${limit}`,
-                { headers: { Authorization: `Bearer ${user.token}` } },
+            const data = await authenticatedFetch(
+                `/feed/around?user_id=${encodeURIComponent(user.user_id)}&lat=${place.lat}&lon=${place.lon}&offset=0&limit=${limit}`,
+                user.token,
             );
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
             let areaEvents = normalizeDiscoverFeedItems(data, participatingEventIds) as DiscoverEvent[];
 
             // Recalculate distances from the USER's actual position, not the searched location.
@@ -381,12 +369,10 @@ export default function Discover() {
                 const participatingEventIds = currentUserId
                     ? getParticipatingEvents(currentUserId).map((e) => e.event_id)
                     : [];
-                const res = await fetch(
-                    `${API_BASE_URL}/feed/around?user_id=${encodeURIComponent(user.user_id)}&lat=${searchPlace.lat}&lon=${searchPlace.lon}&offset=0&limit=${limit}`,
-                    { headers: { Authorization: `Bearer ${user.token}` } },
+                const data = await authenticatedFetch(
+                    `/feed/around?user_id=${encodeURIComponent(user.user_id)}&lat=${searchPlace.lat}&lon=${searchPlace.lon}&offset=0&limit=${limit}`,
+                    user.token,
                 );
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                const data = await res.json();
                 let areaEvents = normalizeDiscoverFeedItems(data, participatingEventIds) as DiscoverEvent[];
                 if (coords) {
                     const userLat = coords.lat;
@@ -455,13 +441,12 @@ export default function Discover() {
                 ? (isLocal ? searchLocalOffset : searchGlobalOffset)
                 : (isLocal ? localOffset : globalOffset);
 
-            const res = await fetch(
-                `${API_BASE_URL}/feed/${type}?user_id=${encodeURIComponent(user.user_id)}&lat=${fetchLat}&lon=${fetchLon}&offset=${offset}&limit=${limit}`,
-                { headers: { Authorization: `Bearer ${user.token}` } }
+            const data = await authenticatedFetch(
+                `/feed/${type}?user_id=${encodeURIComponent(user.user_id)}&lat=${fetchLat}&lon=${fetchLon}&offset=${offset}&limit=${limit}`,
+                user.token,
             );
 
-            if (res.ok) {
-                const data = await res.json();
+            {
                 const participatingEventIds = currentUserId
                     ? getParticipatingEvents(currentUserId).map((event) => event.event_id)
                     : [];
@@ -653,7 +638,7 @@ export default function Discover() {
                 onClose={() => setSelectedEvent(null)}
                 onAttend={handleAttend}
                 onDecline={handleDecline}
-                onParticipantPress={() => setSelectedEvent(null)}
+                onParticipantPress={(uid) => { setSelectedEvent(null); router.push(`/user/${uid}`); }}
             />
         </View>
     );

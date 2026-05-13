@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 
 export type AutocompleteResult = {
     place_id: string;
@@ -16,10 +16,8 @@ export async function patchUserLocation(
     lat: number,
     lon: number,
 ): Promise<void> {
-    const url = `${getApiBaseUrl()}/user/location?user_id=${encodeURIComponent(user_id)}`;
-    await fetch(url, {
+    await authenticatedFetch(`/user/location?user_id=${encodeURIComponent(user_id)}`, token, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ lat, lon, captured_at: new Date().toISOString() }),
     });
 }
@@ -35,10 +33,5 @@ export async function autocompletePlaces(
         params.set('lat', String(bias.lat));
         params.set('lon', String(bias.lon));
     }
-    const r = await fetch(
-        `${getApiBaseUrl()}/location/autocomplete?${params.toString()}`,
-        { headers: { Authorization: `Bearer ${token}` }, signal },
-    );
-    if (!r.ok) throw new Error(`autocomplete ${r.status}`);
-    return r.json();
+    return authenticatedFetch(`/location/autocomplete?${params.toString()}`, token, { signal });
 }

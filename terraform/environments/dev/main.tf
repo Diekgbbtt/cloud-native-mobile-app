@@ -100,8 +100,7 @@ locals {
       port         = 3008
     }
   }
-  repo_root        = var.repo_root != "" ? var.repo_root : "${path.root}/../../.."
-  cognito_jwks_url = "http://host.docker.internal:4566/${module.cognito.cognito_user_pool_id}/.well-known/jwks.json"
+  repo_root = var.repo_root != "" ? var.repo_root : "${path.root}/../../.."
 
 }
 
@@ -127,59 +126,8 @@ resource "null_resource" "build_microservice_images" {
   depends_on = [null_resource.serialization_barrier]
 
   triggers = {
-    # Re-run when source files change.
-    user_hash = sha1(join("", [
-      filemd5("${path.root}/../../../microservices/user/main.py"),
-      filemd5("${path.root}/../../../microservices/user/dynamo.py"),
-      filemd5("${path.root}/../../../microservices/user/Dockerfile"),
-      filemd5("${path.root}/../../../microservices/user/requirements.txt")
-    ]))
-    feed_hash = sha1(join("", [
-      filemd5("${path.root}/../../../microservices/feed/main.py"),
-      filemd5("${path.root}/../../../microservices/feed/dynamo.py"),
-      filemd5("${path.root}/../../../microservices/feed/Dockerfile"),
-      filemd5("${path.root}/../../../microservices/feed/requirements.txt")
-    ]))
-    newsletter_hash = sha1(join("", [
-      filemd5("${path.root}/../../../microservices/newsletter/main.py"),
-      filemd5("${path.root}/../../../microservices/newsletter/dynamo.py"),
-      filemd5("${path.root}/../../../microservices/newsletter/Dockerfile"),
-      filemd5("${path.root}/../../../microservices/newsletter/requirements.txt")
-    ]))
-    event_hash = sha1(join("", [
-      filemd5("${path.root}/../../../microservices/event/main.py"),
-      filemd5("${path.root}/../../../microservices/event/dynamo.py"),
-      filemd5("${path.root}/../../../microservices/event/Dockerfile"),
-      filemd5("${path.root}/../../../microservices/event/requirements.txt")
-    ]))
-    chat_hash = sha1(join("", [
-      filemd5("${path.root}/../../../microservices/chat/main.py"),
-      filemd5("${path.root}/../../../microservices/chat/dynamo.py"),
-      filemd5("${path.root}/../../../microservices/chat/Dockerfile"),
-      filemd5("${path.root}/../../../microservices/chat/requirements.txt")
-    ]))
-    dailypost_hash = sha1(join("", [
-      filemd5("${path.root}/../../../microservices/dailypost/main.py"),
-      filemd5("${path.root}/../../../microservices/dailypost/dynamo.py"),
-      filemd5("${path.root}/../../../microservices/dailypost/Dockerfile"),
-      filemd5("${path.root}/../../../microservices/dailypost/requirements.txt")
-    ]))
-    social_hash = sha1(join("", [
-      filemd5("${path.root}/../../../microservices/social/main.py"),
-      filemd5("${path.root}/../../../microservices/social/dynamo.py"),
-      filemd5("${path.root}/../../../microservices/social/Dockerfile"),
-      filemd5("${path.root}/../../../microservices/social/requirements.txt")
-    ]))
-    location_hash = sha1(join("", [
-      filemd5("${path.root}/../../../microservices/location/main.py"),
-      filemd5("${path.root}/../../../microservices/location/geoapify_client.py"),
-      filemd5("${path.root}/../../../microservices/location/Dockerfile"),
-      filemd5("${path.root}/../../../microservices/location/requirements.txt")
-    ]))
-    # Re-run when shared code changes (affects all images)
-    shared_hash = filemd5("${path.root}/../../../microservices/_shared/metrics.py")
-    # Re-run when any image is absent from the host Docker daemon (e.g. after docker system prune).
     image_presence = data.external.microservice_image_presence.result.fingerprint
+    source_hash    = sha1(join("", [for f in sort(fileset("${local.repo_root}/microservices", "**/*.py")) : filesha1("${local.repo_root}/microservices/${f}")]))
   }
 
   provisioner "local-exec" {
@@ -383,7 +331,6 @@ module "microservice_user" {
     MEDIA_PUBLIC_BASE_URL    = module.media_storage.media_public_base_url
     COGNITO_USER_POOL_ID     = module.cognito.cognito_user_pool_id
     COGNITO_ENDPOINT         = "http://host.docker.internal:4566"
-    COGNITO_JWKS_URL         = local.cognito_jwks_url
     AVP_ENABLED              = "true"
     AVP_POLICY_STORE_ID      = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL         = "http://host.docker.internal:4566"
@@ -418,7 +365,6 @@ module "microservice_feed" {
     DAILY_POSTS_TABLE     = "DailyPosts"
     DAILYPOST_SERVICE_URL = "http://host.docker.internal:${local.microservices.dailypost.port}"
     AVP_ENABLED           = "false"
-    COGNITO_JWKS_URL      = local.cognito_jwks_url
   }
 }
 
@@ -467,6 +413,7 @@ module "microservice_event" {
     USERS_TABLE                   = "Users"
     SOCIAL_GRAPH_TABLE            = "SocialGraph"
     EVENTS_TABLE                  = "Events"
+    DAILY_POSTS_TABLE             = "DailyPosts"
     EVENT_MEDIA_BUCKET            = module.media_storage.event_media_bucket
     MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
     EVENTS_NOTIFICATION_QUEUE_URL = module.notification_lambdas.events_notification_queue_url
@@ -475,7 +422,6 @@ module "microservice_event" {
     AVP_ENABLED                   = "true"
     AVP_POLICY_STORE_ID           = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL              = "http://host.docker.internal:4566"
-    COGNITO_JWKS_URL              = local.cognito_jwks_url
   }
 }
 
@@ -531,7 +477,6 @@ module "microservice_dailypost" {
     AVP_ENABLED            = "true"
     AVP_POLICY_STORE_ID    = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL       = "http://host.docker.internal:4566"
-    COGNITO_JWKS_URL       = local.cognito_jwks_url
   }
 }
 
@@ -557,7 +502,6 @@ module "microservice_social" {
     AVP_ENABLED           = "true"
     AVP_POLICY_STORE_ID   = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL      = "http://host.docker.internal:4566"
-    COGNITO_JWKS_URL      = local.cognito_jwks_url
   }
 }
 

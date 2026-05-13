@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 import httpx
 from boto3.dynamodb.conditions import Attr, Key
-from fastapi import FastAPI, APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import FastAPI, APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.authn import get_caller_id
 from _shared.authorization import authorize
@@ -114,14 +114,11 @@ def _jwt_for_sub(sub: str) -> str:
     return f"Bearer header.{payload}.sig"
 
 
-def _load_principal_user(user_id: str) -> dict:
+def _load_principal_user(user_id: str, authorization: str) -> dict:
     friends = []
     close_friends = []
     try:
-        async def _noop():
-            return None
-        _ = _noop
-        resp = httpx.get(f"{social_service_url}/social/friends", params={"user_id": user_id}, headers={"Authorization": _jwt_for_sub(user_id)}, timeout=5.0)
+        resp = httpx.get(f"{social_service_url}/social/friends", params={"user_id": user_id}, headers={"Authorization": authorization}, timeout=5.0)
         if resp.status_code == 200:
             for item in resp.json().get("friends", []):
                 friend_id = item.get("user_id")
@@ -135,7 +132,7 @@ def _load_principal_user(user_id: str) -> dict:
     visibility = "PRIVATE"
     account_type = "NORMAL"
     try:
-        resp = httpx.get(f"{user_service_url}/user/profile", params={"user_id": user_id}, headers={"Authorization": _jwt_for_sub(user_id)}, timeout=5.0)
+        resp = httpx.get(f"{user_service_url}/user/profile", params={"user_id": user_id}, headers={"Authorization": authorization}, timeout=5.0)
         if resp.status_code == 200:
             profile = resp.json()
             visibility = str(profile.get("visibility", "PRIVATE")).upper()
@@ -243,7 +240,7 @@ def _delete_user_posts_before_window(user_id: str, window_start: datetime) -> in
 # ---------------------------------------------------------
 
 @router.post("/create")
-async def create_post(req: CreatePostRequest, caller_id: str = Depends(get_caller_id)):
+async def create_post(req: CreatePostRequest, caller_id: str = Depends(get_caller_id), authorization: str = Header(..., alias="Authorization")):
     """
     Create a daily post with optional media and events.
     Single-table item: PK=USER#{user_id}, SK=POST#{post_id}
@@ -257,7 +254,7 @@ async def create_post(req: CreatePostRequest, caller_id: str = Depends(get_calle
         principal=entity_ref("User", caller_id),
         action="DailyPostCreate",
         resource=entity_ref("DailyPostsContainer", "daily-posts"),
-        entities=[user_entity(_load_principal_user(caller_id)), daily_posts_container_entity()],
+        entities=[user_entity(_load_principal_user(caller_id, authorization)), daily_posts_container_entity()],
     )
     post_id = str(uuid.uuid4())
     now_utc = datetime.now(timezone.utc)
@@ -291,11 +288,9 @@ def get_posts(user_id: str, caller_id: str = Depends(get_caller_id)):
     Fetch all active (non-expired) daily posts created by a user.
     Only returns posts that haven't passed their 24-hour expiration timestamp.
     """
-    if user_id != caller_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
     try:
         response = daily_posts_table.query(
-            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}") & Key("SK").begins_with("POST#")
+            KeyConditionExpression=Key("PK").eq(f"USER#{caller_id}") & Key("SK").begins_with("POST#")
         )
         posts = response.get("Items", [])
     except Exception:
@@ -307,7 +302,7 @@ def get_posts(user_id: str, caller_id: str = Depends(get_caller_id)):
 
 
 @router.get("/profile-post")
-async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str = Depends(get_caller_id)):
+async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str = Depends(get_caller_id), authorization: str = Header(..., alias="Authorization")):
     """
     Returns the target user's most recent active (non-expired) Daily Post.
     Post must not have passed its 24-hour expiration timestamp (expires_at > now).
@@ -341,7 +336,7 @@ async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str =
             principal=entity_ref("User", caller_id),
             action="DailyPostReadOwn",
             resource=entity_ref("DailyPost", active_posts[0]["post_id"]),
-            entities=[user_entity(_load_principal_user(caller_id)), daily_post_entity(active_posts[0])],
+            entities=[user_entity(_load_principal_user(caller_id, authorization)), daily_post_entity(active_posts[0])],
         )
         return {"post": active_posts[0]}
 
@@ -373,14 +368,17 @@ async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str =
     except Exception:
         pass
 
-    # If profile is private, enforce friendship check
+    # If profile is private, enforce friendship check.
+    # Use caller_id (JWT sub) as user_id so the social service identity check
+    # passes, and forward the Authorization header which social service now requires.
     if not target_is_public:
         are_friends = False
         try:
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
                     f"{social_service_url}/social/status",
-                    params={"user_id": viewer_id, "other_user_id": target_user_id},
+                    params={"user_id": caller_id, "other_user_id": target_user_id},
+                    headers={"Authorization": authorization},
                     timeout=5.0,
                 )
                 if resp.status_code == 200:
@@ -418,7 +416,7 @@ async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str =
         action="DailyPostReadUserPost",
         resource=entity_ref("DailyPost", target_post["post_id"]),
         entities=[
-            user_entity(_load_principal_user(caller_id)),
+            user_entity(_load_principal_user(caller_id, authorization)),
             daily_post_entity(target_post, owner_visibility="PUBLIC" if target_is_public else "PRIVATE"),
         ],
     )

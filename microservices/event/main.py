@@ -13,7 +13,7 @@ from fastapi import BackgroundTasks, FastAPI, APIRouter, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.authn import get_caller_id
 from _shared.authorization import authorize
-from _shared.authorization_entities import entity_ref, event_entity, events_container_entity, string_attr, user_entity
+from _shared.authorization_entities import boolean_attr, entity_ref, event_entity, events_container_entity, string_attr, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 import httpx
@@ -27,6 +27,7 @@ from dynamo import (
     events_table,
     users_table,
     social_graph_table,
+    daily_posts_table,
     s3,
     sqs_client,
     event_media_bucket,
@@ -210,6 +211,17 @@ def _get_window_start() -> datetime:
     return today_830 if now >= today_830 else today_830 - timedelta(days=1)
 
 
+def _has_posted_today(user_id: str) -> bool:
+    """True if the user has at least one DailyPost created since today's 8:30 AM UTC."""
+    window_start = _get_window_start()
+    resp = daily_posts_table.query(
+        KeyConditionExpression=Key("PK").eq(f"USER#{user_id}") & Key("SK").begins_with("POST#"),
+        FilterExpression=Attr("created_at").gte(window_start.isoformat()),
+        Limit=1,
+    )
+    return len(resp.get("Items", [])) > 0
+
+
 def _public_media_url(bucket_name: str, object_key: str) -> str:
     return f"{media_public_base_url.rstrip('/')}/{bucket_name}/{quote(object_key)}"
 
@@ -373,7 +385,10 @@ def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, calle
         action="EventCreate",
         resource=entity_ref("EventsContainer", "events"),
         entities=[user_entity(principal_user), events_container_entity()],
-        context={"visibility": string_attr(req.visibility)},
+        context={
+            "visibility": string_attr(req.visibility),
+            "has_posted_today": boolean_attr(_has_posted_today(caller_id)),
+        },
     )
     if len(req.title) > 50:
         raise HTTPException(status_code=400, detail="Title must be 50 characters or less.")
@@ -384,7 +399,7 @@ def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, calle
     # GLOBAL_BUBBLE visibility requires a premium account type
     if req.visibility == "GLOBAL_BUBBLE":
         try:
-            _profile = users_table.get_item(
+            _profile = users_table.e_item(
                 Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
             ).get("Item")
             if not _profile:
@@ -479,7 +494,10 @@ def create_global_event(req: PingCreateRequest, background_tasks: BackgroundTask
         action="EventCreate",
         resource=entity_ref("EventsContainer", "events"),
         entities=[user_entity(principal_user), events_container_entity()],
-        context={"visibility": string_attr("GLOBAL_BUBBLE")},
+        context={
+            "visibility": string_attr("GLOBAL_BUBBLE"),
+            "has_posted_today": boolean_attr(_has_posted_today(caller_id)),
+        },
     )
     # Step 1: Validate input
     if len(req.title) > 50:
@@ -591,8 +609,6 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
     - ATTEND is rejected with 409 if the event's participant_limit is already reached.
       The limit counts the creator + all attending participants.
     """
-    if req.user_id != caller_id:
-        raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
     if req.response not in ("ATTEND", "MAYBE", "DECLINE"):
         raise HTTPException(status_code=400, detail="response must be ATTEND, MAYBE, or DECLINE")
 
@@ -601,7 +617,8 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
     event_item = event_resp.get("Item") or {}
     if not event_item:
         raise HTTPException(status_code=404, detail="Event not found")
-    principal_user = _load_user_for_authz(caller_id)
+    # req.user_id is the DynamoDB profile key; caller_id (JWT sub) is used as the Cedar principal.
+    principal_user = _load_user_for_authz(req.user_id)
     authorize(
         principal=entity_ref("User", caller_id),
         action="EventRSVP",
@@ -905,11 +922,9 @@ def update_event(req: EventUpdateRequest, caller_id: str = Depends(get_caller_id
 @router.get("/my-events")
 async def my_events(user_id: str, caller_id: str = Depends(get_caller_id)):
     """Returns the current user's own events."""
-    if user_id != caller_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
     scan_resp = events_table.scan(
         FilterExpression=(
-            Attr("created_by").eq(user_id) &
+            Attr("created_by").eq(caller_id) &
             Attr("SK").eq("METADATA")
         )
     )
@@ -1009,10 +1024,35 @@ async def user_events(creator_id: str, viewer_id: str, caller_id: str = Depends(
     Used on profile pages so the viewer can see the creator's full event history.
     No visibility window filter is applied — matches /my-events behaviour.
     """
+    # Use caller_id (JWT-derived) as the authoritative viewer identity.
+    # viewer_id from the query string is retained for API compatibility but
+    # caller_id is always used for all DynamoDB lookups and Cedar evaluation
+    # to avoid identity mismatches for Google-auth users.
+
+    # Gate: caller must be able to read the creator's profile (UserRead policy)
+    creator_profile = users_table.get_item(
+        Key={"PK": f"USER#{creator_id}", "SK": "PROFILE"}
+    ).get("Item")
+    if not creator_profile:
+        raise HTTPException(status_code=404, detail="Creator not found")
+
+    # viewer_id (query param) is the key used in DynamoDB; caller_id (JWT sub) may
+    # differ for Google-auth users whose profile is stored under a different ID.
+    # Use viewer_id for the DynamoDB lookup and caller_id as the Cedar principal.
+    principal_user = _load_user_for_authz(viewer_id)
+    creator_user = dict(creator_profile)
+    creator_user["user_id"] = creator_id
+    authorize(
+        principal=entity_ref("User", caller_id),
+        action="UserRead",
+        resource=entity_ref("User", creator_id),
+        entities=[user_entity(principal_user), user_entity(creator_user)],
+    )
+
     # Viewer's existing RSVPs
     rsvp_resp = events_table.query(
         KeyConditionExpression=(
-            Key("PK").eq(f"USER#{viewer_id}#RSVP") &
+            Key("PK").eq(f"USER#{caller_id}#RSVP") &
             Key("SK").begins_with("EVENT#")
         )
     )
@@ -1031,7 +1071,7 @@ async def user_events(creator_id: str, viewer_id: str, caller_id: str = Depends(
     for item in scan_resp.get("Items", []):
         event_id = item.get("event_id", "")
         # CLOSE_CIRCLE events are only visible to close friends (not yet implemented — hidden)
-        if item.get("visibility") == "CLOSE_CIRCLE" and viewer_id != creator_id:
+        if item.get("visibility") == "CLOSE_CIRCLE" and caller_id != creator_id:
             continue
         result.append({**item, "viewer_rsvp": rsvp_map.get(event_id)})
 

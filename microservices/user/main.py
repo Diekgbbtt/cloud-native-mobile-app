@@ -487,8 +487,18 @@ def public_profile(user_id: str, caller_id: str = Depends(get_caller_id)):
         if not item:
             print(f"[USER_SVC] Profile not found for user_id: {user_id}")
             raise HTTPException(status_code=404, detail="User profile not found")
-        _authorize_user_read(caller_id, item)
         
+        try:
+            _authorize_user_read(caller_id, item)
+        except HTTPException as authz_exc:
+            if authz_exc.status_code == 403:
+                return {
+                    "user_id": user_id,
+                    "username": item.get("username", ""),
+                    "profile_picture_url": _normalize_media_url(item.get("profile_picture_url")),
+                    "visibility": "private",
+                }
+
         # Return only public-facing fields
         public_item = {
             "user_id": item.get("user_id") or user_id,

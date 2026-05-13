@@ -7,6 +7,7 @@ locals {
     dailypost_read     = file("${path.module}/policies/dailypost_read.cedar")
     dailypost_mutation = file("${path.module}/policies/dailypost_mutation.cedar")
     social             = file("${path.module}/policies/social.cedar")
+    disabled_users     = file("${path.module}/policies/disabled_users.cedar")
   }
 }
 

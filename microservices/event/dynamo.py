@@ -32,6 +32,7 @@ sqs_client = boto3.client(
 users_table = dynamodb.Table(os.getenv("USERS_TABLE", "Users"))
 social_graph_table = dynamodb.Table(os.getenv("SOCIAL_GRAPH_TABLE", "SocialGraph"))
 events_table = dynamodb.Table(os.getenv("EVENTS_TABLE", "Events"))
+daily_posts_table = dynamodb.Table(os.getenv("DAILY_POSTS_TABLE", "DailyPosts"))
 event_media_bucket = os.getenv("EVENT_MEDIA_BUCKET", "event-media")
 media_public_base_url = os.getenv("MEDIA_PUBLIC_BASE_URL", "http://localhost:4566")
 events_notification_queue_url = os.getenv("EVENTS_NOTIFICATION_QUEUE_URL", "")

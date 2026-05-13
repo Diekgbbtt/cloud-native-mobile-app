@@ -14,7 +14,7 @@ import {
 } from '@/app/_hooks/useNewsletterSnapshots';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { useAuth } from '@/app/context/AuthContext';
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 
 const { Navigator } = createMaterialTopTabNavigator();
 export const MaterialTopTabs = withLayoutContext(Navigator);
@@ -60,12 +60,10 @@ function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventDat
                 return () => {
                     void (async () => {
                         try {
-                            const res = await fetch(
-                                `${getApiBaseUrl()}/event/details?event_id=${encodeURIComponent(referenceId)}`,
-                                { headers: { Authorization: `Bearer ${authToken}` } },
+                            const event: EventData = await authenticatedFetch(
+                                `/event/details?event_id=${encodeURIComponent(referenceId)}`,
+                                authToken,
                             );
-                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                            const event: EventData = await res.json();
                             onEventSelect(event);
                         } catch {
                             showToast('Could not load event details', 'error');
@@ -216,9 +214,8 @@ export default function TabLayout() {
                         setSelectedEvent(null);
                         if (!authToken || !currentUserId) return;
                         try {
-                            await fetch(`${getApiBaseUrl()}/event/rsvp`, {
+                            await authenticatedFetch('/event/rsvp', authToken, {
                                 method: 'POST',
-                                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
                                 body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'ATTEND' }),
                             });
                         } catch {}
@@ -227,9 +224,8 @@ export default function TabLayout() {
                         setSelectedEvent(null);
                         if (!authToken || !currentUserId) return;
                         try {
-                            await fetch(`${getApiBaseUrl()}/event/rsvp`, {
+                            await authenticatedFetch('/event/rsvp', authToken, {
                                 method: 'POST',
-                                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
                                 body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'DECLINE' }),
                             });
                         } catch {}

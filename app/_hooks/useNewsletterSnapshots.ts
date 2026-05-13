@@ -1,5 +1,5 @@
 import AsyncStorage from '@/app/utils/safeAsyncStorage';
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 
 const NEWSLETTER_ID_KEY = '@bubble/newsletter_id';
 
@@ -96,59 +96,25 @@ export function clearNewsletterSnapshotCache() {
   newsletterCache.clear();
 }
 
-async function readNewsletterResponse(response: Response): Promise<MorningNewsletterPayload> {
-  const rawText = await response.text();
-  let parsedBody: any = {};
-
-  if (rawText) {
-    try {
-      parsedBody = JSON.parse(rawText);
-    } catch {
-      parsedBody = {};
-    }
-  }
-
-  if (!response.ok) {
-    throw new Error(parsedBody.error || `Failed to load newsletter (${response.status})`);
-  }
-
-  if (!parsedBody?.newsletter_id) {
-    const today = new Date().toISOString().split('T')[0];
-    const stub: MorningNewsletterPayload = {
-      newsletter_id: '',
-      user_id: parsedBody.user_id || '',
-      date: parsedBody.date || today,
-      generated_at_utc: parsedBody.generated_at_utc || new Date().toISOString(),
-      user_local_time: parsedBody.user_local_time || '',
-      friends_data: [],
-      metadata: {
-        total_friends_featured: 0,
-        total_posts: 0,
-        total_events: 0,
-        caching_ttl_days: 2,
-      },
-    };
-    return stub;
-  }
-
-  return cacheNewsletterSnapshot(parsedBody as MorningNewsletterPayload) as MorningNewsletterPayload;
-}
-
-function buildHeaders(authToken: string) {
-  return {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${authToken}`,
-  };
-}
-
 function requireNewsletterInputs(userId: string, authToken: string) {
-  if (!userId) {
-    throw new Error('user_id is required to load a newsletter');
-  }
+  if (!userId) throw new Error('user_id is required to load a newsletter');
+  if (!authToken) throw new Error('An auth token is required to load a newsletter');
+}
 
-  if (!authToken) {
-    throw new Error('An auth token is required to load a newsletter');
+function applyNewsletterStub(data: any, userId: string): MorningNewsletterPayload {
+  if (data?.newsletter_id) {
+    return cacheNewsletterSnapshot(data as MorningNewsletterPayload) as MorningNewsletterPayload;
   }
+  const today = new Date().toISOString().split('T')[0];
+  return {
+    newsletter_id: '',
+    user_id: data?.user_id || userId,
+    date: data?.date || today,
+    generated_at_utc: data?.generated_at_utc || new Date().toISOString(),
+    user_local_time: data?.user_local_time || '',
+    friends_data: [],
+    metadata: { total_friends_featured: 0, total_posts: 0, total_events: 0, caching_ttl_days: 2 },
+  };
 }
 
 export async function fetchLatestNewsletterSnapshot({
@@ -159,15 +125,11 @@ export async function fetchLatestNewsletterSnapshot({
   authToken: string;
 }) {
   requireNewsletterInputs(userId, authToken);
-
-  const response = await fetch(
-    `${getApiBaseUrl()}/newsletter/latest?user_id=${encodeURIComponent(userId)}`,
-    {
-      headers: buildHeaders(authToken),
-    },
+  const data = await authenticatedFetch(
+    `/newsletter/latest?user_id=${encodeURIComponent(userId)}`,
+    authToken,
   );
-
-  return readNewsletterResponse(response);
+  return applyNewsletterStub(data, userId);
 }
 
 export async function fetchNewsletterSnapshot({
@@ -194,14 +156,11 @@ export async function fetchNewsletterSnapshot({
     }
   }
 
-  const response = await fetch(
-    `${getApiBaseUrl()}/newsletter/fetch?user_id=${encodeURIComponent(userId)}&newsletter_id=${encodeURIComponent(newsletterId)}`,
-    {
-      headers: buildHeaders(authToken),
-    },
+  const data = await authenticatedFetch(
+    `/newsletter/fetch?user_id=${encodeURIComponent(userId)}&newsletter_id=${encodeURIComponent(newsletterId)}`,
+    authToken,
   );
-
-  return readNewsletterResponse(response);
+  return applyNewsletterStub(data, userId);
 }
 
 export async function loadNewsletterSnapshot({

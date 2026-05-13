@@ -15,7 +15,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/app/context/AuthContext';
 import EventDetailModal, { EventData as ModalEventData } from '@/components/EventDetailModal';
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 import { BubbleColors, DesignSystem } from '@/constants/theme';
 import {
   loadNewsletterSnapshot as loadPersistedNewsletter,
@@ -391,12 +391,10 @@ export default function Newsletter() {
   const handleEventPress = useCallback(async (eventId: string) => {
     if (!authToken) return;
     try {
-      const res = await fetch(
-        `${getApiBaseUrl()}/event/details?event_id=${encodeURIComponent(eventId)}`,
-        { headers: { Authorization: `Bearer ${authToken}` } },
+      const event: ModalEventData = await authenticatedFetch(
+        `/event/details?event_id=${encodeURIComponent(eventId)}`,
+        authToken,
       );
-      if (!res.ok) return;
-      const event: ModalEventData = await res.json();
       setSelectedEvent(event);
     } catch {}
   }, [authToken]);

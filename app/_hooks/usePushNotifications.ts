@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
-import { getApiBaseUrl } from '@/constants/apiUrl';
+import { authenticatedFetch } from '@/utils/apiClient';
 import { Notifications, isNotificationsAvailable } from '@/app/utils/safeNotifications';
 
 const isExpoGo = Constants.appOwnership === 'expo';
@@ -78,25 +78,15 @@ export function usePushNotifications(authToken: string | null) {
 
         // 3. Register token with backend
         const platform = Platform.OS === 'android' ? 'android' : 'ios';
-        const apiBase = getApiBaseUrl();
 
         try {
-          const response = await fetch(`${apiBase}/user/device-token`, {
+          await authenticatedFetch('/user/device-token', authToken, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${authToken}`,
-            },
             body: JSON.stringify({ expo_token: token, platform }),
           });
-
-          if (!response.ok) {
-            console.debug('[usePushNotifications] Device token registration failed:', response.status);
-          } else {
-            console.debug('[usePushNotifications] ✓ Device token registered with backend');
-          }
+          console.debug('[usePushNotifications] ✓ Device token registered with backend');
         } catch (err: any) {
-          console.debug('[usePushNotifications] Network error registering device token:', err.message);
+          console.debug('[usePushNotifications] Device token registration failed:', err.message);
         }
       } catch (err: any) {
         console.debug('[usePushNotifications] Unexpected error in registration:', err.message);

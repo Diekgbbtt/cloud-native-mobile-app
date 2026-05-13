@@ -184,6 +184,10 @@
               "visibility": {
                 "type": "String",
                 "required": false
+              },
+              "has_posted_today": {
+                "type": "Boolean",
+                "required": true
               }
             }
           }

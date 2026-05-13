@@ -74,9 +74,41 @@ seed_table () {
   done < $FILE
 }
 
+# Rewrite non-global event dates so they are always in the near future
+# relative to deployment time.  Global events (start_time contains "2099")
+# are left unchanged.  The original dates act as relative offsets from the
+# reference base date 2026-05-09.
+python3 - <<'PYEOF'
+import json, sys
+from datetime import datetime, timezone
+
+REF_DATE = datetime(2026, 5, 9, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+with open('/seed/data/events.json') as f:
+    events = [json.loads(line) for line in f if line.strip()]
+
+out = []
+for event in events:
+    start_s = event.get('start_time', {}).get('S', '')
+    created_s = event.get('created_at', {}).get('S', '')
+    if '2099' in start_s:
+        out.append(event)
+        continue
+    if start_s:
+        orig = datetime.fromisoformat(start_s.replace('Z', '+00:00'))
+        event['start_time']['S'] = (NOW + (orig - REF_DATE)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    if created_s:
+        orig = datetime.fromisoformat(created_s.replace('Z', '+00:00'))
+        event['created_at']['S'] = (NOW + (orig - REF_DATE)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    out.append(event)
+
+with open('/tmp/events_dynamic.json', 'w') as f:
+    f.write('\n'.join(json.dumps(e) for e in out))
+PYEOF
+
 seed_table Users /seed/data/users.json
-seed_table SocialGraph /seed/data/friendships.json
-seed_table Events /seed/data/events.json
+seed_table Events /tmp/events_dynamic.json
 seed_table Content /seed/data/dailyplans.json
 seed_table Chat /seed/data/chats.json
 seed_table DailyPosts /seed/data/dailyposts.json
