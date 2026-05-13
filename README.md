@@ -50,6 +50,35 @@ password : TestPass123A
 
 ```
 
+## Remote Test Environment
+
+To expose the full stack on a remote Linux server so external iOS/Android devices can connect:
+
+1. **Start LocalStack** (on the server — requires Docker Engine ≥ 20.10):
+   ```bash
+   export LOCALSTACK_AUTH_TOKEN=<token>
+   bash scripts/localstack-start-remote.sh
+   ```
+   This injects `--add-host host.docker.internal:host-gateway` into both the LocalStack container and all ECS task containers it spawns via `ECS_DOCKER_FLAGS`.
+
+2. **Apply the test environment** (on the server):
+   ```bash
+   cd terraform/environments/test
+   # Create terraform.tfvars (not committed):
+   echo 'server_public_ip = "<your-server-ip>"' > terraform.tfvars
+   terraform init && terraform apply
+   ```
+
+3. **Start Expo Metro** (on the server):
+   ```bash
+   npm run test-server          # ngrok tunnel — works on any NAT'd VM
+   npm run test-server:direct   # direct IP bind — only if public IP is on a local interface
+   ```
+
+**Key differences from dev:** `S3_PUBLIC_ENDPOINT` env var is set per microservice so presigned S3 URLs embed the server's public IP instead of `host.docker.internal`. Monitoring is exposed on `0.0.0.0` with Grafana anonymous access disabled.
+
+---
+
 ## Auth flow
 
 The app supports two sign-in methods: **Email/Password (Cognito)** and **Google Sign-In**.

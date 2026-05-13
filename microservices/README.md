@@ -89,6 +89,53 @@ pytest test_user_service.py::TestRegister::test_register_success -v
 | `test_newsletter_dispatcher.py` | Newsletter dispatcher Lambda (`terraform/modules/notification_lambdas/lambda/newsletter_dispatcher/handler.py`) |
 | `test_push_receipt_checker.py` | Push receipt checker Lambda (`terraform/modules/notification_lambdas/lambda/push_receipt_checker/handler.py`) |
 
+#### Chat service presigned upload-URL tests (`test_chat_service.py` — `TestPresignedClientEndpoint`)
+
+`TestPresignedClientEndpoint` tests the `POST /chat/upload-url` endpoint of the `chat` service (port 3005), specifically the `S3_PUBLIC_ENDPOINT` → presigned URL host contract.
+
+Run only these tests:
+
+```bash
+pytest test_chat_service.py::TestPresignedClientEndpoint -v
+```
+
+**Implementation note:** unlike the other services (which use `dynamo.py` for the presigned client), the chat service declares `s3_presigned_client` as a module-level variable directly in `main.py` (after `s3_client`).
+
+**Behaviour contracts established by the tests:**
+
+- `main.py` exposes a module-level `s3_presigned_client` boto3 S3 client initialised with `endpoint_url = os.getenv("S3_PUBLIC_ENDPOINT") or os.getenv("S3_ENDPOINT") or None`.
+- `POST /chat/upload-url` calls `s3_presigned_client.generate_presigned_url`, NOT `s3_client.generate_presigned_url` (regression guard).
+- When `S3_PUBLIC_ENDPOINT` is set and differs from `S3_ENDPOINT`, `s3_presigned_client` is constructed with `endpoint_url=S3_PUBLIC_ENDPOINT`, and the `upload_url` in the response contains the `S3_PUBLIC_ENDPOINT` host.
+- When `S3_PUBLIC_ENDPOINT` is absent or empty, `s3_presigned_client` falls back to `S3_ENDPOINT` (same endpoint as `s3_client`).
+- When neither `S3_PUBLIC_ENDPOINT` nor `S3_ENDPOINT` is set, `s3_presigned_client` is constructed with `endpoint_url=None` (standard AWS routing).
+
+---
+
+#### Dailypost service media upload-url tests (`test_dailypost_service.py`)
+
+`test_dailypost_service.py` tests the `POST /dailypost/media/upload-url` endpoint of the `dailypost` service (port 3006) via an in-process `TestClient`.
+
+Run only these tests:
+
+```bash
+pytest test_dailypost_service.py -v
+```
+
+**Behaviour contracts — `POST /dailypost/media/upload-url`:**
+
+- `dynamo.py` exports an `s3_presigned` boto3 S3 client initialised with `endpoint_url = os.getenv("S3_PUBLIC_ENDPOINT") or os.getenv("S3_ENDPOINT")`.
+- The `generate_presigned_url` call in `main.py` uses `s3_presigned`, not `s3`, so the returned URL reflects the public-facing host rather than an internal Docker hostname.
+- When `S3_PUBLIC_ENDPOINT` is set and differs from `S3_ENDPOINT`, the `upload_url` in the response contains the `S3_PUBLIC_ENDPOINT` host; the internal `S3_ENDPOINT` host must not appear in the URL.
+- When `S3_PUBLIC_ENDPOINT` is absent or empty (falsy), `s3_presigned` falls back to `S3_ENDPOINT` — the `or` short-circuit guarantees this without conditional branching.
+- `content_type` not in `["image/jpeg", "image/png"]` → HTTP 400.
+- `file_size_bytes` greater than 5 MB → HTTP 400.
+- Missing `file_name` → HTTP 422 (Pydantic required field).
+- Missing `user_id` → HTTP 400, 403, or 422 depending on which validation layer fires first.
+
+**S3 bucket note:** The test helper creates the `dailypost-media` bucket inside the `aws_mocks` moto context. The global `conftest.py` `aws_mocks` fixture does not create this bucket; each test in this file handles it locally via `_make_dailypost_client`.
+
+---
+
 `conftest.py` provides `autouse` fixtures that spin up moto mocks and create all DynamoDB tables and S3 buckets before each test. Each service fixture dynamically imports the FastAPI app into the test process by manipulating `sys.path` and force-reloading modules so moto patches take effect.
 
 `aws_mocks` now also creates the `Newsletters` table and standardizes the Events GSI name to `CreatedByTimeIndex` (`created_by` hash key, `start_time` range key) so the newsletter snapshot and event tests use the same schema the services expect.
@@ -202,6 +249,43 @@ pytest test_google_auth_lambda.py -v
 - On subsequent logins with an **ENABLED** profile, the handler returns `is_new_user=False`.
 - On subsequent logins, the profile is not duplicated; only Cognito password is rotated.
 - Success response shape: `AccessToken`, `IdToken`, `RefreshToken`, `ExpiresIn`, `TokenType`, `user_id`, `email`, `first_name`, `last_name`, `profile_picture_url`, `is_new_user`.
+
+---
+
+#### Event service S3 presigned endpoint selection (`test_event_service.py` — `TestS3PresignedClient`)
+
+`event/dynamo.py` now exports `s3_presigned`, a dedicated boto3 S3 client for generating presigned upload URLs. Its endpoint resolves as `os.getenv("S3_PUBLIC_ENDPOINT") or os.getenv("S3_ENDPOINT")`, so URLs returned by `POST /event/media/upload-url` always embed the host reachable by external clients. All other S3 operations still use the internal `S3_ENDPOINT` via the existing `s3` client.
+
+`POST /event/media/upload-url` now calls `s3_presigned.generate_presigned_url` (previously called `s3.generate_presigned_url`).
+
+**Behaviour contracts established by the tests:**
+- `dynamo.s3_presigned` is exported and has a callable `generate_presigned_url` method.
+- When `S3_PUBLIC_ENDPOINT` is set and differs from `S3_ENDPOINT`, `s3_presigned` is bound to `S3_PUBLIC_ENDPOINT`, and the `upload_url` contains that host.
+- When `S3_PUBLIC_ENDPOINT` is absent or empty, `s3_presigned` falls back to `S3_ENDPOINT`.
+- When neither variable is set, `s3_presigned` defaults to `None` endpoint (standard AWS).
+- `POST /event/media/upload-url` delegates URL generation to `s3_presigned`, not `s3`.
+
+---
+
+#### User service S3 presigned endpoint selection (`test_user_service.py` — `TestS3PresignedEndpointSelection`)
+
+`dynamo.py` now exports a second S3 client, `s3_presigned`, dedicated to generating presigned upload URLs. This client resolves its endpoint with `os.getenv("S3_PUBLIC_ENDPOINT") or os.getenv("S3_ENDPOINT")`, so presigned URLs always embed the host that external clients (browsers, mobile apps) can reach, while all other S3 operations still use the internal `S3_ENDPOINT`.
+
+`POST /user/media/profile-upload-url` uses `s3_presigned.generate_presigned_url` (previously used the `s3` client).
+
+**Environment variables:**
+
+| Variable | Required | Notes |
+|---|---|---|
+| `S3_PUBLIC_ENDPOINT` | no | Public-facing S3 host embedded in presigned URLs (e.g. `http://localhost:4566`). Falls back to `S3_ENDPOINT` when unset or empty. |
+| `S3_ENDPOINT` | yes | Internal S3 endpoint used for all non-presigned operations. |
+
+**Behaviour contracts established by the tests:**
+- When `S3_PUBLIC_ENDPOINT` differs from `S3_ENDPOINT`, the `upload_url` returned by `POST /user/media/profile-upload-url` contains the `S3_PUBLIC_ENDPOINT` host.
+- When `S3_PUBLIC_ENDPOINT` is absent or empty, the `upload_url` host falls back to `S3_ENDPOINT` (existing behaviour preserved).
+- `dynamo.s3_presigned` is a distinct boto3 client object from `dynamo.s3` when the two endpoints differ.
+
+---
 
 #### User service registration tests (`test_user_service.py` — `TestRegisterNewFields`)
 
