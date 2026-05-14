@@ -64,7 +64,11 @@ export default function LoginScreen() {
         setErrorMessage('');
         const result = await confirmAndSignIn(email, password, verificationCode.trim());
         if (!result?.success) {
-            setErrorMessage("INVALID CODE. CHECK YOUR EMAIL AND TRY AGAIN.");
+            if (result?.codeInvalid !== false) {
+                setErrorMessage("INVALID CODE. CHECK YOUR EMAIL AND TRY AGAIN.");
+            } else {
+                setErrorMessage("CODE ACCEPTED BUT LOGIN FAILED. PLEASE TRY AGAIN.");
+            }
         } else if (result.is_new_user) {
             router.replace('/complete-profile');
         } else {
