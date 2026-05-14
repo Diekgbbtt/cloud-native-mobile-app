@@ -39,8 +39,8 @@ jobs:
         run: |
           docker run -d \
             --network localstack-net \
-            -p 127.0.0.1:4566:4566 \
-            -p 127.0.0.1:4510-4559:4510-4559 \
+            -p 4566:4566 \
+            -p 4510-4559:4510-4559 \
             -e LOCALSTACK_AUTH_TOKEN=$LOCALSTACK_AUTH_TOKEN \
             -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
             -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
@@ -74,6 +74,7 @@ jobs:
           AWS_ACCESS_KEY_ID: test
           AWS_SECRET_ACCESS_KEY: test
           AWS_DEFAULT_REGION: eu-west-3
+          TF_VAR_geoapify_api_key: ${{ secrets.GEOAPIFY_API_KEY }}
         run: |
           terraform init
           terraform apply -auto-approve -var="repo_root=${{ github.workspace }}"

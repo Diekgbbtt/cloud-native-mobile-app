@@ -335,12 +335,9 @@ async def get_friends_enriched(user_id: str, caller_id: str = Depends(get_caller
         if not user_id:
             raise ValueError("user_id must be provided")
 
-        # Resolve canonical user_id from user service — JWT sub may differ from stored DB id
-        caller_profile = await _load_caller_profile(caller_id, authorization)
-        canonical_user_id = caller_profile.get("user_id", caller_id)
-
-        if user_id != canonical_user_id:
+        if user_id != caller_id:
             raise HTTPException(status_code=403, detail="Forbidden")
+        canonical_user_id = caller_id
 
         # social_data = _load_principal_user(canonical_user_id)
         # principal_ent = user_entity({

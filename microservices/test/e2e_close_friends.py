@@ -319,8 +319,12 @@ def main():
         if my_user_id:
             print(f"  Found in DynamoDB (email scan): user_id={my_user_id[:12]}…")
         else:
-            print(f"  {MY_EMAIL} not found — falling back to seeded user (ID={SEEDED_ID})")
-            my_user_id = SEEDED_ID
+            print(f"  {MY_EMAIL} not found — falling back to seeded user")
+            my_user_id = (
+                cognito_sub(pool_id, SEEDED_EMAIL)
+                or scan_user_by_email(SEEDED_EMAIL)
+                or SEEDED_ID
+            )
 
     print(f"  my_user_id = {my_user_id}")
 
