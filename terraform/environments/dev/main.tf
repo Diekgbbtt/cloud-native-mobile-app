@@ -501,7 +501,7 @@ module "microservice_social" {
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
     SOCIAL_GRAPH_TABLE    = "SocialGraph"
     USER_SERVICE_URL      = "http://host.docker.internal:${local.microservices.user.port}"
-    AVP_ENABLED           = "true"
+    AVP_ENABLED           = "false"
     AVP_POLICY_STORE_ID   = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL      = var.localstack_internal_endpoint
   }

@@ -114,6 +114,7 @@ def _dispatch_friend_request_notification(from_user_id: str, to_user_id: str, se
             "type": "FRIEND_REQUEST",
             "reference_id": from_user_id,
             "message": f"{sender_name} sent you a friend request.",
+            "is_read": False,
         }
         if receipt_id:
             notif["receipt_id"] = receipt_id
@@ -196,14 +197,14 @@ class FriendRequestBody(BaseModel):
 
 
 class FriendActionBody(BaseModel):
-    user_id: str
     friend_id: str
+    user_id: str | None = None  # ignored: caller identity is taken from the JWT sub
 
 
 class ToggleCloseBody(BaseModel):
-    user_id: str
     friend_id: str
     close: bool
+    user_id: str | None = None  # ignored: caller identity is taken from the JWT sub
 
 
 # ---------------------------------------------------------
@@ -280,10 +281,8 @@ def send_friend_request(req: FriendRequestBody, caller_id: str = Depends(get_cal
 def accept_friend_request(req: FriendActionBody, caller_id: str = Depends(get_caller_id)):
     """Accept a received friend request. Both sides become FRIENDS."""
     try:
-        if req.user_id != caller_id:
-            raise HTTPException(status_code=403, detail="Forbidden")
         requester_item = social_graph_table.get_item(
-            Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"}
+            Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{caller_id}"}
         ).get("Item")
         if not requester_item or requester_item.get("status") != "PENDING":
             raise HTTPException(status_code=404, detail="Pending friend request not found")
@@ -298,8 +297,8 @@ def accept_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
         )
 
         for pk_user, sk_user in [
-            (req.user_id, req.friend_id),
-            (req.friend_id, req.user_id),
+            (caller_id, req.friend_id),
+            (req.friend_id, caller_id),
         ]:
             social_graph_table.update_item(
                 Key={"PK": f"USER#{pk_user}", "SK": f"FRIEND#{sk_user}"},
@@ -307,7 +306,7 @@ def accept_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues={":s": "FRIENDS"},
             )
-        return {"status": "FRIENDS", "user_id": req.user_id, "friend_id": req.friend_id}
+        return {"status": "FRIENDS", "user_id": caller_id, "friend_id": req.friend_id}
     except HTTPException:
         raise
     except Exception as e:
@@ -320,10 +319,8 @@ def accept_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
 def reject_friend_request(req: FriendActionBody, caller_id: str = Depends(get_caller_id)):
     """Reject a received friend request. Removes both PENDING entries."""
     try:
-        if req.user_id != caller_id:
-            raise HTTPException(status_code=403, detail="Forbidden")
         requester_item = social_graph_table.get_item(
-            Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"}
+            Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{caller_id}"}
         ).get("Item")
         if not requester_item or requester_item.get("status") != "PENDING":
             raise HTTPException(status_code=404, detail="Pending friend request not found")
@@ -337,9 +334,9 @@ def reject_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
             context={"is_incoming_request": {"boolean": True}},
         )
 
-        social_graph_table.delete_item(Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"})
-        social_graph_table.delete_item(Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"})
-        return {"status": "REJECTED", "user_id": req.user_id, "friend_id": req.friend_id}
+        social_graph_table.delete_item(Key={"PK": f"USER#{caller_id}", "SK": f"FRIEND#{req.friend_id}"})
+        social_graph_table.delete_item(Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{caller_id}"})
+        return {"status": "REJECTED", "user_id": caller_id, "friend_id": req.friend_id}
     except HTTPException:
         raise
     except Exception as e:
@@ -352,10 +349,8 @@ def reject_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
 def delete_friendship(req: FriendActionBody, caller_id: str = Depends(get_caller_id)):
     """Remove an existing friendship. Deletes both sides."""
     try:
-        if req.user_id != caller_id:
-            raise HTTPException(status_code=403, detail="Forbidden")
         existing = social_graph_table.get_item(
-            Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
+            Key={"PK": f"USER#{caller_id}", "SK": f"FRIEND#{req.friend_id}"}
         ).get("Item")
         if not existing or existing.get("status") != "FRIENDS":
             raise HTTPException(status_code=404, detail="Friendship not found")
@@ -366,9 +361,9 @@ def delete_friendship(req: FriendActionBody, caller_id: str = Depends(get_caller
             entities=[user_entity(_load_principal_user(caller_id))],
         )
 
-        social_graph_table.delete_item(Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"})
-        social_graph_table.delete_item(Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"})
-        return {"deleted": True, "user_id": req.user_id, "friend_id": req.friend_id}
+        social_graph_table.delete_item(Key={"PK": f"USER#{caller_id}", "SK": f"FRIEND#{req.friend_id}"})
+        social_graph_table.delete_item(Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{caller_id}"})
+        return {"deleted": True, "user_id": caller_id, "friend_id": req.friend_id}
     except HTTPException:
         raise
     except Exception as e:
@@ -748,22 +743,22 @@ def toggle_close_friendship(req: ToggleCloseBody, caller_id: str = Depends(get_c
     if req.user_id != caller_id:
         raise HTTPException(status_code=403, detail="Forbidden")
     item = social_graph_table.get_item(
-        Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
+        Key={"PK": f"USER#{caller_id}", "SK": f"FRIEND#{req.friend_id}"}
     ).get("Item")
     if not item or item.get("status") != "FRIENDS":
         raise HTTPException(status_code=404, detail="Friendship not found")
 
     if req.close and not item.get("close", False):
         resp = social_graph_table.query(
-            KeyConditionExpression=Key("PK").eq(f"USER#{req.user_id}"),
+            KeyConditionExpression=Key("PK").eq(f"USER#{caller_id}"),
             FilterExpression=Attr("status").eq("FRIENDS") & Attr("close").eq(True),
         )
         if len(resp.get("Items", [])) >= 25:
             raise HTTPException(status_code=422, detail="Inner circle limit of 25 reached")
 
     for pk, sk in [
-        (req.user_id, req.friend_id),
-        (req.friend_id, req.user_id),
+        (caller_id, req.friend_id),
+        (req.friend_id, caller_id),
     ]:
         social_graph_table.update_item(
             Key={"PK": f"USER#{pk}", "SK": f"FRIEND#{sk}"},
@@ -772,7 +767,7 @@ def toggle_close_friendship(req: ToggleCloseBody, caller_id: str = Depends(get_c
             ExpressionAttributeValues={":c": req.close},
         )
 
-    return {"user_id": req.user_id, "friend_id": req.friend_id, "close": req.close}
+    return {"user_id": caller_id, "friend_id": req.friend_id, "close": req.close}
 
 
 # ---------------------------------------------------------

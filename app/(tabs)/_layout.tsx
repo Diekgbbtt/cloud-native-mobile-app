@@ -15,6 +15,7 @@ import {
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import { useAuth } from '@/app/context/AuthContext';
 import { authenticatedFetch } from '@/utils/apiClient';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 
 const { Navigator } = createMaterialTopTabNavigator();
 export const MaterialTopTabs = withLayoutContext(Navigator);
@@ -133,6 +134,7 @@ const COLORS = {
 
 function CustomPillTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) {
     const router = useRouter();
+    const { unreadCount } = useNotifications();
 
     return (
         <View style={styles.tabBarContainer}>
@@ -142,6 +144,13 @@ function CustomPillTabBar({ state, descriptors, navigation }: MaterialTopTabBarP
                 <View style={styles.headerIcons}>
                     <TouchableOpacity onPress={() => router.push('/notifications')} style={styles.iconButton}>
                         <Ionicons name="notifications" size={20} color={COLORS.white} />
+                        {unreadCount > 0 && (
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>
+                                    {unreadCount > 99 ? '99+' : unreadCount}
+                                </Text>
+                            </View>
+                        )}
                     </TouchableOpacity>
                     <TouchableOpacity onPress={() => router.push('/Chats')} style={styles.iconButton}>
                         <Ionicons name="chatbubbles" size={20} color={COLORS.white} />
@@ -304,6 +313,25 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.surface,
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'visible',
+    },
+    badge: {
+        position: 'absolute',
+        top: -4,
+        right: -4,
+        minWidth: 16,
+        height: 16,
+        borderRadius: 8,
+        backgroundColor: '#EF4444',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 3,
+    },
+    badgeText: {
+        color: '#FFFFFF',
+        fontSize: 9,
+        fontWeight: '700',
+        lineHeight: 12,
     },
     scrollContent: {
         paddingHorizontal: 16,

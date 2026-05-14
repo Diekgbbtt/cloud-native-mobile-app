@@ -104,9 +104,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     `${getApiBaseUrl()}/user/profile?user_id=${sub}`,
                     { headers: { Authorization: `Bearer ${token}` } }
                 );
-                is_new_user = !profileRes.ok;
+                // Only 404 means no profile exists (new user). 500s or network errors
+                // are transient — default to false so existing users aren't blocked.
+                is_new_user = profileRes.status === 404;
             } catch {
-                is_new_user = true;
+                is_new_user = false;
             }
 
             setUser({

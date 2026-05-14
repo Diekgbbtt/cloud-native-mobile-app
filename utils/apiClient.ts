@@ -150,8 +150,16 @@ export async function authenticatedFetch(
         const firstResponse = await executeRequest(token);
         console.log(`[API_CLIENT] Response status: ${firstResponse.status}`);
 
-        // Attempt silent token refresh on auth failure
-        if (firstResponse.status === 401 || firstResponse.status === 403) {
+        // 403 is NOT a token expiry — it means a routing mismatch ("Missing Authentication Token"
+        // from API Gateway) or a backend authorization denial (AVP policy / business logic guard).
+        // Attempting a refresh on a 403 would succeed (the token is fine) but the retry would
+        // return another 403, causing a false "Session expired" logout. Surface 403s as-is.
+        if (firstResponse.status === 403) {
+            return parseResponse(firstResponse);
+        }
+
+        // Only attempt silent token refresh for genuine Cognito expiry (401).
+        if (firstResponse.status === 401) {
             console.log('[API_CLIENT] Auth failure — attempting token refresh');
 
             let newIdToken: string;
@@ -171,7 +179,7 @@ export async function authenticatedFetch(
             const retryResponse = await executeRequest(newIdToken);
             console.log(`[API_CLIENT] Retry response status: ${retryResponse.status}`);
 
-            if (retryResponse.status === 401 || retryResponse.status === 403) {
+            if (retryResponse.status === 401) {
                 throw new Error('Session expired. Please sign in again.');
             }
 

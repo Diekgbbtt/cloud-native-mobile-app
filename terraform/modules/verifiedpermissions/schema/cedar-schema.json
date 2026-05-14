@@ -300,16 +300,7 @@
           ],
           "resourceTypes": [
             "User"
-          ],
-          "context": {
-            "type": "Record",
-            "attributes": {
-              "is_incoming_request": {
-                "type": "Boolean",
-                "required": true
-              }
-            }
-          }
+          ]
         }
       },
       "SocialRejectRequest": {
@@ -319,16 +310,7 @@
           ],
           "resourceTypes": [
             "User"
-          ],
-          "context": {
-            "type": "Record",
-            "attributes": {
-              "is_incoming_request": {
-                "type": "Boolean",
-                "required": true
-              }
-            }
-          }
+          ]
         }
       },
       "SocialDeleteFriend": {

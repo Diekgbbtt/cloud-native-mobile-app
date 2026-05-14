@@ -17,6 +17,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
 import { useToast } from '@/app/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
+import { getApiBaseUrl } from '@/constants/apiUrl';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import FeedView from '@/components/FeedView';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
@@ -332,7 +333,7 @@ export default function FeedPage() {
                 // Give the background task a moment to provision/join the chat, then look it up
                 setTimeout(async () => {
                     try {
-                        const chatRes = await fetch(`${API_BASE_URL}/chat/group/${eventId}`, {
+                        const chatRes = await fetch(`${getApiBaseUrl()}/chat/group/${eventId}`, {
                             headers: { Authorization: `Bearer ${user.token}` },
                         });
                         if (chatRes.ok) {

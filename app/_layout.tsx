@@ -143,7 +143,7 @@ function RootLayoutNav() {
     // ==========================================
     // RENDER: Stack + Terminal Boot Overlay
     // ==========================================
-    const isAppReady = !isLoading && !isBooting;
+    const isAppReady = !isBooting;
 
     return (
         <View style={{ flex: 1, backgroundColor: COLORS.background }}>

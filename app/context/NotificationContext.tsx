@@ -13,6 +13,7 @@ export interface Notification {
   id?: string;
   type?: string;
   reference_id?: string;
+  is_read?: boolean;
   [key: string]: unknown;
 }
 
@@ -22,7 +23,15 @@ interface NotificationContextValue {
   latestNotification: Notification | null;
   clearLatestMessage: () => void;
   clearLatestNotification: () => void;
+  unreadCount: number;
+  resetUnreadCount: () => void;
 }
+
+// ==========================================
+// Constants
+// ==========================================
+
+const BADGE_TYPES = new Set(['FRIEND_REQUEST', 'EVENT_PING']);
 
 // ==========================================
 // Context
@@ -34,6 +43,8 @@ const NotificationContext = createContext<NotificationContextValue>({
   latestNotification: null,
   clearLatestMessage: () => {},
   clearLatestNotification: () => {},
+  unreadCount: 0,
+  resetUnreadCount: () => {},
 });
 
 export function useNotifications() {
@@ -44,17 +55,11 @@ export function useNotifications() {
 // Helpers
 // ==========================================
 
-/**
- * Replaces 'localhost' with '10.0.2.2' on Android emulators so that WebSocket
- * and HTTP connections can reach the host machine — same pattern as AuthContext.
- */
 function fixLocalhostUrl(url: string): string {
   return Platform.OS === 'android' ? url.replace('localhost', '10.0.2.2') : url;
 }
 
-function extractNotificationData(
-  notification: any,
-): Notification | null {
+function extractNotificationData(notification: any): Notification | null {
   const data = 'notification' in notification
     ? notification.notification.request.content.data
     : notification.request.content.data;
@@ -73,19 +78,16 @@ function extractNotificationData(
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
 
-  // BFF load state
   const [wsUrl, setWsUrl] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [latestNotification, setLatestNotification] = useState<Notification | null>(null);
   const [hasFetched, setHasFetched] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
-  // Both auth flows set user.token = IdToken, which is what the Cognito authorizer
-  // requires (no OAuth scopes are defined on the method). user.accessToken is the
-  // Cognito AccessToken set only by Google sign-in — it is not accepted by the authorizer.
   const authToken: string | null = user?.token ?? user?.accessToken ?? null;
 
-  // ---- 1. Fetch BFF load endpoint when authenticated ----
+  // ---- 1. BFF load on auth ----
   useEffect(() => {
     if (!authToken || hasFetched) return;
 
@@ -112,16 +114,20 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         }
 
         const data = await response.json();
-
         if (cancelled) return;
 
-        const resolvedWsUrl = data.ws_url
-          ? fixLocalhostUrl(String(data.ws_url))
-          : null;
-
+        const resolvedWsUrl = data.ws_url ? fixLocalhostUrl(String(data.ws_url)) : null;
         setWsUrl(resolvedWsUrl);
         setSessionToken(data.session_token ?? null);
-        setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+
+        const loaded: Notification[] = Array.isArray(data.notifications) ? data.notifications : [];
+        setNotifications(loaded);
+
+        // Initialise badge from persisted is_read flags
+        const initialUnread = loaded.filter(
+          n => BADGE_TYPES.has(n.type ?? '') && n.is_read !== true
+        ).length;
+        setUnreadCount(initialUnread);
       } catch (err) {
         console.debug('[NotificationContext] Failed to load BFF data');
       } finally {
@@ -133,7 +139,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     return () => { cancelled = true; };
   }, [authToken, hasFetched]);
 
-  // Reset fetch gate when the user logs out
+  // Reset on logout
   useEffect(() => {
     if (!user) {
       setHasFetched(false);
@@ -141,9 +147,11 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       setSessionToken(null);
       setNotifications([]);
       setLatestNotification(null);
+      setUnreadCount(0);
     }
   }, [user]);
 
+  // ---- 2. Push notification listeners ----
   useEffect(() => {
     if (!authToken || !isNotificationsAvailable) {
       setLatestNotification(null);
@@ -151,37 +159,23 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
 
     let cancelled = false;
-    const receivedSubscription = Notifications.addNotificationReceivedListener((notification) => {
-      if (cancelled) {
-        return;
-      }
 
+    const receivedSubscription = Notifications.addNotificationReceivedListener((notification) => {
+      if (cancelled) return;
       const payload = extractNotificationData(notification);
-      if (payload) {
-        setLatestNotification(payload);
-      }
+      if (payload) setLatestNotification(payload);
     });
 
     const responseSubscription = Notifications.addNotificationResponseReceivedListener((response) => {
-      if (cancelled) {
-        return;
-      }
-
+      if (cancelled) return;
       const payload = extractNotificationData(response);
-      if (payload) {
-        setLatestNotification(payload);
-      }
+      if (payload) setLatestNotification(payload);
     });
 
     void Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (cancelled || !response) {
-        return;
-      }
-
+      if (cancelled || !response) return;
       const payload = extractNotificationData(response);
-      if (payload) {
-        setLatestNotification(payload);
-      }
+      if (payload) setLatestNotification(payload);
     });
 
     return () => {
@@ -191,18 +185,24 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     };
   }, [authToken]);
 
-  // ---- 2. WebSocket (authenticates with session_token on open) ----
+  // ---- 3. WebSocket ----
   const { latestMessage } = useWebSocket(wsUrl, sessionToken);
   const [displayedMessage, setDisplayedMessage] = useState<WsMessage | null>(null);
 
   useEffect(() => {
-    if (latestMessage) setDisplayedMessage(latestMessage);
+    if (!latestMessage) return;
+    setDisplayedMessage(latestMessage);
+    // Increment badge for actionable WS messages
+    if (BADGE_TYPES.has(latestMessage.type ?? '')) {
+      setUnreadCount(prev => prev + 1);
+    }
   }, [latestMessage]);
 
   const clearLatestMessage = useCallback(() => setDisplayedMessage(null), []);
   const clearLatestNotification = useCallback(() => setLatestNotification(null), []);
+  const resetUnreadCount = useCallback(() => setUnreadCount(0), []);
 
-  // ---- 3. Push notifications ----
+  // ---- 4. Push notifications registration ----
   usePushNotifications(authToken);
 
   return (
@@ -213,6 +213,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         latestNotification,
         clearLatestMessage,
         clearLatestNotification,
+        unreadCount,
+        resetUnreadCount,
       }}
     >
       {children}

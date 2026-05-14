@@ -138,6 +138,11 @@ resource "aws_iam_role_policy" "notification_query_lambda_inline" {
         Effect   = "Allow"
         Action   = ["dynamodb:Query"]
         Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:DeleteItem"]
+        Resource = "*"
       }
     ]
   })
@@ -776,6 +781,87 @@ resource "aws_api_gateway_integration" "notification_list_get" {
   rest_api_id             = var.rest_api_id
   resource_id             = aws_api_gateway_resource.notification_list.id
   http_method             = aws_api_gateway_method.notification_list_get.http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.notification_query_lambda.invoke_arn
+}
+
+# ──────────────────────────────────────────────
+# REST API Gateway — /notification/unread-count
+# ──────────────────────────────────────────────
+
+resource "aws_api_gateway_resource" "notification_unread_count" {
+  rest_api_id = var.rest_api_id
+  parent_id   = aws_api_gateway_resource.notification_root.id
+  path_part   = "unread-count"
+}
+
+resource "aws_api_gateway_method" "notification_unread_count_get" {
+  rest_api_id   = var.rest_api_id
+  resource_id   = aws_api_gateway_resource.notification_unread_count.id
+  http_method   = "GET"
+  authorization = "COGNITO_USER_POOLS"
+  authorizer_id = var.cognito_authorizer_id
+}
+
+resource "aws_api_gateway_integration" "notification_unread_count_get" {
+  rest_api_id             = var.rest_api_id
+  resource_id             = aws_api_gateway_resource.notification_unread_count.id
+  http_method             = aws_api_gateway_method.notification_unread_count_get.http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.notification_query_lambda.invoke_arn
+}
+
+# ──────────────────────────────────────────────
+# REST API Gateway — /notification/mark-read
+# ──────────────────────────────────────────────
+
+resource "aws_api_gateway_resource" "notification_mark_read" {
+  rest_api_id = var.rest_api_id
+  parent_id   = aws_api_gateway_resource.notification_root.id
+  path_part   = "mark-read"
+}
+
+resource "aws_api_gateway_method" "notification_mark_read_post" {
+  rest_api_id   = var.rest_api_id
+  resource_id   = aws_api_gateway_resource.notification_mark_read.id
+  http_method   = "POST"
+  authorization = "COGNITO_USER_POOLS"
+  authorizer_id = var.cognito_authorizer_id
+}
+
+resource "aws_api_gateway_integration" "notification_mark_read_post" {
+  rest_api_id             = var.rest_api_id
+  resource_id             = aws_api_gateway_resource.notification_mark_read.id
+  http_method             = aws_api_gateway_method.notification_mark_read_post.http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.notification_query_lambda.invoke_arn
+}
+
+# ──────────────────────────────────────────────
+# REST API Gateway — /notification/delete
+# ──────────────────────────────────────────────
+
+resource "aws_api_gateway_resource" "notification_delete" {
+  rest_api_id = var.rest_api_id
+  parent_id   = aws_api_gateway_resource.notification_root.id
+  path_part   = "delete"
+}
+
+resource "aws_api_gateway_method" "notification_delete_post" {
+  rest_api_id   = var.rest_api_id
+  resource_id   = aws_api_gateway_resource.notification_delete.id
+  http_method   = "POST"
+  authorization = "COGNITO_USER_POOLS"
+  authorizer_id = var.cognito_authorizer_id
+}
+
+resource "aws_api_gateway_integration" "notification_delete_post" {
+  rest_api_id             = var.rest_api_id
+  resource_id             = aws_api_gateway_resource.notification_delete.id
+  http_method             = aws_api_gateway_method.notification_delete_post.http_method
   integration_http_method = "POST"
   type                    = "AWS_PROXY"
   uri                     = aws_lambda_function.notification_query_lambda.invoke_arn
