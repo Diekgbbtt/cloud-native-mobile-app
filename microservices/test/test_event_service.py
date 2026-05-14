@@ -889,8 +889,8 @@ class TestRSVPFlow:
         )
         assert item.get("Item") is not None
 
-    def test_rsvp_maybe_creates_participant_record(self, event_client):
-        """MAYBE response must also create PARTICIPANT# record."""
+    def test_rsvp_maybe_returns_400(self, event_client):
+        """MAYBE is no longer a valid response — must return 400."""
         self._seed_event("ev3", "creator")
         _seed_user_for_authz("u1")
         r = event_client.post("/event/rsvp", json={
@@ -898,13 +898,7 @@ class TestRSVPFlow:
             "event_id": "ev3",
             "response": "MAYBE",
         })
-        assert r.status_code == 200
-
-        dynamodb = boto3.resource("dynamodb", region_name="eu-west-3")
-        item = dynamodb.Table("Events").get_item(
-            Key={"PK": "EVENT#ev3", "SK": "PARTICIPANT#u1"}
-        )
-        assert item.get("Item") is not None
+        assert r.status_code == 400
 
     def test_rsvp_decline_deletes_participant_record(self, event_client):
         """DECLINE response must delete PARTICIPANT# record."""
@@ -993,8 +987,8 @@ class TestRSVPFlow:
         assert r.status_code == 409
         assert "full" in r.json()["detail"].lower()
 
-    def test_rsvp_maybe_respects_participant_limit(self, event_client):
-        """MAYBE should also respect participant limit."""
+    def test_rsvp_attend_respects_participant_limit_boundary(self, event_client):
+        """ATTEND at the exact limit boundary must return 409."""
         self._seed_event("ev8", "creator", participant_limit=2)
         _seed_user_for_authz("u1")
         _seed_user_for_authz("u2")
@@ -1002,14 +996,14 @@ class TestRSVPFlow:
         r = event_client.post("/event/rsvp", json={
             "user_id": "u1",
             "event_id": "ev8",
-            "response": "MAYBE",
+            "response": "ATTEND",
         })
         assert r.status_code == 200
 
         r = event_client.post("/event/rsvp", json={
             "user_id": "u2",
             "event_id": "ev8",
-            "response": "MAYBE",
+            "response": "ATTEND",
         })
         assert r.status_code == 409
 

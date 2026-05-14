@@ -436,17 +436,19 @@ module "microservice_chat" {
   subnets         = [aws_subnet.dev_a.id, aws_subnet.dev_b.id]
   security_groups = [aws_security_group.microservices.id]
   environment = {
-    SERVICE_NAME          = local.microservices.chat.service_name
-    SERVICE_PORT          = tostring(local.microservices.chat.port)
-    DYNAMODB_ENDPOINT     = var.localstack_internal_endpoint
-    S3_ENDPOINT           = var.localstack_internal_endpoint
-    AWS_REGION            = "eu-west-3"
-    AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
-    AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
-    USERS_TABLE           = "Users"
-    CHAT_TABLE            = "Chat"
-    CHAT_MEDIA_BUCKET     = module.media_storage.chat_media_bucket
-    MEDIA_PUBLIC_BASE_URL = module.media_storage.media_public_base_url
+    SERVICE_NAME                 = local.microservices.chat.service_name
+    SERVICE_PORT                 = tostring(local.microservices.chat.port)
+    DYNAMODB_ENDPOINT            = var.localstack_internal_endpoint
+    S3_ENDPOINT                  = var.localstack_internal_endpoint
+    SQS_ENDPOINT                 = var.localstack_internal_endpoint
+    AWS_REGION                   = "eu-west-3"
+    AWS_ACCESS_KEY_ID            = "NO_CREDENTIALS_REQUIRED"
+    AWS_SECRET_ACCESS_KEY        = "NO_CREDENTIALS_REQUIRED"
+    USERS_TABLE                  = "Users"
+    CHAT_TABLE                   = "Chat"
+    CHAT_MEDIA_BUCKET            = module.media_storage.chat_media_bucket
+    MEDIA_PUBLIC_BASE_URL        = module.media_storage.media_public_base_url
+    CHAT_NOTIFICATION_QUEUE_URL  = module.notification_lambdas.chat_notification_queue_url
   }
 }
 

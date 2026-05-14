@@ -857,13 +857,16 @@ class TestVerifyCode:
         monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
 
         confirmed = []
+        email_verified_set = []
         class FC:
             def admin_confirm_sign_up(self, **kwargs): confirmed.append(kwargs)
+            def admin_update_user_attributes(self, **kwargs): email_verified_set.append(kwargs)
 
         monkeypatch.setattr(user_main, "cognito_client", FC())
         result = user_main.verify_code(user_main.VerifyCodeRequest(username="alice@example.com", code="654321"))
         assert result == {"success": True}
         assert confirmed[0]["Username"] == "alice@example.com"
+        assert email_verified_set[0]["UserAttributes"] == [{"Name": "email_verified", "Value": "true"}]
 
         item = boto3.resource("dynamodb", region_name="eu-west-3").Table("VerificationCodes").get_item(
             Key={"username": "alice@example.com"}
@@ -905,6 +908,7 @@ class TestVerifyCode:
         class FC:
             def admin_confirm_sign_up(self, **kwargs):
                 raise ClientError({"Error": {"Code": "NotAuthorizedException", "Message": "already confirmed"}}, "AdminConfirmSignUp")
+            def admin_update_user_attributes(self, **kwargs): pass
 
         monkeypatch.setattr(user_main, "cognito_client", FC())
         result = user_main.verify_code(user_main.VerifyCodeRequest(username="conf@example.com", code="777777"))

@@ -30,6 +30,20 @@ resource "aws_sqs_queue" "events_notification" {
   })
 }
 
+resource "aws_sqs_queue" "chat_notification_dlq" {
+  name                      = "chat-notification-dlq"
+  message_retention_seconds = 1209600
+}
+
+resource "aws_sqs_queue" "chat_notification" {
+  name                      = "chat-notification-queue"
+  message_retention_seconds = 86400
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.chat_notification_dlq.arn
+    maxReceiveCount     = 3
+  })
+}
+
 # ──────────────────────────────────────────────
 # Archive data sources
 # ──────────────────────────────────────────────
@@ -68,6 +82,12 @@ data "archive_file" "push_receipt_checker" {
   type        = "zip"
   source_dir  = "${path.module}/lambda/push_receipt_checker"
   output_path = "${path.module}/build/push_receipt_checker.zip"
+}
+
+data "archive_file" "chat_notification_dispatcher" {
+  type        = "zip"
+  source_dir  = "${path.module}/lambda/chat_notification_dispatcher"
+  output_path = "${path.module}/build/chat_notification_dispatcher.zip"
 }
 
 # ──────────────────────────────────────────────
@@ -304,6 +324,54 @@ resource "aws_iam_role_policy" "event_ping_dispatcher_inline" {
 }
 
 # ──────────────────────────────────────────────
+# IAM — chat_notification_dispatcher
+# ──────────────────────────────────────────────
+
+resource "aws_iam_role" "chat_notification_dispatcher" {
+  name = "chat-notification-dispatcher-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "chat_notification_dispatcher_basic" {
+  role       = aws_iam_role.chat_notification_dispatcher.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy" "chat_notification_dispatcher_inline" {
+  name = "chat-notification-dispatcher-inline"
+  role = aws_iam_role.chat_notification_dispatcher.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["execute-api:ManageConnections"]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+# ──────────────────────────────────────────────
 # IAM — push_receipt_checker
 # ──────────────────────────────────────────────
 
@@ -522,6 +590,40 @@ resource "aws_lambda_function" "push_receipt_checker" {
       EVENTS_QUEUE_URL      = aws_sqs_queue.events_notification.url
     }
   }
+}
+
+resource "aws_lambda_function" "chat_notification_dispatcher" {
+  function_name    = "chat-notification-dispatcher"
+  runtime          = "python3.11"
+  handler          = "handler.lambda_handler"
+  role             = aws_iam_role.chat_notification_dispatcher.arn
+  filename         = data.archive_file.chat_notification_dispatcher.output_path
+  source_code_hash = data.archive_file.chat_notification_dispatcher.output_base64sha256
+  timeout          = 30
+  memory_size      = 256
+  environment {
+    variables = {
+      DYNAMODB_ENDPOINT       = var.dynamodb_endpoint
+      AWS_REGION              = var.aws_region
+      AWS_ACCESS_KEY_ID       = "NO_CREDENTIALS_REQUIRED"
+      AWS_SECRET_ACCESS_KEY   = "NO_CREDENTIALS_REQUIRED"
+      CONNECTIONS_TABLE       = var.connections_table
+      USERS_TABLE             = var.users_table
+      NOTIFICATIONS_TABLE     = var.notifications_table
+      WS_EXECUTE_API_ENDPOINT = var.ws_execute_api_endpoint
+    }
+  }
+}
+
+# ──────────────────────────────────────────────
+# SQS event source mapping — chat_notification_dispatcher
+# ──────────────────────────────────────────────
+
+resource "aws_lambda_event_source_mapping" "chat_notification_sqs" {
+  event_source_arn = aws_sqs_queue.chat_notification.arn
+  function_name    = aws_lambda_function.chat_notification_dispatcher.arn
+  batch_size       = 10
+  enabled          = true
 }
 
 # ──────────────────────────────────────────────

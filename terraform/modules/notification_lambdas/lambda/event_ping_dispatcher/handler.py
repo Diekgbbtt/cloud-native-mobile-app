@@ -80,8 +80,12 @@ def _get_active_connections(user_id):
 
 
 def _get_device_token(user_id):
-    resp = _users.get_item(Key={"PK": f"USER#{user_id}", "SK": "DEVICE_TOKEN#ios"})
-    return resp.get("Item", {}).get("expo_token")
+    for platform in ("ios", "android"):
+        resp = _users.get_item(Key={"PK": f"USER#{user_id}", "SK": f"DEVICE_TOKEN#{platform}"})
+        token = resp.get("Item", {}).get("expo_token")
+        if token:
+            return token
+    return None
 
 
 def _post_to_connection(connection_id, data):
@@ -95,8 +99,22 @@ def _post_to_connection(connection_id, data):
         raise
 
 
-def _send_push(expo_token, data):
-    payload = json.dumps({"to": expo_token, "data": data, "sound": "default"}).encode()
+_PUSH_COPY = {
+    "EVENT_PING":      ("New Event", "A friend just posted a new event"),
+    "EVENT_UPDATED":   ("Event Updated", "An event you're attending has been updated"),
+    "EVENT_CANCELLED": ("Event Cancelled", "An event you were attending has been cancelled"),
+    "EVENT_RSVP":      ("New RSVP!", "Someone is attending your event"),
+}
+
+
+def _send_push(expo_token, data, title, body):
+    payload = json.dumps({
+        "to": expo_token,
+        "title": title,
+        "body": body,
+        "data": data,
+        "sound": "default",
+    }).encode()
     req = urllib.request.Request(
         "https://exp.host/--/api/v2/push/send",
         data=payload,
@@ -106,7 +124,30 @@ def _send_push(expo_token, data):
         return json.loads(r.read()).get("data", {}).get("id")
 
 
-def _dispatch_to_friend(friend_id, event_id, event_type=None, event_lat=None, event_lon=None, skip_radius_check=False):
+def _dispatch_to_user(user_id, event_id, notification_type):
+    """Send a notification directly to a user — no radius or friend checks."""
+    ts = int(time.time() * 1000)
+    data = {"type": notification_type, "reference_id": event_id}
+    title, body = _PUSH_COPY.get(notification_type, ("Notification", "You have a new notification"))
+    receipt_id = None
+    connections = _get_active_connections(user_id)
+    if connections:
+        _post_to_connection(connections[0], data)
+    else:
+        expo_token = _get_device_token(user_id)
+        if expo_token:
+            try:
+                receipt_id = _send_push(expo_token, data, title, body)
+            except Exception:
+                pass
+    notif = {"PK": f"USER#{user_id}", "SK": f"NOTIF#{ts}", "type": notification_type, "reference_id": event_id}
+    if receipt_id:
+        notif["receipt_id"] = receipt_id
+        notif["delivery_verified"] = False
+    _notifications.put_item(Item=notif)
+
+
+def _dispatch_to_friend(friend_id, event_id, notification_type="EVENT_PING", event_type=None, event_lat=None, event_lon=None, skip_radius_check=False):
     # Distance gate: only applied for CLOSE_CIRCLE spontaneous pings to nearby inner-circle friends.
     # FRIEND_CIRCLE events skip the gate — all friends should be notified regardless of location.
     if (
@@ -117,25 +158,7 @@ def _dispatch_to_friend(friend_id, event_id, event_type=None, event_lat=None, ev
     ):
         if not _within_radius(friend_id, event_lat, event_lon):
             return
-
-    ts = int(time.time() * 1000)
-    data = {"type": "EVENT_PING", "reference_id": event_id}
-    receipt_id = None
-    connections = _get_active_connections(friend_id)
-    if connections:
-        _post_to_connection(connections[0], data)
-    else:
-        expo_token = _get_device_token(friend_id)
-        if expo_token:
-            try:
-                receipt_id = _send_push(expo_token, data)
-            except Exception:
-                pass
-    notif = {"PK": f"USER#{friend_id}", "SK": f"NOTIF#{ts}", "type": "EVENT_PING", "reference_id": event_id}
-    if receipt_id:
-        notif["receipt_id"] = receipt_id
-        notif["delivery_verified"] = False
-    _notifications.put_item(Item=notif)
+    _dispatch_to_user(friend_id, event_id, notification_type)
 
 
 def lambda_handler(event, context):
@@ -143,27 +166,32 @@ def lambda_handler(event, context):
         try:
             body = json.loads(record["body"])
             event_id = body.get("event_id")
+            notification_type = body.get("notification_type", "EVENT_PING")
             creator_user_id = body.get("creator_user_id")
             target_friend_id = body.get("target_friend_id")
+            target_user_id = body.get("target_user_id")
             event_type = body.get("event_type")
             event_lat = body.get("location_lat")
             event_lon = body.get("location_lon")
             if not event_id:
                 continue
             visibility = body.get("visibility", "FRIEND_CIRCLE")
-            if target_friend_id:
+            # Direct dispatch to a specific user (EVENT_RSVP, EVENT_UPDATED, EVENT_CANCELLED)
+            if target_user_id:
+                _dispatch_to_user(target_user_id, event_id, notification_type)
+            elif target_friend_id:
                 skip = visibility != "CLOSE_CIRCLE"
-                _dispatch_to_friend(target_friend_id, event_id, event_type, event_lat, event_lon, skip_radius_check=skip)
+                _dispatch_to_friend(target_friend_id, event_id, notification_type, event_type, event_lat, event_lon, skip_radius_check=skip)
             elif creator_user_id:
                 if visibility == "CLOSE_CIRCLE":
                     friends = _get_close_friends(creator_user_id)
                     for friend_id in friends:
-                        _dispatch_to_friend(friend_id, event_id, event_type, event_lat, event_lon, skip_radius_check=False)
+                        _dispatch_to_friend(friend_id, event_id, notification_type, event_type, event_lat, event_lon, skip_radius_check=False)
                 else:
                     # FRIEND_CIRCLE / GLOBAL_BUBBLE — notify all friends, no radius gate
                     friends = _get_all_friends(creator_user_id)
                     for friend_id in friends:
-                        _dispatch_to_friend(friend_id, event_id, event_type, event_lat, event_lon, skip_radius_check=True)
+                        _dispatch_to_friend(friend_id, event_id, notification_type, event_type, event_lat, event_lon, skip_radius_check=True)
         except Exception:
             pass
     return {"statusCode": 200}

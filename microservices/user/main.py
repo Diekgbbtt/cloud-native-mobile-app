@@ -815,6 +815,19 @@ def verify_code(req: VerifyCodeRequest):
         if e.response["Error"]["Code"] != "NotAuthorizedException":
             raise HTTPException(status_code=500, detail=f"Cognito confirmation failed: {str(e)}")
 
+    # LocalStack (and Cognito with auto_verified_attributes=["email"]) requires
+    # email_verified=true for USER_PASSWORD_AUTH after admin_confirm_sign_up.
+    # admin_confirm_sign_up only sets user status to CONFIRMED; it does not
+    # mark the email attribute as verified, causing InitiateAuth to fail.
+    try:
+        cognito_client.admin_update_user_attributes(
+            UserPoolId=cognito_user_pool_id,
+            Username=req.username,
+            UserAttributes=[{"Name": "email_verified", "Value": "true"}],
+        )
+    except ClientError as e:
+        print(f"[USER_SVC] Warning: could not set email_verified for {req.username}: {e}")
+
     # Fetch sub and email from Cognito to create the DynamoDB profile stub.
     # complete-registration relies on this stub existing.
     try:

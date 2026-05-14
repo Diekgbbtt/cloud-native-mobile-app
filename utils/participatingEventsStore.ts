@@ -10,7 +10,7 @@ export interface ParticipatingEventRecord {
     created_at: string;
     participant_limit?: number;
     radius?: number;
-    viewer_rsvp?: 'ATTEND' | 'DECLINE' | 'MAYBE' | null;
+    viewer_rsvp?: 'ATTEND' | 'DECLINE' | null;
 }
 
 const participatingEventsByUser: Record<string, ParticipatingEventRecord[]> = {};

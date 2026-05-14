@@ -13,23 +13,35 @@ All environments run against [LocalStack](https://localstack.cloud/), a local AW
 The container **must** be named `localstack-main` — the seeding scripts rely on this name to copy files into the container and execute commands inside it.
 
 ```bash
-docker network create localstack-net >/dev/null 2>&1 || true
-
-docker run --rm -it \
-  --network localstack-net \
-  -p 127.0.0.1:4566:4566 \
-  -p 127.0.0.1:4510-4559:4510-4559 \
-  -p 127.0.0.1:443:443 \
-  -e LOCALSTACK_AUTH_TOKEN=<your-localstack-auth-token> \
-  -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
-  -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
-  -e MAIN_DOCKER_NETWORK=localstack-net \
-  --name localstack-main \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  localstack/localstack-pro
+export LOCALSTACK_AUTH_TOKEN=<your-localstack-auth-token>
+bash scripts/start-localstack.sh
 ```
 
+The script prunes stale Lambda images, creates the Docker network if needed, then starts LocalStack Pro.
+
 > **Note:** `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are stale placeholder values — LocalStack does not enforce real credentials. `LOCALSTACK_AUTH_TOKEN` is required to activate the Pro features. The `--platform` flag is not needed and should be omitted unless cross-platform emulation is explicitly required.
+
+### 1.2 Lambda Runtime Image
+
+LocalStack pulls `public.ecr.aws/lambda/python:3.11` on the first Lambda invocation. Pre-pulling it before starting LocalStack avoids slow cold-starts during test runs:
+
+```bash
+docker pull public.ecr.aws/lambda/python:3.11
+```
+
+After tests, remove stale Lambda layer images accumulated by LocalStack:
+
+```bash
+docker image prune -f
+```
+
+For local dev via Docker Compose, run once after cloning:
+
+```bash
+docker-compose --profile setup pull
+```
+
+This is handled automatically in CI (`integration.yml`) as dedicated pre-pull and post-prune steps around the LocalStack container lifecycle.
 
 ---
 

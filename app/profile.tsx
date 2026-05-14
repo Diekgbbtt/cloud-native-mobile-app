@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
     View,
     Text,
@@ -10,7 +10,7 @@ import {
     RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { formatPlace } from '@/app/utils/formatPlace';
 import { useAuth } from '@/app/context/AuthContext';
@@ -151,6 +151,12 @@ export default function ProfileScreen() {
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [deletingAccount, setDeletingAccount] = useState(false);
+
+    // Tracks last time all profile data was fetched so useFocusEffect can
+    // skip accidental double-fetches if the screen briefly loses and
+    // immediately regains focus (e.g. permission dialogs).
+    const lastFetchedRef   = useRef<number>(0);
+    const PROFILE_STALE_MS = 15_000;
 
     const avatarUri = profileData?.profile_picture_url || user?.profile_picture_url;
     const accountType = (profileData?.account_type || user?.account_type || 'NORMAL') as 'NORMAL' | 'INFLUENCER' | 'BUSINESS';
@@ -450,27 +456,53 @@ export default function ProfileScreen() {
         } catch {}
     }
 
+    // Reset staleness guard when the authenticated user changes (logout/login).
     useEffect(() => {
-        if (!user?.user_id || !user?.token) return;
-        
-        setLoading(true);
-        Promise.all([
-            fetchProfile(),
-            fetchTodayPost(),
-            fetchPosts(),
-            fetchFriends(),
-            fetchFriendRequests(),
-            fetchMyEvents(),
-        ]).finally(() => setLoading(false));
-        loadParticipatingEventsFromStore();
+        lastFetchedRef.current = 0;
     }, [user?.user_id]);
+
+    // Reload all profile data on focus if stale. The 15 s guard suppresses
+    // accidental double-fetches (e.g. permission dialogs stealing focus briefly)
+    // while ensuring navigating to edit-profile and back always triggers a refresh.
+    useFocusEffect(
+        useCallback(() => {
+            if (!user?.user_id || !user?.token) return;
+            if (Date.now() - lastFetchedRef.current < PROFILE_STALE_MS) return;
+
+            Promise.all([
+                fetchProfile(),
+                fetchTodayPost(),
+                fetchPosts(),
+                fetchFriends(),
+                fetchFriendRequests(),
+                fetchMyEvents(),
+            ]).finally(() => {
+                lastFetchedRef.current = Date.now();
+            });
+            loadParticipatingEventsFromStore();
+        }, [user?.user_id])
+    );
+
+    // Always re-fetch the relevant data when a subtab is opened so the user
+    // sees fresh content every time, not just the first time they visit.
+    function handleTabOpen(view: 'profile' | 'friends' | 'events') {
+        setActiveView(view);
+        if (view === 'friends' && user?.user_id) {
+            Promise.all([fetchFriends(), fetchFriendRequests()]).catch(() => {});
+        }
+        if (view === 'events' && user?.user_id) {
+            setLoading(true);
+            fetchMyEvents().finally(() => setLoading(false));
+            loadParticipatingEventsFromStore();
+        }
+    }
 
     async function onRefresh() {
         if (!user?.user_id || !user?.token) {
             setRefreshing(false);
             return;
         }
-        
+
         setRefreshing(true);
         await Promise.all([
             fetchProfile(),
@@ -481,6 +513,7 @@ export default function ProfileScreen() {
             fetchMyEvents(),
         ]);
         loadParticipatingEventsFromStore();
+        lastFetchedRef.current = Date.now();
         setRefreshing(false);
     }
 
@@ -562,7 +595,7 @@ export default function ProfileScreen() {
                         return (
                             <TouchableOpacity
                                 key={view}
-                                onPress={() => setActiveView(view)}
+                                onPress={() => handleTabOpen(view)}
                                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                 style={{
                                     backgroundColor: active ? COLORS.purple : '#1C1C1C',

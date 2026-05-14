@@ -11,25 +11,15 @@ npm
 
 The container **must** be named `localstack-main` — the seeding scripts rely on this name to copy files into the container and execute commands inside it.
 
-```bash
-docker network create localstack-net >/dev/null 2>&1 || true
+Set your auth token once, then use the startup script (it prunes stale Lambda images before starting):
 
-docker run --rm -it \
-  --network localstack-net \
-  -p 127.0.0.1:4566:4566 \
-  -p 127.0.0.1:4510-4559:4510-4559 \
-  -p 127.0.0.1:443:443 \
-  -e LOCALSTACK_AUTH_TOKEN=<your-localstack-auth-token> \
-  -e AWS_ACCESS_KEY_ID=NO_CREDENTIAL_REQUIRED \
-  -e AWS_SECRET_ACCESS_KEY=NO_CREDENTIAL_REQUIRED \
-  -e MAIN_DOCKER_NETWORK=localstack-net \
-  -e EXTRA_CORS_ALLOWED_ORIGINS=http://localhost:8081 \
-  --name localstack-main \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  localstack/localstack-pro
+```bash
+export LOCALSTACK_AUTH_TOKEN=<your-localstack-auth-token>
+bash scripts/start-localstack.sh
 ```
-or if you have already installed the localstack please use the following command
-```
+
+Or if you have LocalStack installed locally:
+```bash
 LOCALSTACK_EXTRA_CORS_ALLOWED_ORIGINS="*" LOCALSTACK_EXTRA_CORS_ALLOWED_HEADERS="*" localstack start -d
 ```
 
@@ -124,7 +114,7 @@ Users can create up to **5 events per daily window** (resets at 8:30 AM UTC).
 
 **Long Plan** events are sent to friends' feeds immediately but **without push notifications**. They disappear once the event's start time passes.
 
-Friends can respond to events with **Attend**, **Maybe**, or **Decline**. Once a response is recorded, the event is removed from both the Feed and Newsletter tabs — no refresh needed.
+Friends can respond to events with **Attend** or **Decline**. Once a response is recorded, the event is removed from both the Feed and Newsletter tabs — no refresh needed.
 
 The Create Event screen shows a live quota bar (`X / 5 EVENTS REMAINING TODAY`) and blocks the form entirely when the daily limit is reached. The Ping button in the Feed/Newsletter floating deck shows the remaining count and is disabled at zero.
 
@@ -183,8 +173,14 @@ The app includes a minimal in-memory notification system with three components:
 Notification toasts are rendered by `app/context/ToastContext.tsx` and support an optional `onPress` callback — the toast layer is notification-agnostic. `NotificationBridge` (inside `app/(tabs)/_layout.tsx`) is the only place that maps notification types to navigation actions:
 
 - **`NEWSLETTER`** — tapping the toast navigates to the Newsletter tab, passing `newsletterId` + a `refreshNonce` so the screen loads that specific snapshot via `GET /newsletter/fetch`.
-- **`EVENT_PING`** — tapping the toast fetches the event from `GET /event/details?event_id=<referenceId>` and opens `EventDetailModal` as a native modal overlay over whichever tab is active (`isParticipating` defaults to `false`). The modal is wrapped in `EventModalErrorBoundary` which resets state on render errors. `selectedEvent` state lives in `TabLayout` so the modal renders at the navigator level, above all tabs.
+- **`EVENT_PING`** / **`EVENT_UPDATED`** / **`EVENT_RSVP`** — tapping the toast fetches the event from `GET /event/details?event_id=<referenceId>` and opens `EventDetailModal` as a native modal overlay over whichever tab is active. The modal is wrapped in `EventModalErrorBoundary` which resets state on render errors. `selectedEvent` state lives in `TabLayout` so the modal renders at the navigator level, above all tabs.
+- **`EVENT_UPDATED`** — sent to all current participants when the event creator edits the event.
+- **`EVENT_CANCELLED`** — sent to all participants when the creator deletes the event.
+- **`EVENT_RSVP`** — sent to the event creator when someone ATTENDs their event.
+- **`CHAT_MESSAGE`** — suppressed (no toast) when the user is already viewing the relevant chat screen.
 - All other notification types show a non-tappable toast.
+
+Push notifications include a title and body on all platforms. On Android, a `default` notification channel (`AndroidImportance.MAX`) is created at startup and foreground alerts are enabled via `setNotificationHandler`.
 
 Newsletter notifications use `reference_id` as the newsletter snapshot id. Receiving one clears the in-memory cache, persists the id to AsyncStorage, and (if the user taps) routes to the Newsletter tab with params `{ newsletterId, refreshNonce }` which triggers the snapshot fetch.
 

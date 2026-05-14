@@ -22,6 +22,19 @@ const isExpoGo = Constants.appOwnership === 'expo';
 export function usePushNotifications(authToken: string | null) {
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
 
+  // Configure how notifications are displayed when the app is in the foreground.
+  // Must be called once at startup (not guarded by authToken).
+  useEffect(() => {
+    if (!isNotificationsAvailable || isExpoGo) return;
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+    });
+  }, []);
+
   useEffect(() => {
     // Guard 1: Skip if no auth token
     if (!authToken) {
@@ -60,7 +73,20 @@ export function usePushNotifications(authToken: string | null) {
           return;
         }
 
-        // 2. Get Expo push token
+        // 2. Create Android notification channel (required on Android 8+)
+        if (Platform.OS === 'android') {
+          try {
+            const expoNotifs = require('expo-notifications');
+            await expoNotifs.setNotificationChannelAsync('default', {
+              name: 'bubble',
+              importance: expoNotifs.AndroidImportance.MAX,
+              vibrationPattern: [0, 250, 250, 250],
+              lightColor: '#8B2CFF',
+            });
+          } catch {}
+        }
+
+        // 4. Get Expo push token
         let token: string | null = null;
         try {
           const projectId = Constants.expoConfig?.extra?.projectId || process.env.EXPO_PUBLIC_PROJECT_ID || 'bubble-mobile-app';
@@ -79,7 +105,7 @@ export function usePushNotifications(authToken: string | null) {
         setExpoPushToken(token);
         console.debug('[usePushNotifications] ✓ Push token obtained and set');
 
-        // 3. Register token with backend
+        // 5. Register token with backend
         const platform = Platform.OS === 'android' ? 'android' : 'ios';
         const baseUrl = getApiBaseUrl();
 

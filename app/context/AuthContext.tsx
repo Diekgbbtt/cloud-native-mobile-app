@@ -127,8 +127,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (
                 error.name === "UserNotConfirmedException" ||
                 (error.name === "NotAuthorizedException" && (
-                    error.message?.includes("UNCONFIRMED") ||
-                    error.message?.includes("Invalid status")
+                    error.message?.toLowerCase().includes("unconfirmed") ||
+                    error.message?.toLowerCase().includes("invalid status") ||
+                    error.message?.toLowerCase().includes("not confirmed") ||
+                    error.message?.toLowerCase().includes("not verified") ||
+                    error.message?.toLowerCase().includes("email not verified")
                 ))
             ) {
                 try {
@@ -183,13 +186,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const data = await res.json();
             if (!res.ok) {
                 Alert.alert("Verification Failed", data.detail || "Invalid code.");
-                return { success: false };
+                return { success: false, codeInvalid: true };
             }
-            return await signIn(usernameOrEmail, password);
+            // Code was correct — attempt sign-in. Tag failures so the UI can
+            // distinguish a bad code from a post-verification login failure.
+            const result = await signIn(usernameOrEmail, password);
+            if (!result.success) {
+                return { ...result, codeInvalid: false };
+            }
+            return result;
         } catch (error: any) {
             console.error("Confirmation failed:", error);
             Alert.alert("Confirmation Failed", error.message);
-            return { success: false };
+            return { success: false, codeInvalid: true };
         } finally {
             setIsLoading(false);
         }

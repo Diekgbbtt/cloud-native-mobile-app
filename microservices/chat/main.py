@@ -12,7 +12,6 @@ from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 from boto3.dynamodb.conditions import Key, Attr
 from ulid import ULID
-import httpx
 import boto3
 
 from dynamo import (
@@ -43,6 +42,18 @@ s3_client = boto3.client(
     aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "NO_CREDENTIALS_REQUIRED"),
     aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
 )
+
+# =====================================================
+# AWS SQS Client Initialization
+# =====================================================
+_sqs_client = boto3.client(
+    "sqs",
+    endpoint_url=os.getenv("SQS_ENDPOINT") or None,
+    region_name=_region,
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "NO_CREDENTIALS_REQUIRED"),
+    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
+)
+_chat_notification_queue_url = os.getenv("CHAT_NOTIFICATION_QUEUE_URL", "")
 
 # =====================================================
 # Enums
@@ -484,55 +495,22 @@ def create_chat(user_id: str = Query(...), req: CreateChatRequest = Body(...)) -
     return ChatResponse(**chat_item)
 
 
-def _send_push_notifications(chat_id: str, sender_id: str, recipient_ids: list[str]) -> None:
-    """
-    Fire push notifications to all recipients after a message is stored.
-    MVP: resolves sender name, logs intent, and scaffolds the Expo push call.
-    Non-blocking best-effort — failures are logged but never raise.
-    """
-    # Resolve sender display name for the notification title
-    sender_name = sender_id
+def _enqueue_chat_notifications(chat_id: str, sender_id: str, recipient_ids: list[str]) -> None:
+    """Publish one SQS message so the chat_notification_dispatcher Lambda handles WebSocket/push delivery."""
+    if not _chat_notification_queue_url or not recipient_ids:
+        return
     try:
-        sender_resp = users_table.get_item(Key={"user_id": sender_id})
-        if "Item" in sender_resp:
-            item = sender_resp["Item"]
-            first = item.get("first_name", "")
-            last = item.get("last_name", "")
-            sender_name = f"{first} {last}".strip() or sender_id
+        _sqs_client.send_message(
+            QueueUrl=_chat_notification_queue_url,
+            MessageBody=json.dumps({
+                "type": "CHAT_MESSAGE",
+                "chat_id": chat_id,
+                "sender_id": sender_id,
+                "recipient_ids": recipient_ids,
+            }),
+        )
     except Exception as exc:
-        logger.warning(f"[PUSH] Could not resolve sender name for {sender_id}: {exc}")
-
-    for recipient_id in recipient_ids:
-        logger.info(f"[PUSH] Sending notification to {recipient_id}: 'New message from {sender_name}'")
-
-        # Fetch recipient's Expo push token (stored on registration)
-        expo_token: str | None = None
-        try:
-            recipient_resp = users_table.get_item(Key={"user_id": recipient_id})
-            expo_token = recipient_resp.get("Item", {}).get("expo_push_token")
-        except Exception as exc:
-            logger.warning(f"[PUSH] Could not fetch push token for {recipient_id}: {exc}")
-
-        if not expo_token:
-            logger.info(f"[PUSH] No push token registered for {recipient_id}, skipping")
-            continue
-
-        # Expo Push API — fire-and-forget with short timeout so it never blocks the response
-        try:
-            httpx.post(
-                "https://exp.host/--/api/v2/push/send",
-                json={
-                    "to": expo_token,
-                    "title": sender_name,
-                    "body": "Sent you a message",
-                    "data": {"chat_id": chat_id, "sender_id": sender_id},
-                    "sound": "default",
-                },
-                timeout=3.0,
-            )
-            logger.info(f"[PUSH] Delivered to {recipient_id} via token {expo_token[:10]}...")
-        except Exception as exc:
-            logger.warning(f"[PUSH] Push delivery failed for {recipient_id}: {exc}")
+        logger.warning(f"[CHAT] Failed to enqueue notification for chat {chat_id}: {exc}")
 
 
 @router.post("/send")
@@ -580,7 +558,7 @@ def send_message(msg: ChatMessagePayload, caller_id: str = Depends(get_caller_id
     # Notify all recipients (everyone in the chat except the sender)
     recipient_ids = [u for u in participants if u != msg.sender_id]
     if recipient_ids:
-        _send_push_notifications(msg.chat_id, msg.sender_id, recipient_ids)
+        _enqueue_chat_notifications(msg.chat_id, msg.sender_id, recipient_ids)
 
     return MessageResponse(**message_item)
 

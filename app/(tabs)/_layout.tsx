@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { withLayoutContext, useRouter } from "expo-router";
+import { withLayoutContext, useRouter, usePathname } from "expo-router";
 import { createMaterialTopTabNavigator, MaterialTopTabBarProps } from "@react-navigation/material-top-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { BubbleColors, DesignSystem } from '@/constants/theme';
@@ -44,6 +44,7 @@ function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventDat
     const { latestWsMessage, clearLatestMessage, latestNotification, clearLatestNotification } = useNotifications();
     const { showToast } = useToast();
     const router = useRouter();
+    const pathname = usePathname();
     const { user } = useAuth();
 
     const authToken: string | null = (user as any)?.token ?? (user as any)?.accessToken ?? null;
@@ -56,7 +57,7 @@ function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventDat
                     params: { newsletterId: referenceId, refreshNonce: Date.now() },
                 } as any);
             }
-            if (type === 'EVENT_PING' && referenceId && authToken) {
+            if ((type === 'EVENT_PING' || type === 'EVENT_UPDATED' || type === 'EVENT_RSVP') && referenceId && authToken) {
                 return () => {
                     void (async () => {
                         try {
@@ -74,6 +75,9 @@ function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventDat
             if (type === 'FRIEND_REQUEST') {
                 return () => router.navigate('/notifications' as any);
             }
+            if (type === 'CHAT_MESSAGE' && referenceId) {
+                return () => router.push(`/chat/${referenceId}` as any);
+            }
             return undefined;
         },
         [authToken, onEventSelect, router, showToast],
@@ -83,6 +87,11 @@ function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventDat
         if (!latestWsMessage) return;
         const referenceId = typeof latestWsMessage.reference_id === 'string'
             ? latestWsMessage.reference_id.trim() : '';
+        // Suppress chat toast when user is already viewing that specific chat
+        if (latestWsMessage.type === 'CHAT_MESSAGE' && pathname === `/chat/${referenceId}`) {
+            clearLatestMessage();
+            return;
+        }
         const onPress = buildOnPress(latestWsMessage.type, referenceId);
         showToast(formatNotificationMessage(latestWsMessage.type), 'notification', undefined, onPress);
         if (latestWsMessage.type === 'NEWSLETTER') {
@@ -90,12 +99,17 @@ function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventDat
             if (referenceId) void setPersistentNewsletterId(referenceId);
         }
         clearLatestMessage();
-    }, [latestWsMessage, showToast, clearLatestMessage, buildOnPress]);
+    }, [latestWsMessage, showToast, clearLatestMessage, buildOnPress, pathname]);
 
     useEffect(() => {
         if (!latestNotification) return;
         const referenceId = typeof latestNotification.reference_id === 'string'
             ? latestNotification.reference_id.trim() : '';
+        // Suppress chat toast when user is already viewing that specific chat
+        if (latestNotification.type === 'CHAT_MESSAGE' && pathname === `/chat/${referenceId}`) {
+            clearLatestNotification();
+            return;
+        }
         const onPress = buildOnPress(latestNotification.type ?? '', referenceId);
         showToast(formatNotificationMessage(latestNotification.type ?? ''), 'notification', undefined, onPress);
         if (latestNotification.type === 'NEWSLETTER') {
@@ -103,7 +117,7 @@ function NotificationBridge({ onEventSelect }: { onEventSelect: (event: EventDat
             if (referenceId) void setPersistentNewsletterId(referenceId);
         }
         clearLatestNotification();
-    }, [latestNotification, showToast, clearLatestNotification, buildOnPress]);
+    }, [latestNotification, showToast, clearLatestNotification, buildOnPress, pathname]);
 
     return null;
 }
