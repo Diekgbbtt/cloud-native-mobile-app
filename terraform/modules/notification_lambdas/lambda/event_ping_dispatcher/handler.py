@@ -158,7 +158,7 @@ def _dispatch_to_friend(friend_id, event_id, notification_type="EVENT_PING", eve
     ):
         if not _within_radius(friend_id, event_lat, event_lon):
             return
-    _dispatch_to_user(friend_id, event_id, "is_read": False, notification_type)
+    _dispatch_to_user(friend_id, event_id, notification_type)
 
 
 def lambda_handler(event, context):
