@@ -175,7 +175,7 @@ def lambda_handler(event, context):
             event_lon = body.get("location_lon")
             if not event_id:
                 continue
-            visibility = body.get("visibility", "FRIEND_CIRCLE")
+            visibility = body.get("visibility", "CLOSE_CIRCLE")
             # Direct dispatch to a specific user (EVENT_RSVP, EVENT_UPDATED, EVENT_CANCELLED)
             if target_user_id:
                 _dispatch_to_user(target_user_id, event_id, notification_type)
