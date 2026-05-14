@@ -988,13 +988,24 @@ async def my_events(user_id: str, caller_id: str = Depends(get_caller_id)):
 
 @router.get("/participants")
 async def event_participants(event_id: str, viewer_id: str, caller_id: str = Depends(get_caller_id)):
-    """Returns participant list for an event. Visible to all authenticated users."""
+    """
+    Returns participant list for an event.
+    - Creator sees all participants.
+    - Everyone else sees only their friends (plus themselves).
+    """
     if viewer_id != caller_id:
         raise HTTPException(status_code=403, detail="Forbidden")
     event_resp = events_table.get_item(Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"})
     event_item = event_resp.get("Item")
     if not event_item:
         raise HTTPException(status_code=404, detail="Event not found")
+
+    is_creator = event_item.get("created_by") == viewer_id
+
+    # Non-creators only see their friends; build the allowed set once.
+    if not is_creator:
+        friend_ids: set[str] = set(_get_friend_ids(viewer_id))
+        visible_ids = friend_ids | {viewer_id}
 
     participant_resp = events_table.query(
         KeyConditionExpression=(
@@ -1007,6 +1018,8 @@ async def event_participants(event_id: str, viewer_id: str, caller_id: str = Dep
     for item in participant_resp.get("Items", []):
         participant_user_id = item.get("user_id")
         if not participant_user_id:
+            continue
+        if not is_creator and participant_user_id not in visible_ids:
             continue
 
         profile_resp = users_table.get_item(Key={"PK": f"USER#{participant_user_id}", "SK": "PROFILE"})
