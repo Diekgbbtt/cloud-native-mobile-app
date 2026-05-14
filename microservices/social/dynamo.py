@@ -10,3 +10,6 @@ dynamodb = boto3.resource(
 )
 
 social_graph_table = dynamodb.Table(os.getenv("SOCIAL_GRAPH_TABLE", "SocialGraph"))
+users_table = dynamodb.Table(os.getenv("USERS_TABLE", "Users"))
+connections_table = dynamodb.Table(os.getenv("CONNECTIONS_TABLE", "Connections"))
+notifications_table = dynamodb.Table(os.getenv("NOTIFICATIONS_TABLE", "Notifications"))

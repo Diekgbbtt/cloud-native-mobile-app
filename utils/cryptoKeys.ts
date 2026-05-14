@@ -188,3 +188,288 @@ export async function deletePrivateKey(): Promise<void> {
   await SecureStore.deleteItemAsync(PRIVATE_KEY_STORE_KEY);
   console.log('[E2EE] Private key wiped from secure enclave.');
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// PHASE 3: Group E2EE — Symmetric Sender Key Model
+// ═════════════════════════════════════════════════════════════════════════════
+/**
+ * Group Chat E2EE Implementation:
+ *
+ * Problem: In 1-on-1 chats, we encrypt with recipient's public key. But in
+ * groups, encrypting the same message N times (once for each recipient) is
+ * inefficient and leaks metadata about group membership.
+ *
+ * Solution: Symmetric Sender Key model:
+ * 1. Message encrypted once with random AES-GCM "sender key"
+ * 2. Sender key encrypted individually for each recipient (using their RSA public key)
+ * 3. Backend stores opaque encrypted message + sender_key_map
+ * 4. Each recipient decrypts their copy of sender key, then decrypts message
+ *
+ * Benefits:
+ * - O(1) message encryption (not O(n) per recipient)
+ * - Each recipient has unique encrypted copy of sender key (no metadata leakage)
+ * - If one recipient's key is compromised, only that user can read the message
+ */
+
+/**
+ * Generate a random 256-bit AES-GCM sender key for group message encryption.
+ *
+ * This key encrypts the message once. Then it's encrypted individually for
+ * each recipient using their RSA public key.
+ *
+ * @returns Raw 32 bytes of cryptographic randomness for AES-GCM.
+ */
+export function generateGroupSenderKey(): Uint8Array {
+  return crypto.getRandomValues(new Uint8Array(32));
+}
+
+/**
+ * Encrypt message with AES-GCM using the sender key.
+ *
+ * All group participants will decrypt with the same sender key (after decrypting
+ * their personal copy from the sender_key_map).
+ *
+ * @param messageText      Plain text message to encrypt.
+ * @param senderKeyBytes   Raw 32-byte AES-GCM sender key.
+ * @returns { encryptedMessage, iv } both base64-encoded.
+ */
+export async function encryptMessageWithSenderKey(
+  messageText: string,
+  senderKeyBytes: Uint8Array
+): Promise<{ encryptedMessage: string; iv: string }> {
+  const encoder = new TextEncoder();
+  const messageBuffer = encoder.encode(messageText);
+
+  // AES-GCM requires a 96-bit (12-byte) nonce
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+
+  // Import sender key as a CryptoKey
+  const senderKey = await crypto.subtle.importKey(
+    'raw',
+    senderKeyBytes,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+
+  const encryptedBuffer = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    senderKey,
+    messageBuffer
+  );
+
+  return {
+    encryptedMessage: btoa(String.fromCharCode(...new Uint8Array(encryptedBuffer))),
+    iv: btoa(String.fromCharCode(...iv))
+  };
+}
+
+/**
+ * Decrypt message with AES-GCM using the sender key.
+ *
+ * Frontend decrypts the sender key first (from sender_key_map using own private key),
+ * then decrypts the message with that sender key.
+ *
+ * @param encryptedMessage  Base64 ciphertext from encryptMessageWithSenderKey().
+ * @param iv                Base64 IV from encryptMessageWithSenderKey().
+ * @param senderKeyBytes    Raw 32-byte AES-GCM sender key (after decrypting from map).
+ * @returns Plain text message.
+ */
+export async function decryptMessageWithSenderKey(
+  encryptedMessage: string,
+  iv: string,
+  senderKeyBytes: Uint8Array
+): Promise<string> {
+  const encryptedBuffer = Uint8Array.from(atob(encryptedMessage), c => c.charCodeAt(0));
+  const ivBuffer = Uint8Array.from(atob(iv), c => c.charCodeAt(0));
+
+  // Import sender key as a CryptoKey
+  const senderKey = await crypto.subtle.importKey(
+    'raw',
+    senderKeyBytes,
+    { name: 'AES-GCM' },
+    false,
+    ['decrypt']
+  );
+
+  const decryptedBuffer = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: ivBuffer },
+    senderKey,
+    encryptedBuffer
+  );
+
+  const decoder = new TextDecoder();
+  return decoder.decode(decryptedBuffer);
+}
+
+/**
+ * Encrypt sender key for a specific recipient using their RSA public key.
+ *
+ * Each participant gets their own encrypted copy of the sender key.
+ * This ensures only authorized group members can decrypt the message.
+ *
+ * @param senderKeyBytes       Raw 32-byte AES-GCM sender key.
+ * @param recipientPublicKeyPem  Recipient's PEM public key.
+ * @returns Base64 RSA-OAEP ciphertext (safe to store/transmit).
+ */
+export async function encryptSenderKeyForRecipient(
+  senderKeyBytes: Uint8Array,
+  recipientPublicKeyPem: string
+): Promise<string> {
+  // Encode sender key as base64, then RSA-encrypt
+  const base64SenderKey = btoa(String.fromCharCode(...senderKeyBytes));
+  return RSA.encryptOAEP(base64SenderKey, 'sha256', recipientPublicKeyPem);
+}
+
+/**
+ * Decrypt sender key using the device's private RSA key.
+ *
+ * Recovers the AES-GCM sender key that was encrypted for this user.
+ *
+ * @param encryptedSenderKey  Base64 ciphertext from encryptSenderKeyForRecipient().
+ * @returns Raw 32-byte AES-GCM sender key.
+ */
+export async function decryptSenderKeyForRecipient(
+  encryptedSenderKey: string
+): Promise<Uint8Array> {
+  const privateKeyPem = await _loadPrivateKeyPem();
+  if (!privateKeyPem) {
+    throw new Error(
+      '[E2EE Group] No private key found. Sign out and sign in again to regenerate.'
+    );
+  }
+
+  const base64SenderKey = await RSA.decryptOAEP(
+    encryptedSenderKey,
+    'sha256',
+    privateKeyPem
+  );
+  return Uint8Array.from(atob(base64SenderKey), c => c.charCodeAt(0));
+}
+
+export interface SendGroupMessageInput {
+  messageText: string;
+  groupParticipantIds: string[];  // All users in group (including self)
+  myUserId: string;
+  authToken: string;
+}
+
+export interface SendGroupMessageOutput {
+  encryptedMessage: string;       // Single encrypted message (base64)
+  senderKeyMap: {
+    [userId: string]: string;     // Encrypted sender key per recipient (base64)
+  };
+  iv: string;                     // IV for AES-GCM (base64)
+}
+
+/**
+ * Complete pipeline: encrypt message + distribute sender key to all recipients.
+ *
+ * Process:
+ * 1. Generate random sender key (AES-256-GCM)
+ * 2. Encrypt message once with sender key
+ * 3. Fetch RSA public keys of all group participants
+ * 4. Encrypt sender key individually for each participant
+ * 5. Return encrypted message + sender_key_map
+ *
+ * @param input  Message, participants, user context.
+ * @returns Encrypted message + sender_key_map ready to send to backend.
+ */
+export async function encryptGroupMessage(
+  input: SendGroupMessageInput
+): Promise<SendGroupMessageOutput> {
+  console.log(
+    `[E2EE Group] Encrypting message for ${input.groupParticipantIds.length} recipients…`
+  );
+
+  // Step 1: Generate sender key
+  const senderKeyBytes = generateGroupSenderKey();
+
+  // Step 2: Encrypt message
+  const { encryptedMessage, iv } = await encryptMessageWithSenderKey(
+    input.messageText,
+    senderKeyBytes
+  );
+
+  // Step 3: Build sender_key_map (encrypt sender key for each recipient)
+  const senderKeyMap: { [userId: string]: string } = {};
+
+  for (const userId of input.groupParticipantIds) {
+    try {
+      const publicKeyPem = await getRecipientPublicKey(userId, input.authToken);
+      const encryptedSenderKey = await encryptSenderKeyForRecipient(
+        senderKeyBytes,
+        publicKeyPem
+      );
+      senderKeyMap[userId] = encryptedSenderKey;
+      console.log(`[E2EE Group] Encrypted sender key for user ${userId}`);
+    } catch (error) {
+      console.error(
+        `[E2EE Group] Failed to encrypt sender key for ${userId}:`,
+        error
+      );
+      // Continue with other users; message send may partially fail
+    }
+  }
+
+  if (Object.keys(senderKeyMap).length === 0) {
+    throw new Error(
+      '[E2EE Group] Failed to encrypt sender key for any recipient'
+    );
+  }
+
+  console.log(
+    `[E2EE Group] Successfully encrypted sender key for ${Object.keys(senderKeyMap).length} recipients`
+  );
+
+  return {
+    encryptedMessage,
+    senderKeyMap,
+    iv
+  };
+}
+
+/**
+ * Decrypt group message (frontend receiving side).
+ *
+ * Process:
+ * 1. Retrieve my encrypted sender key from sender_key_map
+ * 2. Decrypt sender key using my RSA private key
+ * 3. Decrypt message using sender key
+ * 4. Return plain text message
+ *
+ * @param encryptedMessage     Base64 encrypted message.
+ * @param iv                   Base64 IV.
+ * @param senderKeyMap         Map of {user_id: encrypted_sender_key}.
+ * @param myUserId             Current user's ID.
+ * @returns Plain text message.
+ */
+export async function decryptGroupMessage(
+  encryptedMessage: string,
+  iv: string,
+  senderKeyMap: { [userId: string]: string },
+  myUserId: string
+): Promise<string> {
+  console.log(`[E2EE Group] Decrypting message for user ${myUserId}…`);
+
+  // Step 1: Get my encrypted sender key
+  const mySenderKey = senderKeyMap[myUserId];
+  if (!mySenderKey) {
+    throw new Error(
+      `[E2EE Group] No encrypted sender key found for user ${myUserId}`
+    );
+  }
+
+  // Step 2: Decrypt sender key
+  const senderKeyBytes = await decryptSenderKeyForRecipient(mySenderKey);
+
+  // Step 3: Decrypt message
+  const plaintext = await decryptMessageWithSenderKey(
+    encryptedMessage,
+    iv,
+    senderKeyBytes
+  );
+
+  console.log('[E2EE Group] Message decrypted successfully');
+  return plaintext;
+}

@@ -20,10 +20,108 @@ import traceback
 import os
 
 logger = logging.getLogger(__name__)
-from dynamo import social_graph_table
+import boto3
+import time
+import urllib.request
+
+from botocore.exceptions import ClientError as BotoClientError
+from dynamo import social_graph_table, users_table, connections_table, notifications_table
 
 
 USER_SERVICE_URL = os.getenv("USER_SERVICE_URL", "http://localhost:3001")
+WS_EXECUTE_API_ENDPOINT = os.getenv("WS_EXECUTE_API_ENDPOINT") or None
+
+
+# ---------------------------------------------------------
+# Notification dispatch helpers
+# ---------------------------------------------------------
+
+def _get_active_connection(recipient_id: str) -> str | None:
+    """Return the first active WebSocket connection ID for a user, or None."""
+    try:
+        resp = connections_table.query(
+            IndexName="UserConnectionsIndex",
+            KeyConditionExpression=Key("SK").eq(f"USER#{recipient_id}"),
+            FilterExpression=Attr("status").eq("ACTIVE"),
+        )
+        items = resp.get("Items", [])
+        if items:
+            return items[0]["PK"].removeprefix("CONNECTION#")
+    except Exception as exc:
+        print(f"[SOCIAL_SVC] _get_active_connection error: {exc}")
+    return None
+
+
+def _get_device_token(recipient_id: str) -> str | None:
+    """Return the Expo push token for a user, or None."""
+    try:
+        item = users_table.get_item(
+            Key={"PK": f"USER#{recipient_id}", "SK": "DEVICE_TOKEN#ios"}
+        ).get("Item", {})
+        return item.get("expo_token")
+    except Exception as exc:
+        print(f"[SOCIAL_SVC] _get_device_token error: {exc}")
+    return None
+
+
+def _post_to_ws(connection_id: str, data: dict) -> bool:
+    if not WS_EXECUTE_API_ENDPOINT:
+        return False
+    try:
+        client = boto3.client("apigatewaymanagementapi", endpoint_url=WS_EXECUTE_API_ENDPOINT)
+        client.post_to_connection(ConnectionId=connection_id, Data=json.dumps(data).encode())
+        return True
+    except Exception as exc:
+        code = getattr(getattr(exc, "response", {}).get("Error", {}), "get", lambda k: None)("Code")
+        if code not in ("GoneException", "410"):
+            print(f"[SOCIAL_SVC] _post_to_ws error: {exc}")
+        return False
+
+
+def _send_expo_push(expo_token: str, data: dict) -> str | None:
+    try:
+        payload = json.dumps({"to": expo_token, "data": data, "sound": "default"}).encode()
+        req = urllib.request.Request(
+            "https://exp.host/--/api/v2/push/send",
+            data=payload,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:  # nosec B310
+            return json.loads(r.read()).get("data", {}).get("id")
+    except Exception as exc:
+        print(f"[SOCIAL_SVC] _send_expo_push error: {exc}")
+    return None
+
+
+def _dispatch_friend_request_notification(from_user_id: str, to_user_id: str, sender_name: str) -> None:
+    """Fire-and-forget: write to Notifications table + real-time delivery."""
+    try:
+        ts = int(time.time() * 1000)
+        data = {"type": "FRIEND_REQUEST", "reference_id": from_user_id}
+
+        connection_id = _get_active_connection(to_user_id)
+        receipt_id = None
+        if connection_id:
+            _post_to_ws(connection_id, data)
+        else:
+            expo_token = _get_device_token(to_user_id)
+            if expo_token:
+                receipt_id = _send_expo_push(expo_token, data)
+
+        notif: dict = {
+            "PK": f"USER#{to_user_id}",
+            "SK": f"NOTIF#{ts}",
+            "type": "FRIEND_REQUEST",
+            "reference_id": from_user_id,
+            "message": f"{sender_name} sent you a friend request.",
+        }
+        if receipt_id:
+            notif["receipt_id"] = receipt_id
+            notif["delivery_verified"] = False
+        notifications_table.put_item(Item=notif)
+        print(f"[SOCIAL_SVC] Notification dispatched: FRIEND_REQUEST → USER#{to_user_id}")
+    except Exception as exc:
+        print(f"[SOCIAL_SVC] _dispatch_friend_request_notification error: {exc}")
 
 
 # ---------------------------------------------------------
@@ -151,6 +249,24 @@ def send_friend_request(req: FriendRequestBody, caller_id: str = Depends(get_cal
             "initiated_by": req.from_user_id,
             "created_at": now,
         })
+        # Resolve sender display name (best-effort; don't block on failure)
+        sender_name = req.from_user_id
+        try:
+            with httpx.Client(timeout=3.0) as client:
+                profile_resp = client.get(
+                    f"{USER_SERVICE_URL}/user/profile?user_id={req.from_user_id}",
+                    headers={"Authorization": "Bearer system-service"},
+                )
+                if profile_resp.status_code == 200:
+                    p = profile_resp.json()
+                    first = p.get("first_name", "")
+                    last = p.get("last_name", "")
+                    sender_name = f"{first} {last}".strip() or p.get("username") or req.from_user_id
+        except Exception:
+            pass
+
+        _dispatch_friend_request_notification(req.from_user_id, req.to_user_id, sender_name)
+
         return {"status": "PENDING", "from_user_id": req.from_user_id, "to_user_id": req.to_user_id}
     except HTTPException:
         raise

@@ -62,6 +62,14 @@ def _get_close_friends(creator_user_id):
     return [item["SK"].removeprefix("FRIEND#") for item in resp.get("Items", [])]
 
 
+def _get_all_friends(creator_user_id):
+    resp = _social_graph.query(
+        KeyConditionExpression=Key("PK").eq(f"USER#{creator_user_id}"),
+        FilterExpression=Attr("status").eq("FRIENDS"),
+    )
+    return [item["SK"].removeprefix("FRIEND#") for item in resp.get("Items", [])]
+
+
 def _get_active_connections(user_id):
     resp = _connections.query(
         IndexName="UserConnectionsIndex",
@@ -139,9 +147,15 @@ def _dispatch_to_user(user_id, event_id, notification_type):
     _notifications.put_item(Item=notif)
 
 
-def _dispatch_to_friend(friend_id, event_id, notification_type="EVENT_PING", event_type=None, event_lat=None, event_lon=None):
-    # Distance gate: SPONTANEOUS EVENT_PING only pings friends within their fresh discovery radius.
-    if notification_type == "EVENT_PING" and event_type == "SPONTANEOUS" and event_lat is not None and event_lon is not None:
+def _dispatch_to_friend(friend_id, event_id, notification_type="EVENT_PING", event_type=None, event_lat=None, event_lon=None, skip_radius_check=False):
+    # Distance gate: only applied for CLOSE_CIRCLE spontaneous pings to nearby inner-circle friends.
+    # FRIEND_CIRCLE events skip the gate — all friends should be notified regardless of location.
+    if (
+        not skip_radius_check
+        and event_type == "SPONTANEOUS"
+        and event_lat is not None
+        and event_lon is not None
+    ):
         if not _within_radius(friend_id, event_lat, event_lon):
             return
     _dispatch_to_user(friend_id, event_id, notification_type)
@@ -161,14 +175,23 @@ def lambda_handler(event, context):
             event_lon = body.get("location_lon")
             if not event_id:
                 continue
+            visibility = body.get("visibility", "FRIEND_CIRCLE")
             # Direct dispatch to a specific user (EVENT_RSVP, EVENT_UPDATED, EVENT_CANCELLED)
             if target_user_id:
                 _dispatch_to_user(target_user_id, event_id, notification_type)
             elif target_friend_id:
-                _dispatch_to_friend(target_friend_id, event_id, notification_type, event_type, event_lat, event_lon)
+                skip = visibility != "CLOSE_CIRCLE"
+                _dispatch_to_friend(target_friend_id, event_id, notification_type, event_type, event_lat, event_lon, skip_radius_check=skip)
             elif creator_user_id:
-                for friend_id in _get_close_friends(creator_user_id):
-                    _dispatch_to_friend(friend_id, event_id, notification_type, event_type, event_lat, event_lon)
+                if visibility == "CLOSE_CIRCLE":
+                    friends = _get_close_friends(creator_user_id)
+                    for friend_id in friends:
+                        _dispatch_to_friend(friend_id, event_id, notification_type, event_type, event_lat, event_lon, skip_radius_check=False)
+                else:
+                    # FRIEND_CIRCLE / GLOBAL_BUBBLE — notify all friends, no radius gate
+                    friends = _get_all_friends(creator_user_id)
+                    for friend_id in friends:
+                        _dispatch_to_friend(friend_id, event_id, notification_type, event_type, event_lat, event_lon, skip_radius_check=True)
         except Exception:
             pass
     return {"statusCode": 200}

@@ -15,6 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
+import { useToast } from '@/app/context/ToastContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 import PostLockOverlay from '@/components/PostLockOverlay';
 import FeedView from '@/components/FeedView';
@@ -151,6 +152,7 @@ const FeedHeader = ({ toggleTest }: { toggleTest: () => void }) => {
 export default function FeedPage() {
     const router = useRouter();
     const { user } = useAuth();
+    const { showToast } = useToast();
     const { width: screenWidth } = useWindowDimensions();
     const tabFontSize = screenWidth < 380 ? 30 : screenWidth < 410 ? 34 : 38;
     const [refreshing, setRefreshing] = useState(false);
@@ -326,6 +328,22 @@ export default function FeedPage() {
                 method: 'POST',
                 body: JSON.stringify({ user_id: userId, event_id: eventId, response }),
             });
+            if (response === 'ATTEND') {
+                // Give the background task a moment to provision/join the chat, then look it up
+                setTimeout(async () => {
+                    try {
+                        const chatRes = await fetch(`${API_BASE_URL}/chat/group/${eventId}`, {
+                            headers: { Authorization: `Bearer ${user.token}` },
+                        });
+                        if (chatRes.ok) {
+                            const { chat_id } = await chatRes.json();
+                            showToast("You're in! Group chat is ready", 'success', 5000, () =>
+                                router.push(`/chat/${chat_id}` as any)
+                            );
+                        }
+                    } catch {}
+                }, 1500);
+            }
         } catch {}
     }
 

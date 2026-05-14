@@ -207,7 +207,7 @@ module "websocket_api" {
 
   connections_table     = "Connections"
   connections_table_arn = module.dynamodb.connections_table_arn
-  dynamodb_endpoint     = "http://host.docker.internal:4566"
+  dynamodb_endpoint     = var.localstack_internal_endpoint
   aws_region            = "eu-west-3"
 }
 
@@ -215,8 +215,8 @@ module "notification_lambdas" {
   source     = "../../modules/notification_lambdas"
   depends_on = [module.dynamodb, module.apigateway, module.websocket_api]
 
-  dynamodb_endpoint     = "http://host.docker.internal:4566"
-  sqs_endpoint          = "http://host.docker.internal:4566"
+  dynamodb_endpoint     = var.localstack_internal_endpoint
+  sqs_endpoint          = var.localstack_internal_endpoint
   aws_region            = "eu-west-3"
   connections_table     = "Connections"
   notifications_table   = "Notifications"
@@ -231,7 +231,7 @@ module "notification_lambdas" {
   # LocalStack WebSocket clients connect on port 4510 (internal WS server)
   ws_url = "ws://localhost:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
   # Full path required by LocalStack apigatewaymanagementapi for post_to_connection
-  ws_execute_api_endpoint = "http://host.docker.internal:4566/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
+  ws_execute_api_endpoint = "${var.localstack_internal_endpoint}/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
 }
 
 module "google_auth_lambda" {
@@ -243,8 +243,8 @@ module "google_auth_lambda" {
   cognito_client_id     = module.cognito.cognito_client_id
   google_client_id      = "dev-bypass" # Use dev bypass for LocalStack testing
   users_table           = "Users"
-  dynamodb_endpoint     = "http://host.docker.internal:4566"
-  cognito_endpoint      = "http://host.docker.internal:4566"
+  dynamodb_endpoint     = var.localstack_internal_endpoint
+  cognito_endpoint      = var.localstack_internal_endpoint
   aws_region            = "eu-west-3"
   rest_api_id           = module.apigateway.rest_api_id
   root_resource_id      = module.apigateway.root_resource_id
@@ -319,8 +319,8 @@ module "microservice_user" {
   environment = {
     SERVICE_NAME             = local.microservices.user.service_name
     SERVICE_PORT             = tostring(local.microservices.user.port)
-    DYNAMODB_ENDPOINT        = "http://host.docker.internal:4566"
-    S3_ENDPOINT              = "http://host.docker.internal:4566"
+    DYNAMODB_ENDPOINT        = var.localstack_internal_endpoint
+    S3_ENDPOINT              = var.localstack_internal_endpoint
     AWS_REGION               = "eu-west-3"
     AWS_ACCESS_KEY_ID        = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY    = "NO_CREDENTIALS_REQUIRED"
@@ -330,10 +330,10 @@ module "microservice_user" {
     USER_MEDIA_BUCKET        = module.media_storage.user_media_bucket
     MEDIA_PUBLIC_BASE_URL    = module.media_storage.media_public_base_url
     COGNITO_USER_POOL_ID     = module.cognito.cognito_user_pool_id
-    COGNITO_ENDPOINT         = "http://host.docker.internal:4566"
+    COGNITO_ENDPOINT         = var.localstack_internal_endpoint
     AVP_ENABLED              = "true"
     AVP_POLICY_STORE_ID      = module.verifiedpermissions.policy_store_id
-    AVP_ENDPOINT_URL         = "http://host.docker.internal:4566"
+    AVP_ENDPOINT_URL         = var.localstack_internal_endpoint
     SMTP_HOST                = "smtp.gmail.com"
     SMTP_PORT                = "587"
     SMTP_USER                = "bubbleapp001.noreply@gmail.com"
@@ -354,7 +354,7 @@ module "microservice_feed" {
   environment = {
     SERVICE_NAME          = local.microservices.feed.service_name
     SERVICE_PORT          = tostring(local.microservices.feed.port)
-    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    DYNAMODB_ENDPOINT     = var.localstack_internal_endpoint
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
@@ -381,7 +381,7 @@ module "microservice_newsletter" {
   environment = {
     SERVICE_NAME          = local.microservices.newsletter.service_name
     SERVICE_PORT          = tostring(local.microservices.newsletter.port)
-    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    DYNAMODB_ENDPOINT     = var.localstack_internal_endpoint
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
@@ -405,8 +405,8 @@ module "microservice_event" {
   environment = {
     SERVICE_NAME                  = local.microservices.event.service_name
     SERVICE_PORT                  = tostring(local.microservices.event.port)
-    DYNAMODB_ENDPOINT             = "http://host.docker.internal:4566"
-    S3_ENDPOINT                   = "http://host.docker.internal:4566"
+    DYNAMODB_ENDPOINT             = var.localstack_internal_endpoint
+    S3_ENDPOINT                   = var.localstack_internal_endpoint
     AWS_REGION                    = "eu-west-3"
     AWS_ACCESS_KEY_ID             = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY         = "NO_CREDENTIALS_REQUIRED"
@@ -417,11 +417,11 @@ module "microservice_event" {
     EVENT_MEDIA_BUCKET            = module.media_storage.event_media_bucket
     MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
     EVENTS_NOTIFICATION_QUEUE_URL = module.notification_lambdas.events_notification_queue_url
-    SQS_ENDPOINT                  = "http://host.docker.internal:4566"
+    SQS_ENDPOINT                  = var.localstack_internal_endpoint
     LOCATION_SERVICE_URL          = "http://host.docker.internal:${local.microservices.location.port}"
     AVP_ENABLED                   = "true"
     AVP_POLICY_STORE_ID           = module.verifiedpermissions.policy_store_id
-    AVP_ENDPOINT_URL              = "http://host.docker.internal:4566"
+    AVP_ENDPOINT_URL              = var.localstack_internal_endpoint
   }
 }
 
@@ -438,9 +438,9 @@ module "microservice_chat" {
   environment = {
     SERVICE_NAME                 = local.microservices.chat.service_name
     SERVICE_PORT                 = tostring(local.microservices.chat.port)
-    DYNAMODB_ENDPOINT            = "http://host.docker.internal:4566"
-    S3_ENDPOINT                  = "http://host.docker.internal:4566"
-    SQS_ENDPOINT                 = "http://host.docker.internal:4566"
+    DYNAMODB_ENDPOINT            = var.localstack_internal_endpoint
+    S3_ENDPOINT                  = var.localstack_internal_endpoint
+    SQS_ENDPOINT                 = var.localstack_internal_endpoint
     AWS_REGION                   = "eu-west-3"
     AWS_ACCESS_KEY_ID            = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY        = "NO_CREDENTIALS_REQUIRED"
@@ -465,8 +465,8 @@ module "microservice_dailypost" {
   environment = {
     SERVICE_NAME           = local.microservices.dailypost.service_name
     SERVICE_PORT           = tostring(local.microservices.dailypost.port)
-    DYNAMODB_ENDPOINT      = "http://host.docker.internal:4566"
-    S3_ENDPOINT            = "http://host.docker.internal:4566"
+    DYNAMODB_ENDPOINT      = var.localstack_internal_endpoint
+    S3_ENDPOINT            = var.localstack_internal_endpoint
     AWS_REGION             = "eu-west-3"
     AWS_ACCESS_KEY_ID      = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY  = "NO_CREDENTIALS_REQUIRED"
@@ -478,7 +478,7 @@ module "microservice_dailypost" {
     USER_SERVICE_URL       = "http://host.docker.internal:${local.microservices.user.port}"
     AVP_ENABLED            = "true"
     AVP_POLICY_STORE_ID    = module.verifiedpermissions.policy_store_id
-    AVP_ENDPOINT_URL       = "http://host.docker.internal:4566"
+    AVP_ENDPOINT_URL       = var.localstack_internal_endpoint
   }
 }
 
@@ -495,7 +495,7 @@ module "microservice_social" {
   environment = {
     SERVICE_NAME          = local.microservices.social.service_name
     SERVICE_PORT          = tostring(local.microservices.social.port)
-    DYNAMODB_ENDPOINT     = "http://host.docker.internal:4566"
+    DYNAMODB_ENDPOINT     = var.localstack_internal_endpoint
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
@@ -503,7 +503,7 @@ module "microservice_social" {
     USER_SERVICE_URL      = "http://host.docker.internal:${local.microservices.user.port}"
     AVP_ENABLED           = "true"
     AVP_POLICY_STORE_ID   = module.verifiedpermissions.policy_store_id
-    AVP_ENDPOINT_URL      = "http://host.docker.internal:4566"
+    AVP_ENDPOINT_URL      = var.localstack_internal_endpoint
   }
 }
 

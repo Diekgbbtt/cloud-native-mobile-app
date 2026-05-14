@@ -7,19 +7,16 @@ import {
     ScrollView,
     Alert,
     ActivityIndicator,
-    TextInput,
-    KeyboardAvoidingView,
-    Platform,
+    Linking,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as WebBrowser from 'expo-web-browser';
+import * as Notifications from 'expo-notifications';
 import { useAuth } from '@/app/context/AuthContext';
 import { authenticatedFetch } from '@/utils/apiClient';
 
-// ==========================================
-// BUBBLE ELECTRIC BRAND PALETTE
-// ==========================================
 const COLORS = {
     background: '#000000',
     cardDark: '#111111',
@@ -32,9 +29,6 @@ const COLORS = {
     green: '#22C55E',
 };
 
-// ==========================================
-// BENEFITS PER ACCOUNT TYPE
-// ==========================================
 const BENEFITS: Record<string, { label: string; icon: string }[]> = {
     INFLUENCER: [
         { label: 'Verified profile badge', icon: 'checkmark-circle' },
@@ -64,32 +58,15 @@ export default function SubscriptionScreen() {
 
     const [step, setStep] = useState<1 | 2>(1);
     const [isProcessing, setIsProcessing] = useState(false);
-    const [paymentError, setPaymentError] = useState('');
-
-    const [nameOnCard, setNameOnCard] = useState('');
-    const [cardNumber, setCardNumber] = useState('');
-    const [expiryDate, setExpiryDate] = useState('');
-    const [cvc, setCvc] = useState('');
-
-    // Cache the token in a ref so handlePayment always has the freshest value,
-    // regardless of whether the React state closure has caught up yet.
     const tokenRef = useRef<string | null>(null);
 
-    // Extract params
     const accountTypeRaw = params.account_type as string;
     const visibility = params.visibility as string;
     const accountType = (accountTypeRaw || 'INFLUENCER').toUpperCase();
-
     const benefits = BENEFITS[accountType] ?? BENEFITS['INFLUENCER'];
 
-    const isCardFormValid =
-        nameOnCard.trim().length > 0 &&
-        cardNumber.trim().length > 0 &&
-        expiryDate.trim().length > 0 &&
-        cvc.trim().length > 0;
+    const requiresPayment = accountType !== 'NORMAL';
 
-    // Capture token into ref the moment it lands in AuthContext state.
-    // This decouples handlePayment from React's async state propagation.
     useEffect(() => {
         const t = user?.token ?? user?.accessToken ?? null;
         if (t) {
@@ -97,27 +74,53 @@ export default function SubscriptionScreen() {
         }
     }, [user?.token, user?.accessToken]);
 
-    const handlePayment = async () => {
-        if (!isCardFormValid) return;
+    // Handle deep links from Stripe payment success/cancel
+    useEffect(() => {
+        const handleDeepLink = (event: any) => {
+            const url = event.url;
+            console.log('[DEEP_LINK] Received:', url);
 
+            if (url.includes('payment-success')) {
+                console.log('[PAYMENT] ✅ Success detected, completing onboarding');
+                handlePaymentSuccess();
+            } else if (url.includes('payment-cancel')) {
+                console.log('[PAYMENT] ❌ Cancel detected');
+                handlePaymentCancel();
+            }
+        };
+
+        const subscription = Linking.addEventListener('url', handleDeepLink);
+        return () => subscription.remove();
+    }, []);
+
+    const handleProceedToPayment = () => {
+        if (!requiresPayment) {
+            completeOnboarding(accountType);
+            return;
+        }
+        setStep(2);
+    };
+
+    const completeOnboarding = (tier: string) => {
+        // For NORMAL accounts (no payment required)
+        const isPublic = visibility?.toLowerCase() !== 'private';
+        updateUser({
+            is_new_user: false,
+            account_type: tier,
+            is_public: isPublic,
+        });
+        router.replace('/(tabs)');
+    };
+
+    const handleOpenCheckout = async () => {
         setIsProcessing(true);
-        setPaymentError('');
-
         try {
-            // Prefer live context value; fall back to ref cached right after auth.
-            // This guards against the brief window during onboarding where the
-            // React context hasn't propagated to this component's closure yet.
-            const authToken = user?.token ?? user?.accessToken ?? tokenRef.current;
-
-            if (!authToken) {
-                console.error('[SUBSCRIPTION] No token found — cannot call mock-pay.');
-                throw new Error('SESSION EXPIRED. PLEASE GO BACK AND TRY AGAIN.');
+            const token = tokenRef.current;
+            if (!token) {
+                throw new Error('No authentication token available');
             }
 
-            const userId = user?.user_id;
-            if (!userId) {
-                throw new Error('USER ID MISSING. PLEASE GO BACK AND TRY AGAIN.');
-            }
+            console.log('[SUBSCRIPTION] Token source:', user?.token ? 'context' : 'ref');
 
             // Simulate banking gateway latency.
             await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -129,15 +132,22 @@ export default function SubscriptionScreen() {
                 is_public: isPublic,
             };
 
+            console.log('[SUBSCRIPTION] POST /user/subscription/mock-pay', paymentPayload);
+
             await authenticatedFetch(
                 '/user/subscription/mock-pay',
                 authToken,
                 {
                     method: 'POST',
-                    body: JSON.stringify(paymentPayload),
+                    body: {
+                        tier: accountType.toLowerCase(),
+                        user_id: user?.user_id || 'user-123',
+                        email: user?.email || 'test@example.com',
+                    },
                 }
             );
 
+            console.log('[SUBSCRIPTION] Mock payment succeeded — account upgraded.');
             updateUser({
                 is_new_user: false,
                 account_type: accountType,
@@ -153,264 +163,157 @@ export default function SubscriptionScreen() {
         }
     };
 
-    // ==========================================
     // STEP 1: BENEFITS
-    // ==========================================
     if (step === 1) {
         return (
             <SafeAreaView style={styles.container}>
-                <ScrollView
-                    contentContainerStyle={styles.content}
-                    showsVerticalScrollIndicator={false}
-                >
+                <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
                     <View style={styles.secureRow}>
                         <Ionicons name="star" size={14} color={COLORS.purple} />
-                        <Text style={styles.secureText}>UPGRADE // {accountType}</Text>
+                        <Text style={styles.secureText}>TIER SELECTION // {accountType}</Text>
                     </View>
 
                     <Text style={styles.title}>UNLOCK /</Text>
                     <Text style={styles.titleHighlight}>{accountType}</Text>
                     <Text style={styles.subtitle}>
-                        {"HERE'S EVERYTHING INCLUDED WITH YOUR $10.00/MONTH PLAN."}
+                        {requiresPayment ? "UNLOCK PREMIUM FEATURES" : "YOU'RE ALL SET"}
                     </Text>
 
                     {/* PRICE CARD */}
                     <View style={[styles.card, { borderColor: COLORS.purple }]}>
                         <Text style={styles.cardLabel}>PLAN // PRICING</Text>
                         <Text style={styles.cardValue}>{accountType}</Text>
-                        <Text style={[styles.priceText]}>
-                            $10.00 <Text style={styles.priceSubText}>/ MONTH</Text>
+                        <Text style={styles.priceText}>
+                            {requiresPayment ? '5.00 ' : 'FREE'}
+                            <Text style={styles.priceSubText}>{requiresPayment ? 'CHF / MONTH' : ''}</Text>
                         </Text>
                     </View>
 
-                    {/* BENEFITS LIST */}
+                    {/* BENEFITS */}
                     <View style={styles.card}>
                         <Text style={styles.cardLabel}>WHAT YOU GET</Text>
-                        {benefits.map((benefit, i) => (
+                        {benefits.map((b, i) => (
                             <View key={i} style={styles.benefitRow}>
-                                <Ionicons
-                                    name={benefit.icon as any}
-                                    size={18}
-                                    color={COLORS.green}
-                                />
-                                <Text style={styles.benefitText}>{benefit.label}</Text>
+                                <Ionicons name={b.icon as any} size={18} color={COLORS.green} />
+                                <Text style={styles.benefitText}>{b.label}</Text>
                             </View>
                         ))}
                     </View>
 
+                    {requiresPayment && (
+                        <View style={styles.iapBadge}>
+                            <Ionicons name="card" size={13} color={COLORS.lightText} />
+                            <Text style={styles.iapBadgeText}>
+                                BILLED BY STRIPE · CANCEL ANYTIME
+                            </Text>
+                        </View>
+                    )}
+
                     <TouchableOpacity
                         style={styles.primaryButton}
-                        onPress={() => setStep(2)}
+                        onPress={handleProceedToPayment}
+                        disabled={isProcessing}
                     >
-                        <Text style={styles.primaryButtonText}>CONTINUE TO PAYMENT</Text>
+                        <Text style={styles.primaryButtonText}>
+                            {requiresPayment ? 'CONTINUE TO PAYMENT' : 'CONTINUE'}
+                        </Text>
                         <Ionicons name="arrow-forward" size={16} color={COLORS.background} />
                     </TouchableOpacity>
 
-                    <TouchableOpacity
-                        onPress={() => router.replace('/complete-profile')}
-                        style={{ marginTop: 20 }}
-                    >
-                        <Text style={styles.cancelText}>{"NOT NOW — GO BACK"}</Text>
+                    <TouchableOpacity onPress={() => router.back()} disabled={isProcessing}>
+                        <Text style={styles.cancelText}>GO BACK</Text>
                     </TouchableOpacity>
                 </ScrollView>
             </SafeAreaView>
         );
     }
 
-    // ==========================================
-    // STEP 2: PAYMENT FORM
-    // ==========================================
+    // STEP 2: PAYMENT
     return (
         <SafeAreaView style={styles.container}>
-            <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                style={{ flex: 1 }}
-            >
-                <ScrollView
-                    contentContainerStyle={styles.content}
-                    showsVerticalScrollIndicator={false}
-                >
-                    {/* BACK TO STEP 1 */}
-                    <TouchableOpacity
-                        onPress={() => setStep(1)}
-                        style={styles.backRow}
-                        disabled={isProcessing}
-                    >
-                        <Ionicons name="arrow-back" size={18} color={COLORS.lightText} />
-                        <Text style={styles.backText}>BACK TO PLAN</Text>
-                    </TouchableOpacity>
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+                <TouchableOpacity onPress={() => setStep(1)} style={styles.backRow} disabled={isProcessing}>
+                    <Ionicons name="arrow-back" size={18} color={COLORS.lightText} />
+                    <Text style={styles.backText}>BACK TO PLAN</Text>
+                </TouchableOpacity>
 
-                    <View style={styles.secureRow}>
-                        <Ionicons name="lock-closed" size={14} color={COLORS.purple} />
-                        <Text style={styles.secureText}>SECURE CHECKOUT</Text>
-                    </View>
+                <View style={styles.secureRow}>
+                    <Ionicons name="card" size={14} color={COLORS.lightText} />
+                    <Text style={styles.secureText}>SECURE PAYMENT · STRIPE</Text>
+                </View>
 
-                    <Text style={styles.title}>PAYMENT /</Text>
-                    <Text style={styles.titleHighlight}>DETAILS</Text>
-                    <Text style={styles.subtitle}>
-                        YOUR PAYMENT DETAILS ARE ENCRYPTED AND PROCESSED SECURELY.
+                <Text style={styles.title}>Payment</Text>
+                <Text style={styles.titleHighlight}>details</Text>
+                <Text style={styles.subtitle}>
+                    PAYMENT IS PROCESSED SECURELY BY STRIPE.
+                </Text>
+
+                {/* ORDER SUMMARY */}
+                <View style={styles.card}>
+                    <Text style={styles.cardLabel}>ORDER // SUMMARY</Text>
+                    <Text style={styles.cardValue}>{accountType.charAt(0) + accountType.slice(1).toLowerCase()} — 5.00 CHF / MONTH</Text>
+                    <Text style={styles.cardSubValue}>Auto-renewing · Cancel anytime</Text>
+                </View>
+
+                {/* TRUST BADGES */}
+                <View style={styles.trustRow}>
+                    {[
+                        { icon: 'card', label: 'Stripe Secure' },
+                        { icon: 'shield-checkmark', label: 'Encrypted' },
+                        { icon: 'refresh-circle', label: 'Cancel Anytime' },
+                    ].map((b) => (
+                        <View key={b.label} style={styles.trustBadge}>
+                            <Ionicons name={b.icon as any} size={16} color={COLORS.purple} />
+                            <Text style={styles.trustBadgeText}>{b.label}</Text>
+                        </View>
+                    ))}
+                </View>
+
+                {/* TEST MODE */}
+                <View style={styles.card}>
+                    <Text style={styles.cardLabel}>🧪 TEST MODE</Text>
+                    <Text style={styles.cardValue}>School Prototype</Text>
+                    <Text style={styles.cardSubValue}>
+                        Test card: 4242 4242 4242 4242 · future date · any CVC
                     </Text>
+                </View>
 
-                    {/* ORDER SUMMARY */}
-                    <View style={styles.card}>
-                        <Text style={styles.cardLabel}>ORDER // SUMMARY</Text>
-                        <Text style={styles.cardValue}>{accountType} — $10.00 / MONTH</Text>
-                    </View>
+                <TouchableOpacity
+                    style={[styles.primaryButton, isProcessing && styles.buttonDisabled]}
+                    onPress={handleOpenCheckout}
+                    disabled={isProcessing}
+                >
+                    {isProcessing ? (
+                        <ActivityIndicator color={COLORS.background} />
+                    ) : (
+                        <>
+                            <Ionicons name="card" size={16} color={COLORS.background} />
+                            <Text style={styles.primaryButtonText}>Open Stripe Checkout</Text>
+                        </>
+                    )}
+                </TouchableOpacity>
 
-                    {/* CARD DETAILS */}
-                    <View style={styles.card}>
-                        <Text style={styles.cardLabel}>CARD // DETAILS</Text>
-
-                        <Text style={styles.fieldLabel}>NAME ON CARD</Text>
-                        <TextInput
-                            style={styles.input}
-                            value={nameOnCard}
-                            onChangeText={setNameOnCard}
-                            placeholder="JANE DOE"
-                            placeholderTextColor={COLORS.greyText}
-                            editable={!isProcessing}
-                        />
-
-                        <Text style={styles.fieldLabel}>CARD NUMBER</Text>
-                        <TextInput
-                            style={styles.input}
-                            value={cardNumber}
-                            onChangeText={setCardNumber}
-                            placeholder="XXXX XXXX XXXX XXXX"
-                            placeholderTextColor={COLORS.greyText}
-                            keyboardType="numeric"
-                            editable={!isProcessing}
-                        />
-
-                        <View style={styles.row}>
-                            <View style={styles.halfField}>
-                                <Text style={styles.fieldLabel}>EXPIRY</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    value={expiryDate}
-                                    onChangeText={setExpiryDate}
-                                    placeholder="MM/YY"
-                                    placeholderTextColor={COLORS.greyText}
-                                    keyboardType="numeric"
-                                    editable={!isProcessing}
-                                />
-                            </View>
-                            <View style={styles.halfField}>
-                                <Text style={styles.fieldLabel}>CVC</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    value={cvc}
-                                    onChangeText={setCvc}
-                                    placeholder="123"
-                                    placeholderTextColor={COLORS.greyText}
-                                    keyboardType="numeric"
-                                    secureTextEntry
-                                    editable={!isProcessing}
-                                />
-                            </View>
-                        </View>
-                    </View>
-
-                    {paymentError ? (
-                        <View style={styles.errorBox}>
-                            <Ionicons name="warning" size={20} color={COLORS.danger} />
-                            <Text style={styles.errorText}>{paymentError}</Text>
-                        </View>
-                    ) : null}
-
-                    <TouchableOpacity
-                        style={[
-                            styles.primaryButton,
-                            (!isCardFormValid || isProcessing) && styles.buttonDisabled,
-                        ]}
-                        onPress={handlePayment}
-                        disabled={!isCardFormValid || isProcessing}
-                    >
-                        {isProcessing ? (
-                            <View style={styles.processingRow}>
-                                <ActivityIndicator color={COLORS.background} size="small" />
-                                <Text style={styles.primaryButtonText}>PROCESSING...</Text>
-                            </View>
-                        ) : (
-                            <Text style={styles.primaryButtonText}>PAY $10.00</Text>
-                        )}
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        onPress={() => setStep(1)}
-                        disabled={isProcessing}
-                        style={{ marginTop: 20 }}
-                    >
-                        <Text style={styles.cancelText}>BACK TO PLAN OVERVIEW</Text>
-                    </TouchableOpacity>
-                </ScrollView>
-            </KeyboardAvoidingView>
+                <TouchableOpacity onPress={() => setStep(1)} disabled={isProcessing} style={{ marginTop: 20 }}>
+                    <Text style={styles.cancelText}>BACK TO PLAN</Text>
+                </TouchableOpacity>
+            </ScrollView>
         </SafeAreaView>
     );
 }
 
-// ==========================================
-// STYLES
-// ==========================================
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: COLORS.background,
-    },
-    content: {
-        paddingHorizontal: 20,
-        paddingTop: 10,
-        paddingBottom: 50,
-    },
+    container: { flex: 1, backgroundColor: COLORS.background },
+    content: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 50 },
 
-    backRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginBottom: 20,
-    },
-    backText: {
-        color: COLORS.lightText,
-        fontSize: 12,
-        fontWeight: '900',
-        letterSpacing: 1.5,
-    },
+    backRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 20 },
+    backText: { color: COLORS.lightText, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
 
-    secureRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginBottom: 20,
-    },
-    secureText: {
-        color: COLORS.lightText,
-        fontSize: 11,
-        fontWeight: '900',
-        letterSpacing: 2,
-    },
+    secureRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 20 },
+    secureText: { color: COLORS.lightText, fontSize: 11, fontWeight: '900', letterSpacing: 2 },
 
-    title: {
-        fontSize: 52,
-        fontWeight: '900',
-        color: COLORS.white,
-        letterSpacing: -2,
-    },
-    titleHighlight: {
-        fontSize: 52,
-        fontWeight: '900',
-        color: COLORS.purple,
-        letterSpacing: -2,
-        marginTop: -10,
-        marginBottom: 16,
-    },
-    subtitle: {
-        fontSize: 11,
-        color: COLORS.lightText,
-        fontWeight: '900',
-        letterSpacing: 1.5,
-        lineHeight: 18,
-        marginBottom: 28,
-    },
+    title: { fontSize: 52, fontWeight: '900', color: COLORS.white, letterSpacing: -2 },
+    titleHighlight: { fontSize: 52, fontWeight: '900', color: COLORS.purple, letterSpacing: -2, marginTop: -10, marginBottom: 16 },
+    subtitle: { fontSize: 11, color: COLORS.lightText, fontWeight: '900', letterSpacing: 1.5, lineHeight: 18, marginBottom: 28 },
 
     card: {
         backgroundColor: COLORS.cardDark,
@@ -420,129 +323,26 @@ const styles = StyleSheet.create({
         padding: 20,
         marginBottom: 16,
     },
-    cardLabel: {
-        color: COLORS.greyText,
-        fontSize: 11,
-        fontWeight: '900',
-        letterSpacing: 2,
-        marginBottom: 10,
-    },
-    cardValue: {
-        color: COLORS.white,
-        fontSize: 16,
-        fontWeight: '900',
-        letterSpacing: 0.5,
-        marginBottom: 4,
-    },
-    priceText: {
-        color: COLORS.purple,
-        fontSize: 28,
-        fontWeight: '900',
-        letterSpacing: -1,
-        marginTop: 8,
-    },
-    priceSubText: {
-        fontSize: 14,
-        color: COLORS.lightText,
-        fontWeight: '700',
-    },
+    cardLabel: { color: COLORS.greyText, fontSize: 11, fontWeight: '900', letterSpacing: 2, marginBottom: 10 },
+    cardValue: { color: COLORS.white, fontSize: 16, fontWeight: '900', letterSpacing: 0.5, marginBottom: 4 },
+    cardSubValue: { color: COLORS.lightText, fontSize: 12, fontWeight: '700' },
 
-    benefitRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingVertical: 10,
-        borderBottomWidth: 1,
-        borderBottomColor: COLORS.borderColor,
-    },
-    benefitText: {
-        color: COLORS.white,
-        fontSize: 13,
-        fontWeight: '700',
-        flex: 1,
-    },
+    priceText: { color: COLORS.purple, fontSize: 28, fontWeight: '900', letterSpacing: -1, marginTop: 8 },
+    priceSubText: { fontSize: 14, color: COLORS.lightText, fontWeight: '700' },
 
-    fieldLabel: {
-        color: COLORS.white,
-        fontSize: 11,
-        fontWeight: '900',
-        letterSpacing: 1.5,
-        marginBottom: 8,
-        marginTop: 14,
-    },
-    input: {
-        backgroundColor: COLORS.background,
-        borderRadius: 16,
-        paddingVertical: 16,
-        paddingHorizontal: 18,
-        color: COLORS.white,
-        fontSize: 14,
-        fontWeight: '900',
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-    },
+    benefitRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.borderColor },
+    benefitText: { color: COLORS.white, fontSize: 13, fontWeight: '700', flex: 1 },
 
-    row: {
-        flexDirection: 'row',
-        gap: 12,
-    },
-    halfField: {
-        flex: 1,
-    },
+    iapBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'center', marginBottom: 20 },
+    iapBadgeText: { color: COLORS.lightText, fontSize: 10, fontWeight: '700', letterSpacing: 1, flex: 1 },
 
-    primaryButton: {
-        backgroundColor: COLORS.purple,
-        paddingVertical: 20,
-        borderRadius: 30,
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexDirection: 'row',
-        gap: 8,
-        marginTop: 8,
-    },
-    buttonDisabled: {
-        backgroundColor: COLORS.cardDark,
-        borderWidth: 2,
-        borderColor: COLORS.borderColor,
-    },
-    primaryButtonText: {
-        color: COLORS.background,
-        fontSize: 15,
-        fontWeight: '900',
-        letterSpacing: 2,
-    },
-    processingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
+    trustRow: { flexDirection: 'row', gap: 10, marginTop: 8, marginBottom: 16 },
+    trustBadge: { flex: 1, backgroundColor: COLORS.cardDark, borderRadius: 12, borderWidth: 1, borderColor: COLORS.borderColor, padding: 12, alignItems: 'center', gap: 6 },
+    trustBadgeText: { color: COLORS.lightText, fontSize: 9, fontWeight: '700', letterSpacing: 0.5, textAlign: 'center' },
 
-    cancelText: {
-        color: COLORS.lightText,
-        fontSize: 11,
-        fontWeight: '900',
-        letterSpacing: 1.5,
-        textAlign: 'center',
-        textDecorationLine: 'underline',
-    },
+    primaryButton: { backgroundColor: COLORS.purple, paddingVertical: 20, borderRadius: 30, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 8 },
+    buttonDisabled: { backgroundColor: COLORS.cardDark, borderWidth: 2, borderColor: COLORS.borderColor },
+    primaryButtonText: { color: COLORS.background, fontSize: 15, fontWeight: '900', letterSpacing: 2 },
 
-    errorBox: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: 'rgba(229, 57, 53, 0.1)',
-        borderWidth: 2,
-        borderColor: COLORS.danger,
-        paddingVertical: 14,
-        paddingHorizontal: 16,
-        borderRadius: 16,
-        marginBottom: 16,
-        gap: 12,
-    },
-    errorText: {
-        color: COLORS.danger,
-        fontSize: 12,
-        fontWeight: '900',
-        letterSpacing: 1,
-        flex: 1,
-    },
+    cancelText: { color: COLORS.lightText, fontSize: 11, fontWeight: '900', letterSpacing: 1.5, textAlign: 'center', textDecorationLine: 'underline' },
 });

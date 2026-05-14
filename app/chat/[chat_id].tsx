@@ -99,6 +99,14 @@ interface Friend {
     profile_picture_url?: string;
 }
 
+interface Event {
+    event_id: string;
+    title: string;
+    image_url?: string;
+    start_time: string;
+    end_time: string;
+}
+
 function MessageImage({ uri, style, messageId, isEncrypted }: { uri: string; style: any; messageId?: string; isEncrypted?: boolean }) {
     const [broken, setBroken] = useState(false);
     
@@ -201,6 +209,7 @@ export default function ChatRoomScreen() {
     const [isLoading, setIsLoading] = useState(true);
     const [isSending, setIsSending] = useState(false);
     const [friends, setFriends] = useState<Friend[]>([]);
+    const [eventData, setEventData] = useState<Event | null>(null);
     const [showAttachmentSheet, setShowAttachmentSheet] = useState(false);
     const [showGifPicker, setShowGifPicker] = useState(false);
     const [gifSearchQuery, setGifSearchQuery] = useState('');
@@ -308,29 +317,59 @@ export default function ChatRoomScreen() {
                 await loadChatFriends(chatData.participants);
             }
 
-            // Fetch message history from backend
+            // Load event details if this is a group chat with event_id
+            if (chatData.type === 'GROUP' && chatData.event_id) {
+                try {
+                    console.log('[CHAT] Fetching event details for group chat...');
+                    const event = await authenticatedFetch(
+                        `/event/details?event_id=${chatData.event_id}`,
+                        user.token
+                    );
+                    setEventData(event);
+                } catch (eventErr) {
+                    console.warn('[CHAT] Could not load event details:', eventErr);
+                }
+            }
+
+            // ✅ DELTA FETCHING: Only fetch messages since latest cached
             console.log('[CHAT] Fetching message history from backend...');
-            const historyData = await authenticatedFetch(
-                `/chat/history?chat_id=${chatIdStr}&limit=100`,
-                user.token
-            );
-            const freshMessages = historyData.messages || [];
+            const latestCachedMessage = messages[0]; // Newest (due to reverse sort)
+            let historyUrl = `/chat/history?chat_id=${chatIdStr}&limit=100`;
             
-            // Sort with newest first
-            freshMessages.sort(
+            if (latestCachedMessage?.created_at) {
+                // Add delta parameter to only fetch newer messages
+                historyUrl += `&since=${encodeURIComponent(latestCachedMessage.created_at)}`;
+                console.log('[CHAT] Fetching delta since:', latestCachedMessage.created_at);
+            }
+            
+            const historyData = await authenticatedFetch(historyUrl, user.token);
+            const newMessages = historyData.messages || [];
+            
+            // Sort new messages with newest first
+            newMessages.sort(
                 (a: Message, b: Message) =>
                     new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
             );
 
-            setMessages(freshMessages);
+            // ✅ MERGE: Combine new + cached messages, deduplicating by message_id
+            const allMessages = [...newMessages, ...messages];
+            const deduped = Array.from(
+                new Map(allMessages.map(m => [m.message_id, m])).values()
+            );
+            const sorted = deduped.sort(
+                (a: Message, b: Message) =>
+                    new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+            );
+
+            setMessages(sorted);
             
             // Save to cache for next time
-            await saveMessagesToCache(cacheKey, freshMessages);
+            await saveMessagesToCache(cacheKey, sorted);
 
             // Mark this chat as read so the Chats list clears the unread badge
             await storageClient.setItem(`chat_read_${chatIdStr}`, new Date().toISOString());
 
-            console.log('[CHAT] Loaded', freshMessages.length, 'messages from backend');
+            console.log('[CHAT] Loaded', newMessages.length, 'new messages from backend');
         } catch (error: any) {
             console.error('[CHAT] Error loading chat data:', error);
             showToast(error.message || 'Failed to load chat', 'error');
@@ -1047,9 +1086,13 @@ export default function ChatRoomScreen() {
                         isOwnMessage ? styles.ownMessageContainer : styles.otherMessageContainer,
                     ]}
                 >
-                    {/* Other user's avatar in group chats */}
+                    {/* Other user's avatar in group chats - TAPPABLE */}
                     {!isOwnMessage && chat?.type === 'GROUP' && (
-                        <View style={styles.avatarContainer}>
+                        <TouchableOpacity
+                            onPress={() => router.push(`/user/${item.sender_id}`)}
+                            style={styles.avatarContainer}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
                             {getFriendAvatar(item.sender_id) ? (
                                 <Image
                                     source={{ uri: getFriendAvatar(item.sender_id) ?? undefined }}
@@ -1060,7 +1103,7 @@ export default function ChatRoomScreen() {
                                     <Ionicons name="person" size={12} color={COLORS.purple} />
                                 </View>
                             )}
-                        </View>
+                        </TouchableOpacity>
                     )}
 
                     {/* Message Bubble */}
@@ -1121,7 +1164,7 @@ export default function ChatRoomScreen() {
                                 audioUri={payload.media?.url || payload.media_url || ''}
                                 messageId={item.message_id}
                                 isMe={isOwnMessage}
-                                mediaPayload={payload.media}
+                                mediaPayload={"payload.media"}
                             />
                         )}
 
@@ -1229,7 +1272,7 @@ export default function ChatRoomScreen() {
     const renderEmptyState = useCallback(() => (
         <View style={styles.emptyContainer}>
             <Ionicons name="chatbubbles-outline" size={72} color={COLORS.borderColor} />
-            <Text style={styles.emptyText}>NO MESSAGES YET</Text>
+            <Text style={styles.emptyText}>No messages yet</Text>
             <Text style={styles.emptySubtext}>Be the first to say something.</Text>
         </View>
     ), []);
@@ -1267,6 +1310,40 @@ export default function ChatRoomScreen() {
 
     return (
         <View style={[styles.container, { paddingTop: insets.top }]}>
+            {/* ✅ EVENT HEADER CARD - for group chats with event_id */}
+            {chat.type === 'GROUP' && eventData && (
+                <TouchableOpacity
+                    onPress={() => {
+                        if (chat.event_id) {
+                            router.push(`/event/${chat.event_id}`);
+                        }
+                    }}
+                    activeOpacity={0.8}
+                    style={styles.eventHeaderCard}
+                >
+                    {eventData.image_url && (
+                        <Image
+                            source={{ uri: eventData.image_url }}
+                            style={styles.eventHeaderImage}
+                        />
+                    )}
+                    <View style={styles.eventHeaderOverlay}>
+                        <Text style={styles.eventHeaderTitle} numberOfLines={2}>
+                            {eventData.title}
+                        </Text>
+                        <Text style={styles.eventHeaderDate}>
+                            {new Date(eventData.start_time).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                            })}
+                        </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={COLORS.white} style={styles.eventHeaderChevron} />
+                </TouchableOpacity>
+            )}
+
             {/* Header - LOCKED AT TOP */}
             <View style={styles.header}>
                 <TouchableOpacity
@@ -1277,11 +1354,11 @@ export default function ChatRoomScreen() {
                     <Ionicons name="chevron-back" size={28} color={COLORS.white} />
                 </TouchableOpacity>
                 <View style={styles.headerInfo}>
-                    <Text style={styles.headerTitle} numberOfLines={1}>{chatTitle.toUpperCase()}</Text>
+                    <Text style={styles.headerTitle} numberOfLines={1}>{chatTitle}</Text>
                     <Text style={styles.headerSubtitle}>
                         {chat.type === 'GROUP'
-                            ? `${chat.participants.length} MEMBERS`
-                            : 'ENCRYPTED'}
+                            ? `${chat.participants.length} Members`
+                            : 'Encrypted'}
                     </Text>
                 </View>
                 <TouchableOpacity style={styles.menuButton}>
@@ -1302,7 +1379,6 @@ export default function ChatRoomScreen() {
                     renderItem={renderMessage}
                     keyExtractor={keyExtractor}
                     ListEmptyComponent={renderEmptyState}
-                    inverted={true}
                     style={{ flex: 1 }}
                     contentContainerStyle={{ flexGrow: 1, paddingVertical: 12, paddingHorizontal: 8 }}
                     scrollEnabled={true}
@@ -2178,5 +2254,43 @@ const styles = StyleSheet.create({
         color: COLORS.purple,
         fontWeight: '600',
         marginTop: 2,
+    },
+
+    // ── Event Header Card ──────────────────────────────────────────────────────
+    eventHeaderCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: COLORS.surfaceLight,
+        borderBottomWidth: 1,
+        borderBottomColor: COLORS.borderColor,
+        paddingHorizontal: 12,
+        paddingVertical: 12,
+        gap: 10,
+    },
+
+    eventHeaderImage: {
+        width: 60,
+        height: 60,
+        borderRadius: 8,
+    },
+
+    eventHeaderOverlay: {
+        flex: 1,
+        gap: 4,
+    },
+
+    eventHeaderTitle: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: COLORS.white,
+    },
+
+    eventHeaderDate: {
+        fontSize: 11,
+        color: COLORS.lightText,
+    },
+
+    eventHeaderChevron: {
+        marginLeft: 8,
     },
 });

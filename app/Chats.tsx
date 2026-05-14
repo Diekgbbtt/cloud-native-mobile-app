@@ -278,7 +278,7 @@ export default function Chats() {
                             style={[styles.chatTitle, isUnread && styles.chatTitleUnread]}
                             numberOfLines={1}
                         >
-                            {displayName.toUpperCase()}
+                            {displayName}
                         </Text>
                         <View style={styles.chatTimeRow}>
                             <Text style={[styles.chatTime, isUnread && styles.chatTimeUnread]}>
@@ -291,7 +291,7 @@ export default function Chats() {
                     {item.type === 'GROUP' && (
                         <View style={styles.membersRow}>
                             <View style={styles.pillMini}>
-                                <Text style={styles.membersText}>{item.participants.length} MEMBERS</Text>
+                                <Text style={styles.membersText}>{item.participants.length} Members</Text>
                             </View>
                         </View>
                     )}
@@ -354,7 +354,7 @@ export default function Chats() {
                 >
                     <Ionicons name="chevron-back" size={28} color={COLORS.primary} />
                 </TouchableOpacity>
-                <Text style={styles.screenHeaderTitle}>CHATS</Text>
+                <Text style={styles.screenHeaderTitle}>Chats</Text>
                 {/* Right spacer keeps the title visually centered */}
                 <View style={{ width: 28 }} />
             </View>
@@ -369,7 +369,7 @@ export default function Chats() {
                     {chats.length === 0 ? (
                         <ScrollView contentContainerStyle={styles.emptyContainer}>
                             <Ionicons name="chatbubbles-outline" size={80} color={COLORS.textGrey} />
-                            <Text style={styles.emptyTitle}>NO CHATS YET</Text>
+                            <Text style={styles.emptyTitle}>No chats yet</Text>
                             <Text style={styles.emptyMessage}>
                                 Start a conversation with a friend by tapping the button below
                             </Text>
@@ -378,7 +378,7 @@ export default function Chats() {
                                 onPress={handleOpenNewChatModal}
                             >
                                 <Ionicons name="chatbubble-outline" size={20} color={COLORS.text} />
-                                <Text style={styles.emptyButtonText}>START A CHAT</Text>
+                                <Text style={styles.emptyButtonText}>Start a chat</Text>
                             </TouchableOpacity>
                         </ScrollView>
                     ) : (
@@ -483,7 +483,7 @@ export default function Chats() {
                                     onPress={handleStartChat}
                                 >
                                     <Text style={{ color: selectedFriends.length ? COLORS.text : COLORS.textGrey, fontWeight: '700' }}>
-                                        START CHAT
+                                        Start Chat
                                     </Text>
                                 </TouchableOpacity>
                             </View>

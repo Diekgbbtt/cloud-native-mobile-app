@@ -11,3 +11,9 @@ variable "smtp_password" {
   sensitive   = true
   default     = ""
 }
+
+variable "localstack_internal_endpoint" {
+  description = "LocalStack endpoint reachable from inside ECS containers. Use container name (http://localstack-main:4566) in CI, host.docker.internal in local dev."
+  type        = string
+  default     = "http://host.docker.internal:4566"
+}

@@ -335,6 +335,19 @@ def create_user_group_chat(
     return {"chat_id": chat_id}
 
 
+@router.get("/group/{event_id}")
+def get_event_group_chat(event_id: str) -> dict:
+    """Return the chat_id for an event's group chat, or 404 if not yet provisioned."""
+    resp = chats_table.query(
+        IndexName="EventIdIndex",
+        KeyConditionExpression=Key("event_id").eq(event_id),
+    )
+    items = resp.get("Items", [])
+    if not items:
+        raise HTTPException(status_code=404, detail="Group chat for this event not found")
+    return {"chat_id": items[0]["chat_id"], "event_id": event_id}
+
+
 @router.post("/group/{event_id}/join")
 def join_event_group_chat(event_id: str, user_id: str = Query(...), caller_id: str = Depends(get_caller_id)) -> dict:
     """Add a user to an existing event group chat (called on RSVP ATTEND)."""
@@ -356,11 +369,30 @@ def join_event_group_chat(event_id: str, user_id: str = Query(...), caller_id: s
     if user_id in participants:
         return {"chat_id": chat_id, "joined": False}
 
+    # ✅ ADD USER TO PARTICIPANTS ARRAY
     chats_table.update_item(
         Key={"chat_id": chat_id},
         UpdateExpression="SET participants = list_append(participants, :u)",
         ExpressionAttributeValues={":u": [user_id]},
     )
+    
+    # ✅ CREATE GroupParticipants ENTRY with user settings
+    try:
+        group_participants_table = boto3.resource("dynamodb").Table("GroupParticipants")
+        group_participants_table.put_item(
+            Item={
+                "chat_id": chat_id,
+                "user_id": user_id,
+                "is_muted": False,
+                "keep_alive": False,
+                "joined_at": datetime.now(timezone.utc).isoformat(),
+                "last_read_message_id": None,
+            }
+        )
+        logger.info(f"[/chat/group/{event_id}/join] Created GroupParticipants entry for user {user_id}")
+    except Exception as e:
+        logger.warning(f"[/chat/group/{event_id}/join] Failed to create GroupParticipants entry: {e}")
+    
     logger.info(f"[/chat/group/{event_id}/join] User {user_id} joined chat {chat_id}")
     return {"chat_id": chat_id, "joined": True}
 
@@ -532,12 +564,19 @@ def send_message(msg: ChatMessagePayload, caller_id: str = Depends(get_caller_id
 
 
 @router.get("/history")
-def chat_history(chat_id: str, limit: int = 100, media_only: bool = False, caller_id: str = Depends(get_caller_id)) -> ChatHistoryResponse:
+def chat_history(
+    chat_id: str, 
+    limit: int = 100, 
+    media_only: bool = False, caller_id: str = Depends(get_caller_id), 
+    since: str | None = None
+) -> ChatHistoryResponse:
     """
     Fetch chat message history.
+    ✅ Supports delta fetching for bandwidth optimization.
     - Returns message_id, sender_id, created_at, has_media, media_type (NOT encrypted_payload by default)
     - Newest messages first (reverse sort by message_id)
     - Optional ?media_only=true to filter for messages with media only
+    - Optional ?since={timestamp} to fetch only messages newer than timestamp
 
     Frontend can use message_id to correlate with cached encrypted content.
     
@@ -545,25 +584,34 @@ def chat_history(chat_id: str, limit: int = 100, media_only: bool = False, calle
         chat_id: The chat room ID
         limit: Maximum messages to return (default 100)
         media_only: If true, return only messages where has_media=true
+        since: ISO8601 timestamp; return only messages created after this time (delta fetching)
     """
     # Validate caller is a participant in the chat
     _validate_user_in_chat(chat_id, caller_id)
 
-    # Query messages, sorted by message_id (ULID = chronological)
-    if media_only:
-        # Query with filter for media only
-        resp = messages_table.query(
-            KeyConditionExpression=Key("chat_id").eq(chat_id),
-            FilterExpression=Attr("has_media").eq(True),
-            ScanIndexForward=False,  # Newest first
-            Limit=limit,
-        )
-    else:
-        resp = messages_table.query(
-            KeyConditionExpression=Key("chat_id").eq(chat_id),
-            ScanIndexForward=False,  # Newest first
-            Limit=limit,
-        )
+    # Build filter expression for delta fetching
+    filter_expr = None
+    if media_only and since:
+        # Both filters
+        filter_expr = Attr("has_media").eq(True) & Attr("created_at").gt(since)
+    elif media_only:
+        # Media only
+        filter_expr = Attr("has_media").eq(True)
+    elif since:
+        # Delta fetching (only new messages)
+        filter_expr = Attr("created_at").gt(since)
+
+    # Query messages, sorted by created_at (newest first)
+    query_args = {
+        "KeyConditionExpression": Key("chat_id").eq(chat_id),
+        "ScanIndexForward": False,  # Newest first
+        "Limit": limit,
+    }
+    
+    if filter_expr:
+        query_args["FilterExpression"] = filter_expr
+    
+    resp = messages_table.query(**query_args)
 
     messages = [
         {
@@ -577,6 +625,9 @@ def chat_history(chat_id: str, limit: int = 100, media_only: bool = False, calle
         for m in resp.get("Items", [])
     ]
 
+    if since:
+        logger.info(f"[HISTORY] Delta fetch since {since}: returned {len(messages)} messages")
+    
     return ChatHistoryResponse(chat_id=chat_id, messages=messages)
 
 
@@ -737,6 +788,327 @@ def get_affinity(user_a: str, user_b: str) -> dict:
         "interaction_score": interaction_score,
         "last_interaction": item.get("last_interaction"),
     }
+
+
+# =====================================================
+# GROUP CHAT ENDPOINTS (PHASE 3: Event Group Chats)
+# =====================================================
+
+@router.post("/group/send")
+def send_group_message(msg: ChatMessagePayload) -> MessageResponse:
+    """
+    Send message to a GROUP chat with encrypted sender keys.
+    
+    PHASE 3: Group E2EE Implementation
+    - Message encrypted with random AES-GCM sender key
+    - Sender key encrypted individually for each participant
+    - Published to EventBridge for real-time broadcast
+    - Stores sender_key_map for recipient decryption
+    
+    Args:
+        msg: ChatMessagePayload with:
+            - chat_id: Group chat ID
+            - sender_id: User sending message
+            - encrypted_payload: Message body (encrypted with sender key)
+            - sender_key_map: {user_id: encrypted_sender_key, ...}
+            - has_media, media_type: Metadata for queries
+    """
+    # Validate chat and sender participation
+    chat = _validate_user_in_chat(msg.chat_id, msg.sender_id)
+    if chat.get("type") != ChatType.GROUP.value:
+        raise HTTPException(
+            status_code=400,
+            detail="This endpoint is for GROUP chats only"
+        )
+
+    # Generate ULID message ID
+    message_id = str(ULID())
+    now = datetime.now(timezone.utc).isoformat()
+
+    # Store message with sender_key_map for recipient decryption
+    message_item = {
+        "chat_id": msg.chat_id,
+        "message_id": message_id,
+        "sender_id": msg.sender_id,
+        "encrypted_payload": msg.encrypted_payload,
+        "sender_key_map": msg.sender_key_map or {},  # Per-user encrypted keys
+        "created_at": now,
+        "has_media": msg.has_media,
+        "media_type": msg.media_type,
+    }
+
+    messages_table.put_item(Item=message_item)
+
+    # Publish to EventBridge for broadcast to WebSocket connections
+    _publish_group_message_to_broadcast(
+        msg.chat_id,
+        message_id,
+        msg.sender_id,
+        msg.encrypted_payload,
+        msg.sender_key_map or {}
+    )
+
+    # Send push notifications (check is_muted setting)
+    recipient_ids = [u for u in chat.get("participants", []) if u != msg.sender_id]
+    if recipient_ids:
+        _send_group_push_notifications(msg.chat_id, msg.sender_id, recipient_ids)
+
+    return MessageResponse(**message_item)
+
+
+def _publish_group_message_to_broadcast(
+    chat_id: str,
+    message_id: str,
+    sender_id: str,
+    encrypted_payload: str,
+    sender_key_map: dict
+) -> None:
+    """
+    Publish group message to EventBridge for real-time delivery.
+    
+    Process:
+    1. Message stored in DynamoDB (above)
+    2. Published to EventBridge with GroupChatMessage event
+    3. EventBridge routes to SQS queue
+    4. Worker Lambda consumes and broadcasts to WebSocket connections
+    """
+    try:
+        events_client = boto3.client("events", region_name=os.getenv("AWS_REGION", "eu-west-3"))
+        
+        event_detail = {
+            "detail-type": "GroupChatMessage",
+            "source": "chat.service",
+            "detail": {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "sender_id": sender_id,
+                "encrypted_payload": encrypted_payload,
+                "sender_key_map": sender_key_map,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        }
+        
+        events_client.put_events(Entries=[event_detail])
+        logger.info(f"Published group message {message_id} to EventBridge")
+    except Exception as e:
+        logger.exception(f"Failed to publish group message to EventBridge: {e}")
+        # Non-blocking: message is stored; broadcast will be attempted by polling
+
+
+def _send_group_push_notifications(
+    chat_id: str,
+    sender_id: str,
+    recipient_ids: list[str]
+) -> None:
+    """
+    Send push notifications to group participants.
+    ✅ Respects is_muted setting from GroupParticipants table.
+    """
+    try:
+        # Get sender name for notification
+        sender_resp = users_table.get_item(
+            Key={"PK": f"USER#{sender_id}", "SK": "PROFILE"}
+        )
+        sender_profile = sender_resp.get("Item", {})
+        sender_name = sender_profile.get("first_name", "Someone")
+
+        # ✅ FILTER: Check GroupParticipants.is_muted before sending
+        group_participants_table = boto3.resource("dynamodb").Table("GroupParticipants")
+        
+        unmuted_recipients = []
+        for recipient_id in recipient_ids:
+            # Skip the sender
+            if recipient_id == sender_id:
+                continue
+            
+            try:
+                # Query GroupParticipants for this user's mute setting
+                resp = group_participants_table.get_item(
+                    Key={"chat_id": chat_id, "user_id": recipient_id}
+                )
+                participant_settings = resp.get("Item", {})
+                is_muted = participant_settings.get("is_muted", False)
+                
+                # Only add to recipients if NOT muted
+                if not is_muted:
+                    unmuted_recipients.append(recipient_id)
+                else:
+                    logger.info(f"[PUSH] Skipping notification to muted user {recipient_id}")
+            except Exception as e:
+                logger.warning(f"[PUSH] Could not check mute status for {recipient_id}: {e}")
+                # Default to NOT muted on error (send notification)
+                unmuted_recipients.append(recipient_id)
+        
+        # Send notifications only to unmuted recipients
+        if unmuted_recipients:
+            _send_push_notifications(
+                chat_id,
+                sender_id,
+                unmuted_recipients,
+                title=f"{sender_name} sent a message",
+            )
+            logger.info(f"[PUSH] Sent notifications to {len(unmuted_recipients)} unmuted recipients (out of {len(recipient_ids)})")
+        else:
+            logger.info(f"[PUSH] All {len(recipient_ids)} recipients are muted; no notifications sent")
+            
+    except Exception as e:
+        logger.exception(f"Failed to send group push notifications: {e}")
+
+
+@router.get("/group/{chat_id}/participants")
+def get_group_participants(chat_id: str) -> dict:
+    """
+    Fetch all participants in a group chat with their details.
+    
+    Returns participant list with profile info for UI rendering.
+    """
+    chat = _validate_chat_exists(chat_id)
+    if chat.get("type") != ChatType.GROUP.value:
+        raise HTTPException(status_code=400, detail="Not a group chat")
+
+    participant_ids = chat.get("participants", [])
+    
+    participants = []
+    for user_id in participant_ids:
+        try:
+            user_resp = users_table.get_item(
+                Key={"PK": f"USER#{user_id}", "SK": "PROFILE"}
+            )
+            user_data = user_resp.get("Item", {})
+            participants.append({
+                "user_id": user_id,
+                "first_name": user_data.get("first_name", ""),
+                "last_name": user_data.get("last_name", ""),
+                "profile_picture_url": user_data.get("profile_picture_url"),
+            })
+        except Exception as e:
+            logger.exception(f"Failed to fetch participant {user_id}: {e}")
+            participants.append({
+                "user_id": user_id,
+                "first_name": "Unknown",
+                "last_name": "",
+                "profile_picture_url": None,
+            })
+
+    return {
+        "chat_id": chat_id,
+        "participants": participants,
+        "count": len(participants),
+    }
+
+
+@router.post("/group/{chat_id}/leave")
+def leave_group_chat(chat_id: str, user_id: str) -> dict:
+    """
+    User leaves a group chat.
+    
+    Removes from:
+    - Chats.participants array
+    - GroupParticipants table (user settings)
+    """
+    chat = _validate_user_in_chat(chat_id, user_id)
+    if chat.get("type") != ChatType.GROUP.value:
+        raise HTTPException(status_code=400, detail="Not a group chat")
+
+    try:
+        # Remove from participants set
+        chats_table.update_item(
+            Key={"chat_id": chat_id},
+            UpdateExpression="DELETE participants :user_set",
+            ExpressionAttributeValues={":user_set": {user_id}}
+        )
+        
+        logger.info(f"User {user_id} left group chat {chat_id}")
+        
+        return {
+            "status": "ok",
+            "chat_id": chat_id,
+            "user_id": user_id,
+        }
+    except Exception as e:
+        logger.exception(f"Failed to remove user from group chat: {e}")
+        raise HTTPException(status_code=500, detail="Failed to leave group")
+
+
+@router.get("/group/{chat_id}/settings")
+def get_group_settings(chat_id: str, user_id: str) -> dict:
+    """
+    Get user's settings for a group chat (mute, keep_alive).
+    """
+    _validate_user_in_chat(chat_id, user_id)
+    
+    # Query GroupParticipants table
+    try:
+        resp = boto3.resource("dynamodb").Table("GroupParticipants").get_item(
+            Key={"chat_id": chat_id, "user_id": user_id}
+        )
+        settings = resp.get("Item", {})
+        
+        return {
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "is_muted": settings.get("is_muted", False),
+            "keep_alive": settings.get("keep_alive", False),
+            "joined_at": settings.get("joined_at"),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to fetch group settings: {e}")
+        return {
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "is_muted": False,
+            "keep_alive": False,
+        }
+
+
+@router.post("/group/{chat_id}/settings")
+def update_group_settings(
+    chat_id: str,
+    user_id: str,
+    is_muted: bool | None = None,
+    keep_alive: bool | None = None
+) -> dict:
+    """
+    Update user's group chat settings.
+    
+    - is_muted: Suppress push notifications
+    - keep_alive: Prevent auto-archive after 30 days
+    """
+    _validate_user_in_chat(chat_id, user_id)
+    
+    try:
+        group_participants_table = boto3.resource("dynamodb").Table("GroupParticipants")
+        
+        updates = []
+        values = {}
+        
+        if is_muted is not None:
+            updates.append("is_muted = :muted")
+            values[":muted"] = is_muted
+        
+        if keep_alive is not None:
+            updates.append("keep_alive = :keep")
+            values[":keep"] = keep_alive
+        
+        if not updates:
+            raise HTTPException(status_code=400, detail="No settings to update")
+        
+        group_participants_table.update_item(
+            Key={"chat_id": chat_id, "user_id": user_id},
+            UpdateExpression="SET " + ", ".join(updates),
+            ExpressionAttributeValues=values
+        )
+        
+        return {
+            "status": "ok",
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "is_muted": is_muted,
+            "keep_alive": keep_alive,
+        }
+    except Exception as e:
+        logger.exception(f"Failed to update group settings: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update settings")
 
 
 @router.post("/upload-url")
