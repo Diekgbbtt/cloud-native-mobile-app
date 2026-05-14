@@ -1,8 +1,6 @@
 resource "null_resource" "seed_database" {
   triggers = {
-    # TEMPORARILY DISABLED: timestamp() replaced with static value so seeding
-    # does not re-run on every apply.
-    run_once = "true"
+    always_run = timestamp()
   }
 
   provisioner "local-exec" {

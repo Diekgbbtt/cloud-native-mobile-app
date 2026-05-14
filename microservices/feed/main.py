@@ -282,7 +282,7 @@ def get_friend_circle(user_id: str | None = None, caller_id: str = Depends(get_c
 def _get_spatial_events(user_id: str, lat: float, lon: float, is_around: bool):
     profile = _get_user_profile(user_id)
     try:
-        radius = float(profile.get("radius", 20))
+        radius = float(profile.get("event_discovery_radius_km", 20))
     except ValueError:
         radius = 20.0
 
@@ -293,7 +293,8 @@ def _get_spatial_events(user_id: str, lat: float, lon: float, is_around: bool):
             KeyConditionExpression=Key("is_global").eq("true") & Key("start_time").gt(now_iso)
         )
         global_events = resp.get("Items", [])
-    except Exception:
+    except Exception as e:
+        logger.warning("GlobalEventsTimeIndex query failed: %s", e)
         global_events = []
 
     friend_ids = set(_get_all_friends(user_id))
