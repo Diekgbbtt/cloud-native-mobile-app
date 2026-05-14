@@ -209,7 +209,7 @@ describe('confirmAndSignIn', () => {
       returnValue = await result.current.confirmAndSignIn('test@example.com', 'password', '000000');
     });
 
-    expect(returnValue).toEqual({ success: false });
+    expect(returnValue).toEqual({ success: false, codeInvalid: true });
     expect(mockAlertAlert).toHaveBeenCalledWith('Verification Failed', 'Invalid code');
   });
 
@@ -223,7 +223,7 @@ describe('confirmAndSignIn', () => {
       returnValue = await result.current.confirmAndSignIn('test@example.com', 'password', '123456');
     });
 
-    expect(returnValue).toEqual({ success: false });
+    expect(returnValue).toEqual({ success: false, codeInvalid: true });
     expect(mockAlertAlert).toHaveBeenCalledWith('Confirmation Failed', 'Network unavailable');
   });
 });
