@@ -19,8 +19,8 @@ resource "null_resource" "sync_frontend_env" {
       TF_API_GATEWAY_ID       = module.apigateway.rest_api_id
       TF_WS_API_ID               = module.websocket_api.ws_api_id
       FRONTEND_HOST              = var.server_host
-      LOCALSTACK_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"
-      WS_PUBLIC_URL              = "ws://${var.server_host}:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
+      LOCALSTACK_PUBLIC_ENDPOINT = "https://${var.server_host}"
+      WS_PUBLIC_URL              = "wss://${var.server_host}/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
     }
     command = "${path.root}/../../../scripts/sync-frontend-env.sh"
   }

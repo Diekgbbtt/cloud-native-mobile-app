@@ -68,8 +68,8 @@ if [[ "${HOST}" == "localhost" ]]; then
   LOCALSTACK_ENDPOINT="${LOCALSTACK_PUBLIC_ENDPOINT:-http://${HOST}:4566}"
   WS_URL="${WS_PUBLIC_URL:-ws://${HOST}:4510/_aws/execute-api/${WS_API_ID}/ws}"
 else
-  LOCALSTACK_ENDPOINT="${LOCALSTACK_PUBLIC_ENDPOINT:-http://${HOST}:4566}"
-  WS_URL="${WS_PUBLIC_URL:-ws://${HOST}:4510/_aws/execute-api/${WS_API_ID}/ws}"
+  LOCALSTACK_ENDPOINT="${LOCALSTACK_PUBLIC_ENDPOINT:-https://${HOST}}"
+  WS_URL="${WS_PUBLIC_URL:-wss://${HOST}/_aws/execute-api/${WS_API_ID}/ws}"
 fi
 
 # Extract REST API ID from Terraform output URL, then rebuild with chosen host.
