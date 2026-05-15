@@ -167,7 +167,7 @@ module "media_storage" {
   event_media_bucket     = "event-media"
   dailypost_media_bucket = "dailypost-media"
   chat_media_bucket      = "chat-media"
-  media_public_base_url  = "https://${var.server_host}"
+  media_public_base_url  = "http://${var.server_host}:4566"
 }
 
 module "cognito" {
@@ -324,7 +324,7 @@ module "microservice_user" {
     DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
     S3_ENDPOINT       = "http://host.docker.internal:4566"
     # Patch 4: presigned S3 URLs must use the public IP so the mobile client can reach them
-    S3_PUBLIC_ENDPOINT       = "https://${var.server_host}"
+    S3_PUBLIC_ENDPOINT       = "http://${var.server_host}:4566"
     AWS_REGION               = "eu-west-3"
     AWS_ACCESS_KEY_ID        = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY    = "NO_CREDENTIALS_REQUIRED"
@@ -412,7 +412,7 @@ module "microservice_event" {
     DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
     S3_ENDPOINT       = "http://host.docker.internal:4566"
     # Patch 5: presigned S3 URLs must use the public IP so the mobile client can reach them
-    S3_PUBLIC_ENDPOINT    = "https://${var.server_host}"
+    S3_PUBLIC_ENDPOINT    = "http://${var.server_host}:4566"
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
@@ -448,7 +448,7 @@ module "microservice_chat" {
     DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
     S3_ENDPOINT       = "http://host.docker.internal:4566"
     # Patch 8: presigned S3 URLs must use the public IP so the mobile client can reach them
-    S3_PUBLIC_ENDPOINT    = "https://${var.server_host}"
+    S3_PUBLIC_ENDPOINT    = "http://${var.server_host}:4566"
     AWS_REGION            = "eu-west-3"
     AWS_ACCESS_KEY_ID     = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY = "NO_CREDENTIALS_REQUIRED"
@@ -475,7 +475,7 @@ module "microservice_dailypost" {
     DYNAMODB_ENDPOINT = "http://host.docker.internal:4566"
     S3_ENDPOINT       = "http://host.docker.internal:4566"
     # Patch 7: presigned S3 URLs must use the public IP so the mobile client can reach them
-    S3_PUBLIC_ENDPOINT     = "https://${var.server_host}"
+    S3_PUBLIC_ENDPOINT     = "http://${var.server_host}:4566"
     AWS_REGION             = "eu-west-3"
     AWS_ACCESS_KEY_ID      = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY  = "NO_CREDENTIALS_REQUIRED"
@@ -627,7 +627,7 @@ output "ws_api_id" {
 # Patch 9: WebSocket URL uses server public IP on port 4510 (LocalStack WS server)
 output "websocket_url" {
   description = "WebSocket URL for frontend clients"
-  value       = "wss://${var.server_host}/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
+  value       = "ws://${var.server_host}:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
 }
 
 output "prometheus_url" {

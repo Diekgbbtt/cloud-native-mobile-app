@@ -11,7 +11,9 @@ set -euo pipefail
 # as a fallback.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TF_DIR="${ROOT_DIR}/terraform/environments/dev"
+# TERRAFORM_ENV selects the state directory for manual invocations (no TF_ vars injected).
+# Defaults to "dev". Pass TERRAFORM_ENV=test when running npm run test-server manually.
+TF_DIR="${ROOT_DIR}/terraform/environments/${TERRAFORM_ENV:-dev}"
 OUT_FILE="${ROOT_DIR}/.env.local"
 
 # ---------------------------------------------------------------------------
@@ -66,8 +68,8 @@ if [[ "${HOST}" == "localhost" ]]; then
   LOCALSTACK_ENDPOINT="${LOCALSTACK_PUBLIC_ENDPOINT:-http://${HOST}:4566}"
   WS_URL="${WS_PUBLIC_URL:-ws://${HOST}:4510/_aws/execute-api/${WS_API_ID}/ws}"
 else
-  LOCALSTACK_ENDPOINT="${LOCALSTACK_PUBLIC_ENDPOINT:-https://${HOST}}"
-  WS_URL="${WS_PUBLIC_URL:-wss://${HOST}/_aws/execute-api/${WS_API_ID}/ws}"
+  LOCALSTACK_ENDPOINT="${LOCALSTACK_PUBLIC_ENDPOINT:-http://${HOST}:4566}"
+  WS_URL="${WS_PUBLIC_URL:-ws://${HOST}:4510/_aws/execute-api/${WS_API_ID}/ws}"
 fi
 
 # Extract REST API ID from Terraform output URL, then rebuild with chosen host.
@@ -85,7 +87,12 @@ BFF_LOAD_URL="${API_BASE_URL}/bff/load"
 COGNITO_DOMAIN="${COGNITO_DOMAIN_PREFIX}.auth.${AWS_REGION}.amazoncognito.com"
 COGNITO_ISSUER="https://cognito-idp.${AWS_REGION}.amazonaws.com/${COGNITO_USER_POOL_ID}"
 COGNITO_HOSTED_UI_BASE_URL="https://${COGNITO_DOMAIN}"
-COGNITO_REDIRECT_URI="http://localhost:3000/callback"
+if [[ "${HOST}" == "localhost" ]]; then
+  COGNITO_REDIRECT_URI="http://localhost:3000/callback"
+else
+  # Physical device / remote test env: use Expo Go's custom scheme for OAuth redirect.
+  COGNITO_REDIRECT_URI="${COGNITO_REDIRECT_URI_OVERRIDE:-exp+bubble://expo-development-client/--/callback}"
+fi
 
 # ---------------------------------------------------------------------------
 # Write .env.local
