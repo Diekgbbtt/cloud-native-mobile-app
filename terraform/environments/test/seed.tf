@@ -81,7 +81,7 @@ resource "null_resource" "seed_cognito_test_user" {
           \"event_discovery_radius_km\":{\"N\":\"$radius\"},
           \"account_type\":{\"S\":\"$acct\"},
           \"visibility\":{\"S\":\"$vis\"},
-          \"profile_picture_url\":{\"S\":\"http://${var.server_public_ip}:4566/user-media/$pic\"},
+          \"profile_picture_url\":{\"S\":\"http://${var.server_host}:4566/user-media/$pic\"},
           \"created_at\":{\"S\":\"$ts\"}
         }" >/dev/null
     }

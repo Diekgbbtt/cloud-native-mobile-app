@@ -7,7 +7,7 @@ main.tf is:
   1. Present (not silently dropped).
   2. Wired to the correct module source (delegation chain is intact).
   3. Where the value is deterministic at config-parse time (e.g. string
-     interpolations involving var.server_public_ip), the shape of the value
+     interpolations involving var.server_host), the shape of the value
      expression is correct.
 
 No LocalStack, no terraform plan, no AWS credentials required.
@@ -372,7 +372,7 @@ class TestCrossModuleWiring:
         """
         The ws_url passed to notification_lambdas must use host.docker.internal
         so Lambda containers (running inside LocalStack) can reach the WS server.
-        This is distinct from Patch 9 (the frontend-facing URL uses server_public_ip).
+        This is distinct from Patch 9 (the frontend-facing URL uses server_host).
         """
         block = self._notification_lambdas_block()
         ws_url_line = next(

@@ -151,13 +151,13 @@ class TestS3EndpointSplit:
         assert "S3_PUBLIC_ENDPOINT" in env, (
             f"{service}: S3_PUBLIC_ENDPOINT env var is missing"
         )
-        # Verify it references server_public_ip
+        # Verify it references server_host
         pub_line = next(
             (l for l in env.splitlines() if "S3_PUBLIC_ENDPOINT" in l), None
         )
         assert pub_line is not None
-        assert "server_public_ip" in pub_line, (
-            f"{service}: S3_PUBLIC_ENDPOINT must embed var.server_public_ip"
+        assert "server_host" in pub_line, (
+            f"{service}: S3_PUBLIC_ENDPOINT must embed var.server_host"
         )
         assert "localhost" not in pub_line, (
             f"{service}: S3_PUBLIC_ENDPOINT must not use localhost"

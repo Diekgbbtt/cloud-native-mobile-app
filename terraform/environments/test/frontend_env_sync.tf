@@ -5,7 +5,7 @@ resource "null_resource" "sync_frontend_env" {
     cognito_domain       = module.cognito.cognito_domain
     api_gateway_url      = module.apigateway.api_gateway_url
     ws_api_id            = module.websocket_api.ws_api_id
-    server_public_ip     = var.server_public_ip
+    server_host          = var.server_host
     always_run           = timestamp()
   }
 
@@ -18,7 +18,7 @@ resource "null_resource" "sync_frontend_env" {
       TF_API_GATEWAY_URL      = module.apigateway.api_gateway_url
       TF_API_GATEWAY_ID       = module.apigateway.rest_api_id
       TF_WS_API_ID            = module.websocket_api.ws_api_id
-      FRONTEND_HOST           = var.server_public_ip
+      FRONTEND_HOST           = var.server_host
     }
     command = "${path.root}/../../../scripts/sync-frontend-env.sh"
   }

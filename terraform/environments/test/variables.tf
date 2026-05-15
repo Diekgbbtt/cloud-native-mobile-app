@@ -1,6 +1,7 @@
-variable "server_public_ip" {
-  description = "Public IP of the remote test server. Used to construct media URLs, presigned URLs, and frontend env vars."
+variable "server_host" {
+  description = "Hostname or IP of the test server. Used to construct media URLs, presigned URLs, and frontend env vars."
   type        = string
+  default     = "staging-bubble.com"
 }
 
 variable "geoapify_api_key" {

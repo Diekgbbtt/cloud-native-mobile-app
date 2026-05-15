@@ -29,49 +29,49 @@ VARIABLES_TF = (ENV_DIR / "variables.tf").read_text()
 # ---------------------------------------------------------------------------
 
 class TestVariableDefinition:
-    """Patch prerequisite: server_public_ip must be declared as a required variable."""
+    """Patch prerequisite: server_host must be declared as a variable with a default."""
 
-    def test_server_public_ip_variable_exists(self):
+    def test_server_host_variable_exists(self):
         """
-        ASSERT: variables.tf declares 'server_public_ip'.
+        ASSERT: variables.tf declares 'server_host'.
         Expected: variable block present (source: variables.tf)
         """
-        assert 'variable "server_public_ip"' in VARIABLES_TF, (
-            "server_public_ip variable must be declared in variables.tf"
+        assert 'variable "server_host"' in VARIABLES_TF, (
+            "server_host variable must be declared in variables.tf"
         )
 
-    def test_server_public_ip_has_no_default(self):
+    def test_server_host_has_default(self):
         """
-        ASSERT: server_public_ip has no default (required at runtime).
-        Expected: no 'default' line inside the server_public_ip block.
+        ASSERT: server_host has a default value so terraform plan/apply
+        does not require it to be supplied at every invocation.
+        Expected: default = "staging-bubble.com" inside the server_host block.
         """
-        # Extract the block content
         match = re.search(
-            r'variable\s+"server_public_ip"\s*\{([^}]+)\}',
+            r'variable\s+"server_host"\s*\{([^}]+)\}',
             VARIABLES_TF,
             re.DOTALL,
         )
-        assert match, "server_public_ip variable block not found"
+        assert match, "server_host variable block not found"
         block = match.group(1)
-        assert "default" not in block, (
-            "server_public_ip must not have a default — it must be supplied at "
-            "apply-time so presigned URLs point to the correct server"
+        assert "default" in block, (
+            "server_host must have a default value so it is not required at "
+            "every apply — presigned URLs default to the known staging domain"
         )
 
-    def test_server_public_ip_is_string_type(self):
+    def test_server_host_is_string_type(self):
         """
-        ASSERT: server_public_ip is typed as string.
+        ASSERT: server_host is typed as string.
         Expected: type = string (source: variables.tf)
         """
         match = re.search(
-            r'variable\s+"server_public_ip"\s*\{([^}]+)\}',
+            r'variable\s+"server_host"\s*\{([^}]+)\}',
             VARIABLES_TF,
             re.DOTALL,
         )
-        assert match, "server_public_ip variable block not found"
+        assert match, "server_host variable block not found"
         block = match.group(1)
         assert 'type        = string' in block or 'type = string' in block, (
-            "server_public_ip must be typed as string"
+            "server_host must be typed as string"
         )
 
 
@@ -82,19 +82,19 @@ class TestVariableDefinition:
 class TestPatch1MediaPublicBaseUrl:
     """
     Patch 1: media_public_base_url passed to media_storage module must use
-    var.server_public_ip so mobile clients on the remote network reach
-    LocalStack's S3 via the public IP, not localhost.
+    var.server_host so mobile clients on the remote network reach
+    LocalStack's S3 via the server hostname, not localhost.
     """
 
-    def test_media_storage_module_passes_server_public_ip_as_base_url(self):
+    def test_media_storage_module_passes_server_host_as_base_url(self):
         """
         ASSERT: media_storage module call sets media_public_base_url to
-                'http://${var.server_public_ip}:4566'.
+                'http://${var.server_host}:4566'.
         Expected: literal string present in main.tf (source: Patch 1 comment)
         """
-        assert 'media_public_base_url  = "http://${var.server_public_ip}:4566"' in MAIN_TF, (
+        assert 'media_public_base_url  = "http://${var.server_host}:4566"' in MAIN_TF, (
             "Patch 1: media_public_base_url must be set to "
-            "'http://${var.server_public_ip}:4566' in the media_storage module call"
+            "'http://${var.server_host}:4566' in the media_storage module call"
         )
 
     def test_media_public_base_url_does_not_use_localhost(self):
@@ -148,7 +148,7 @@ class TestPatch1MediaPublicBaseUrl:
 class TestS3PublicEndpointPatches:
     """
     Patches 4, 5, 7, 8: S3_PUBLIC_ENDPOINT env var in user, event, dailypost,
-    and chat microservice task definitions must use var.server_public_ip.
+    and chat microservice task definitions must use var.server_host.
     """
 
     def _extract_service_block(self, service_name: str) -> str:
@@ -160,50 +160,50 @@ class TestS3PublicEndpointPatches:
         assert match, f"microservice_{service_name} module block not found"
         return match.group(1)
 
-    def test_user_s3_public_endpoint_uses_server_public_ip(self):
+    def test_user_s3_public_endpoint_uses_server_host(self):
         """
-        ASSERT (Patch 4): user microservice S3_PUBLIC_ENDPOINT uses server_public_ip.
-        Expected: S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"
+        ASSERT (Patch 4): user microservice S3_PUBLIC_ENDPOINT uses server_host.
+        Expected: S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"
         """
         block = self._extract_service_block("user")
-        assert 'S3_PUBLIC_ENDPOINT       = "http://${var.server_public_ip}:4566"' in block, (
-            "Patch 4: user S3_PUBLIC_ENDPOINT must use var.server_public_ip"
+        assert 'S3_PUBLIC_ENDPOINT       = "http://${var.server_host}:4566"' in block, (
+            "Patch 4: user S3_PUBLIC_ENDPOINT must use var.server_host"
         )
 
-    def test_event_s3_public_endpoint_uses_server_public_ip(self):
+    def test_event_s3_public_endpoint_uses_server_host(self):
         """
-        ASSERT (Patch 5): event microservice S3_PUBLIC_ENDPOINT uses server_public_ip.
-        Expected: S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"
+        ASSERT (Patch 5): event microservice S3_PUBLIC_ENDPOINT uses server_host.
+        Expected: S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"
         """
         block = self._extract_service_block("event")
-        assert 'S3_PUBLIC_ENDPOINT    = "http://${var.server_public_ip}:4566"' in block, (
-            "Patch 5: event S3_PUBLIC_ENDPOINT must use var.server_public_ip"
+        assert 'S3_PUBLIC_ENDPOINT    = "http://${var.server_host}:4566"' in block, (
+            "Patch 5: event S3_PUBLIC_ENDPOINT must use var.server_host"
         )
 
-    def test_dailypost_s3_public_endpoint_uses_server_public_ip(self):
+    def test_dailypost_s3_public_endpoint_uses_server_host(self):
         """
-        ASSERT (Patch 7): dailypost microservice S3_PUBLIC_ENDPOINT uses server_public_ip.
-        Expected: S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"
+        ASSERT (Patch 7): dailypost microservice S3_PUBLIC_ENDPOINT uses server_host.
+        Expected: S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"
         """
         block = self._extract_service_block("dailypost")
-        assert 'S3_PUBLIC_ENDPOINT     = "http://${var.server_public_ip}:4566"' in block, (
-            "Patch 7: dailypost S3_PUBLIC_ENDPOINT must use var.server_public_ip"
+        assert 'S3_PUBLIC_ENDPOINT     = "http://${var.server_host}:4566"' in block, (
+            "Patch 7: dailypost S3_PUBLIC_ENDPOINT must use var.server_host"
         )
 
-    def test_chat_s3_public_endpoint_uses_server_public_ip(self):
+    def test_chat_s3_public_endpoint_uses_server_host(self):
         """
-        ASSERT (Patch 8): chat microservice S3_PUBLIC_ENDPOINT uses server_public_ip.
-        Expected: S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"
+        ASSERT (Patch 8): chat microservice S3_PUBLIC_ENDPOINT uses server_host.
+        Expected: S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"
         """
         block = self._extract_service_block("chat")
-        assert 'S3_PUBLIC_ENDPOINT    = "http://${var.server_public_ip}:4566"' in block, (
-            "Patch 8: chat S3_PUBLIC_ENDPOINT must use var.server_public_ip"
+        assert 'S3_PUBLIC_ENDPOINT    = "http://${var.server_host}:4566"' in block, (
+            "Patch 8: chat S3_PUBLIC_ENDPOINT must use var.server_host"
         )
 
     def test_no_localhost_in_s3_public_endpoints(self):
         """
         ASSERT: none of the S3_PUBLIC_ENDPOINT values use localhost.
-        Expected: all four services use var.server_public_ip (source: patches 4,5,7,8)
+        Expected: all four services use var.server_host (source: patches 4,5,7,8)
         """
         for service in ("user", "event", "dailypost", "chat"):
             block = self._extract_service_block(service)
@@ -287,14 +287,14 @@ class TestPatch9SqsUrlRewrite:
 
 class TestPatch9WebsocketUrl:
     """
-    Patch 9: websocket_url output must use var.server_public_ip on port 4510
+    Patch 9: websocket_url output must use var.server_host on port 4510
     so frontend clients on remote devices connect to the correct WS endpoint.
     """
 
-    def test_websocket_url_output_uses_server_public_ip(self):
+    def test_websocket_url_output_uses_server_host(self):
         """
-        ASSERT: websocket_url output embeds var.server_public_ip.
-        Expected: ws://${var.server_public_ip}:4510/...
+        ASSERT: websocket_url output embeds var.server_host.
+        Expected: ws://${var.server_host}:4510/...
                   (source: Patch 9 comment in main.tf)
         """
         assert 'output "websocket_url"' in MAIN_TF, (
@@ -307,14 +307,14 @@ class TestPatch9WebsocketUrl:
         )
         assert match, "websocket_url output block not found"
         block = match.group(1)
-        assert "var.server_public_ip" in block, (
-            "Patch 9: websocket_url must embed var.server_public_ip"
+        assert "var.server_host" in block, (
+            "Patch 9: websocket_url must embed var.server_host"
         )
 
     def test_websocket_url_output_uses_port_4510(self):
         """
         ASSERT: The 'value' line inside the websocket_url output block contains :4510.
-        Expected: ws://${var.server_public_ip}:4510/... in the value assignment.
+        Expected: ws://${var.server_host}:4510/... in the value assignment.
         Strategy: iterate lines, enter the websocket_url output block, find the value line.
         This avoids regex brace-counting issues with ${...} interpolations.
         """
@@ -471,13 +471,13 @@ class TestSeedConfiguration:
                 f"offending line: {line.strip()}"
             )
 
-    def test_seed_tf_uses_server_public_ip_in_profile_pictures(self):
+    def test_seed_tf_uses_server_host_in_profile_pictures(self):
         """
-        ASSERT: profile_picture_url in seed data uses var.server_public_ip.
-        Expected: http://${var.server_public_ip}:4566/user-media/ prefix
+        ASSERT: profile_picture_url in seed data uses var.server_host.
+        Expected: http://${var.server_host}:4566/user-media/ prefix
         """
-        assert "${var.server_public_ip}" in SEED_TF, (
-            "seed.tf must embed var.server_public_ip in seeded profile_picture_url values "
+        assert "${var.server_host}" in SEED_TF, (
+            "seed.tf must embed var.server_host in seeded profile_picture_url values "
             "so image URLs point to the correct server"
         )
 
@@ -488,26 +488,26 @@ class TestSeedConfiguration:
 
 class TestFrontendEnvSyncWiring:
     """
-    frontend_env_sync.tf must propagate server_public_ip through the sync
-    trigger so the frontend .env.local is regenerated when the IP changes.
+    frontend_env_sync.tf must propagate server_host through the sync
+    trigger so the frontend .env.local is regenerated when the host changes.
     """
 
-    def test_sync_trigger_includes_server_public_ip(self):
+    def test_sync_trigger_includes_server_host(self):
         """
-        ASSERT: sync_frontend_env null_resource triggers include server_public_ip.
-        Expected: server_public_ip = var.server_public_ip in triggers block
+        ASSERT: sync_frontend_env null_resource triggers include server_host.
+        Expected: server_host = var.server_host in triggers block
         """
-        assert "server_public_ip" in FRONTEND_SYNC_TF, (
-            "frontend_env_sync.tf must include server_public_ip in sync triggers "
-            "so .env.local is regenerated when the server IP changes"
+        assert "server_host" in FRONTEND_SYNC_TF, (
+            "frontend_env_sync.tf must include server_host in sync triggers "
+            "so .env.local is regenerated when the server host changes"
         )
 
     def test_sync_provisioner_passes_frontend_host(self):
         """
-        ASSERT: local-exec provisioner environment sets FRONTEND_HOST to var.server_public_ip.
-        Expected: FRONTEND_HOST = var.server_public_ip (source: frontend_env_sync.tf)
+        ASSERT: local-exec provisioner environment sets FRONTEND_HOST to var.server_host.
+        Expected: FRONTEND_HOST = var.server_host (source: frontend_env_sync.tf)
         """
-        assert "FRONTEND_HOST           = var.server_public_ip" in FRONTEND_SYNC_TF, (
-            "FRONTEND_HOST must be set to var.server_public_ip so sync-frontend-env.sh "
-            "writes the correct LAN/public IP into .env.local"
+        assert "FRONTEND_HOST           = var.server_host" in FRONTEND_SYNC_TF, (
+            "FRONTEND_HOST must be set to var.server_host so sync-frontend-env.sh "
+            "writes the correct host into .env.local"
         )
