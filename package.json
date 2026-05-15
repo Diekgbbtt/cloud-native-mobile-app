@@ -12,8 +12,8 @@
     "ios": "npm run sync-env && expo run:ios",
     "web": "npm run sync-env && expo start --web",
     "lint": "expo lint",
-    "test-server": "npx expo start --tunnel",
-    "test-server:direct": "npx expo start --host $SERVER_PUBLIC_IP",
+    "test-server": "FRONTEND_HOST=staging-bubble.com npm run sync-env && npx expo start --tunnel",
+    "test-server:direct": "FRONTEND_HOST=staging-bubble.com npm run sync-env && npx expo start --host staging-bubble.com",
     "test:notification": "python3 scripts/e2e_notification_foreground.py",
     "test": "jest --coverage"
   },
