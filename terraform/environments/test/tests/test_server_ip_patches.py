@@ -76,7 +76,7 @@ class TestVariableDefinition:
 
 
 # ---------------------------------------------------------------------------
-# RUN BLOCK 2: Patch 1 — media_public_base_url uses server_public_ip
+# RUN BLOCK 2: Patch 1 — media_public_base_url uses server_host
 # ---------------------------------------------------------------------------
 
 class TestPatch1MediaPublicBaseUrl:
@@ -123,7 +123,7 @@ class TestPatch1MediaPublicBaseUrl:
         """
         ASSERT: the top-level media_public_base_url output in main.tf delegates
                 to module.media_storage.media_public_base_url (which is the
-                server_public_ip-based URL).
+                server_host-based URL).
         Expected: output block delegates to module (source: main.tf outputs section)
         """
         assert 'output "media_public_base_url"' in MAIN_TF, (
@@ -282,7 +282,7 @@ class TestPatch9SqsUrlRewrite:
 
 
 # ---------------------------------------------------------------------------
-# RUN BLOCK 5: Patch 9 — WebSocket URL uses server_public_ip on port 4510
+# RUN BLOCK 5: Patch 9 — WebSocket URL uses server_host on port 4510
 # ---------------------------------------------------------------------------
 
 class TestPatch9WebsocketUrl:
@@ -483,7 +483,7 @@ class TestSeedConfiguration:
 
 
 # ---------------------------------------------------------------------------
-# RUN BLOCK 8: Frontend env sync — server_public_ip wired into sync trigger
+# RUN BLOCK 8: Frontend env sync — server_host wired into sync trigger
 # ---------------------------------------------------------------------------
 
 class TestFrontendEnvSyncWiring:

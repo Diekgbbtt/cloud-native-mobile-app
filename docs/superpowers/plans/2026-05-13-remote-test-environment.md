@@ -4,7 +4,7 @@
 
 **Goal:** Add a `terraform/environments/test/` environment that exposes the full Bubble stack on a remote Linux server so external iOS/Android devices can connect and test end-to-end.
 
-**Architecture:** New Terraform environment mirrors `dev/` but overrides localhost-bound values with `var.server_public_ip`. Two shared modules (`monitoring`) are extended with new optional variables whose defaults preserve dev behaviour. Four microservices gain a second S3 client used exclusively for presigned URL generation, so device-facing URLs embed the server's public IP rather than `host.docker.internal`.
+**Architecture:** New Terraform environment mirrors `dev/` but overrides localhost-bound values with `var.server_host`. Two shared modules (`monitoring`) are extended with new optional variables whose defaults preserve dev behaviour. Four microservices gain a second S3 client used exclusively for presigned URL generation, so device-facing URLs embed the server's public IP rather than `host.docker.internal`.
 
 **Tech Stack:** Terraform ≥ 1.5, LocalStack Pro, FastAPI (Python 3.11), Expo / React Native, bash
 
@@ -26,7 +26,7 @@
 | `microservices/dailypost/dynamo.py` | Modify | Add `s3_presigned` client |
 | `microservices/dailypost/main.py` | Modify | Import and use `s3_presigned` at presigned URL call |
 | `microservices/chat/main.py` | Modify | Add inline `s3_presigned_client`, use at presigned URL call |
-| `terraform/environments/test/variables.tf` | Create | `server_public_ip`, `smtp_password`, `geoapify_api_key` |
+| `terraform/environments/test/variables.tf` | Create | `server_host`, `smtp_password`, `geoapify_api_key` |
 | `terraform/environments/test/seed.tf` | Create | Copy of dev seed, parameterised with server IP |
 | `terraform/environments/test/frontend_env_sync.tf` | Create | Injects `FRONTEND_HOST` into provisioner env |
 | `terraform/environments/test/main.tf` | Create | Full module orchestration with test overrides |
@@ -482,7 +482,7 @@ mkdir -p terraform/environments/test
 Create `terraform/environments/test/variables.tf` with this exact content:
 
 ```hcl
-variable "server_public_ip" {
+variable "server_host" {
   description = "Public IP of the remote test server. Used to construct media URLs, presigned URLs, and frontend env vars."
   type        = string
 }
@@ -543,10 +543,10 @@ In `terraform/environments/test/seed.tf`, find the line (inside the `null_resour
 Replace with:
 
 ```
-          \"profile_picture_url\":{\"S\":\"http://${var.server_public_ip}:4566/user-media/$pic\"},
+          \"profile_picture_url\":{\"S\":\"http://${var.server_host}:4566/user-media/$pic\"},
 ```
 
-`${var.server_public_ip}` is Terraform interpolation (evaluated before the script runs). `$pic` is a bash variable in the script (remains as-is).
+`${var.server_host}` is Terraform interpolation (evaluated before the script runs). `$pic` is a bash variable in the script (remains as-is).
 
 - [ ] **Step 3: Review seed.sh for additional localhost references**
 
@@ -582,7 +582,7 @@ resource "null_resource" "sync_frontend_env" {
     cognito_domain       = module.cognito.cognito_domain
     api_gateway_url      = module.apigateway.api_gateway_url
     ws_api_id            = module.websocket_api.ws_api_id
-    server_public_ip     = var.server_public_ip
+    server_host     = var.server_host
     always_run           = timestamp()
   }
 
@@ -595,7 +595,7 @@ resource "null_resource" "sync_frontend_env" {
       TF_API_GATEWAY_URL      = module.apigateway.api_gateway_url
       TF_API_GATEWAY_ID       = module.apigateway.rest_api_id
       TF_WS_API_ID            = module.websocket_api.ws_api_id
-      FRONTEND_HOST           = var.server_public_ip
+      FRONTEND_HOST           = var.server_host
     }
     command = "${path.root}/../../../scripts/sync-frontend-env.sh"
   }
@@ -658,7 +658,7 @@ module "media_storage" {
   event_media_bucket     = "event-media"
   dailypost_media_bucket = "dailypost-media"
   chat_media_bucket      = "chat-media"
-  media_public_base_url  = "http://${var.server_public_ip}:4566"
+  media_public_base_url  = "http://${var.server_host}:4566"
 }
 ```
 
@@ -709,7 +709,7 @@ module "monitoring" {
 In the `module "microservice_user"` block, inside the `environment = {` map, add:
 
 ```hcl
-    S3_PUBLIC_ENDPOINT       = "http://${var.server_public_ip}:4566"
+    S3_PUBLIC_ENDPOINT       = "http://${var.server_host}:4566"
 ```
 
 Place it directly after the existing `S3_ENDPOINT` line.
@@ -720,7 +720,7 @@ In the `module "microservice_event"` block's `environment = {` map:
 
 Add after `S3_ENDPOINT`:
 ```hcl
-    S3_PUBLIC_ENDPOINT            = "http://${var.server_public_ip}:4566"
+    S3_PUBLIC_ENDPOINT            = "http://${var.server_host}:4566"
 ```
 
 Change:
@@ -738,7 +738,7 @@ to:
 In `module "microservice_dailypost"`, add after `S3_ENDPOINT`:
 
 ```hcl
-    S3_PUBLIC_ENDPOINT       = "http://${var.server_public_ip}:4566"
+    S3_PUBLIC_ENDPOINT       = "http://${var.server_host}:4566"
 ```
 
 - [ ] **Step 8: Patch — chat microservice: add S3_PUBLIC_ENDPOINT**
@@ -746,7 +746,7 @@ In `module "microservice_dailypost"`, add after `S3_ENDPOINT`:
 In `module "microservice_chat"`, add after `S3_ENDPOINT`:
 
 ```hcl
-    S3_PUBLIC_ENDPOINT       = "http://${var.server_public_ip}:4566"
+    S3_PUBLIC_ENDPOINT       = "http://${var.server_host}:4566"
 ```
 
 - [ ] **Step 9: Patch — fix websocket_url output**
@@ -765,7 +765,7 @@ Replace with:
 ```hcl
 output "websocket_url" {
   description = "WebSocket URL for frontend clients"
-  value       = "ws://${var.server_public_ip}:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
+  value       = "ws://${var.server_host}:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
 }
 ```
 
@@ -805,7 +805,7 @@ Create a minimal `terraform.tfvars` for validation only (do not commit):
 
 ```bash
 cat > /tmp/test-validate.tfvars <<'EOF'
-server_public_ip = "1.2.3.4"
+server_host = "staging-bubble.com"
 EOF
 terraform validate -var-file=/tmp/test-validate.tfvars
 ```
@@ -917,7 +917,7 @@ Ran against spec `docs/superpowers/specs/2026-05-13-remote-test-environment-desi
 | Spec requirement | Covered by |
 |---|---|
 | §4.1 test/ environment structure (4 files) | Tasks 7, 8, 9, 10 |
-| §4.2 server_public_ip variable | Task 7 |
+| §4.2 server_host variable | Task 7 |
 | §4.3a media_storage public URL override | Task 10 step 2 |
 | §4.3b notification_lambdas ws_url fix | Task 10 step 3 |
 | §4.3c S3_PUBLIC_ENDPOINT for 4 microservices | Tasks 3–6 (Python), Task 10 steps 5–8 (Terraform) |

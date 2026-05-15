@@ -58,22 +58,29 @@ echo "Using host: ${HOST}"
 # Build URLs
 # ---------------------------------------------------------------------------
 
+# For non-localhost hosts (remote test server), default to HTTPS/WSS with no
+# explicit port — traffic goes through nginx on 443. Terraform provisioner can
+# still inject LOCALSTACK_PUBLIC_ENDPOINT / WS_PUBLIC_URL to override explicitly.
+AWS_REGION="eu-west-3"
+if [[ "${HOST}" == "localhost" ]]; then
+  LOCALSTACK_ENDPOINT="${LOCALSTACK_PUBLIC_ENDPOINT:-http://${HOST}:4566}"
+  WS_URL="${WS_PUBLIC_URL:-ws://${HOST}:4510/_aws/execute-api/${WS_API_ID}/ws}"
+else
+  LOCALSTACK_ENDPOINT="${LOCALSTACK_PUBLIC_ENDPOINT:-https://${HOST}}"
+  WS_URL="${WS_PUBLIC_URL:-wss://${HOST}/_aws/execute-api/${WS_API_ID}/ws}"
+fi
+
 # Extract REST API ID from Terraform output URL, then rebuild with chosen host.
 if echo "${API_GATEWAY_URL}" | grep -q "_aws/execute-api"; then
   REST_API_ID=$(echo "${API_GATEWAY_URL}" | sed 's|.*execute-api/||' | cut -d'/' -f1)
   STAGE_NAME=$(echo "${API_GATEWAY_URL}" | sed 's|.*/||')
-  API_BASE_URL="http://${HOST}:4566/_aws/execute-api/${REST_API_ID}/${STAGE_NAME}"
+  API_BASE_URL="${LOCALSTACK_ENDPOINT}/_aws/execute-api/${REST_API_ID}/${STAGE_NAME}"
 else
   # Fallback for old subdomain format
   REST_API_ID=$(echo "${API_GATEWAY_URL}" | sed 's|http://||' | cut -d'.' -f1)
   STAGE_NAME=$(echo "${API_GATEWAY_URL}" | sed 's|.*/||')
-  API_BASE_URL="http://${HOST}:4566/_aws/execute-api/${REST_API_ID}/${STAGE_NAME}"
+  API_BASE_URL="${LOCALSTACK_ENDPOINT}/_aws/execute-api/${REST_API_ID}/${STAGE_NAME}"
 fi
-
-# LocalStack WS clients connect on port 4510 (internal WS server), not 4566.
-AWS_REGION="eu-west-3"
-LOCALSTACK_ENDPOINT="http://${HOST}:4566"
-WS_URL="ws://${HOST}:4510/_aws/execute-api/${WS_API_ID}/ws"
 BFF_LOAD_URL="${API_BASE_URL}/bff/load"
 COGNITO_DOMAIN="${COGNITO_DOMAIN_PREFIX}.auth.${AWS_REGION}.amazoncognito.com"
 COGNITO_ISSUER="https://cognito-idp.${AWS_REGION}.amazonaws.com/${COGNITO_USER_POOL_ID}"
@@ -91,7 +98,7 @@ cat > "${OUT_FILE}" <<EOF
 EXPO_PUBLIC_LAN_HOST=${HOST}
 EXPO_PUBLIC_API_BASE_URL=${API_BASE_URL}
 EXPO_PUBLIC_COGNITO_CLIENT_ID=${COGNITO_CLIENT_ID}
-EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT=http://${HOST}:4566
+EXPO_PUBLIC_COGNITO_AUTH_ENDPOINT=${LOCALSTACK_ENDPOINT}
 EXPO_PUBLIC_COGNITO_REGION=${AWS_REGION}
 EXPO_PUBLIC_COGNITO_DOMAIN=${COGNITO_DOMAIN}
 EXPO_PUBLIC_COGNITO_ISSUER=${COGNITO_ISSUER}

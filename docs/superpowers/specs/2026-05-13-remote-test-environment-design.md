@@ -40,9 +40,9 @@ In test:
 
 ```
 Mobile device (physical or iOS Simulator on remote Mac)
-  → <server_public_ip>:4566  (API Gateway, LocalStack)
-  → <server_public_ip>:4510  (WebSocket, LocalStack)
-  → <server_public_ip>:8081  (Expo Metro, --tunnel or --host)
+  → <server_host>:4566  (API Gateway, LocalStack)
+  → <server_host>:4510  (WebSocket, LocalStack)
+  → <server_host>:8081  (Expo Metro, --tunnel or --host)
 ```
 
 Inside the server, container-to-host routing continues to use `host.docker.internal` — the same mechanism as dev — but this requires explicit injection on Linux Docker Engine (see §5).
@@ -56,16 +56,16 @@ Inside the server, container-to-host routing continues to use `host.docker.inter
 ```
 terraform/environments/test/
 ├── main.tf                  # module orchestration — mirrors dev with overrides
-├── variables.tf             # new: server_public_ip + smtp_password + geoapify_api_key
+├── variables.tf             # new: server_host + smtp_password + geoapify_api_key
 ├── seed.tf                  # copied from dev unchanged
 ├── frontend_env_sync.tf     # extended: FRONTEND_HOST injected
-└── terraform.tfvars         # on server only, not committed: contains server_public_ip
+└── terraform.tfvars         # on server only, not committed: contains server_host
 ```
 
 ### 4.2 Variables (`variables.tf`)
 
 ```hcl
-variable "server_public_ip" {
+variable "server_host" {
   description = "Public IP of the remote test server. Used to construct media URLs and frontend env."
   type        = string
 }
@@ -88,7 +88,7 @@ variable "smtp_password" {
 `terraform.tfvars` on the server (not committed):
 
 ```
-server_public_ip = "<actual_server_ip>"
+server_host = "staging-bubble.com"
 smtp_password    = "<value>"
 geoapify_api_key = "<value>"
 ```
@@ -107,7 +107,7 @@ module "media_storage" {
   event_media_bucket     = "event-media"
   dailypost_media_bucket = "dailypost-media"
   chat_media_bucket      = "chat-media"
-  media_public_base_url  = "http://${var.server_public_ip}:4566"  # override default localhost
+  media_public_base_url  = "http://${var.server_host}:4566"  # override default localhost
 }
 ```
 
@@ -130,7 +130,7 @@ In dev, `ws_url` uses `localhost:4510`. Inside a Lambda container on Linux Docke
 The four microservices that generate presigned URLs (user, event, dailypost, chat) each receive a new env var:
 
 ```hcl
-S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"
+S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"
 ```
 
 `S3_ENDPOINT` (used for all internal S3 SDK calls, i.e. `host.docker.internal:4566`) stays unchanged. `S3_PUBLIC_ENDPOINT` is used only when constructing presigned URLs returned to clients — see §7.
@@ -175,7 +175,7 @@ Dev currently outputs `ws://localhost:4566/...` (wrong port). Test corrects this
 
 ```hcl
 output "websocket_url" {
-  value = "ws://${var.server_public_ip}:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
+  value = "ws://${var.server_host}:4510/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
 }
 ```
 
@@ -191,7 +191,7 @@ environment = {
   TF_API_GATEWAY_URL      = module.apigateway.api_gateway_url
   TF_API_GATEWAY_ID       = module.apigateway.rest_api_id
   TF_WS_API_ID            = module.websocket_api.ws_api_id
-  FRONTEND_HOST           = var.server_public_ip   # new — was missing, defaulted to localhost
+  FRONTEND_HOST           = var.server_host   # new — was missing, defaulted to localhost
 }
 ```
 
@@ -285,16 +285,16 @@ s3_presigned = boto3.client("s3", endpoint_url=_s3_public_endpoint, **_aws_kwarg
 
 All calls to `generate_presigned_url()` are changed from `s3.generate_presigned_url(...)` to `s3_presigned.generate_presigned_url(...)`. All other S3 calls (`put_object`, `head_object`, etc.) remain on the internal `s3` client.
 
-In dev, `S3_PUBLIC_ENDPOINT` is not set, so `s3_presigned` falls back to `S3_ENDPOINT` (`host.docker.internal:4566`) — which works for the iOS simulator on `localhost` because `sync-frontend-env.sh` already remaps the host IP. In test, `S3_PUBLIC_ENDPOINT=http://<server_public_ip>:4566` and presigned URLs are externally reachable.
+In dev, `S3_PUBLIC_ENDPOINT` is not set, so `s3_presigned` falls back to `S3_ENDPOINT` (`host.docker.internal:4566`) — which works for the iOS simulator on `localhost` because `sync-frontend-env.sh` already remaps the host IP. In test, `S3_PUBLIC_ENDPOINT=http://<server_host>:4566` and presigned URLs are externally reachable.
 
 **Variable naming per service in `test/main.tf`:**
 
 | Service | Existing env key | New env key |
 |---------|-----------------|-------------|
-| user | `S3_ENDPOINT = "http://host.docker.internal:4566"` | `S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"` |
-| event | `S3_ENDPOINT = "http://host.docker.internal:4566"` | `S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"` |
-| dailypost | `S3_ENDPOINT = "http://host.docker.internal:4566"` | `S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"` |
-| chat | `S3_ENDPOINT = "http://host.docker.internal:4566"` | `S3_PUBLIC_ENDPOINT = "http://${var.server_public_ip}:4566"` |
+| user | `S3_ENDPOINT = "http://host.docker.internal:4566"` | `S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"` |
+| event | `S3_ENDPOINT = "http://host.docker.internal:4566"` | `S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"` |
+| dailypost | `S3_ENDPOINT = "http://host.docker.internal:4566"` | `S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"` |
+| chat | `S3_ENDPOINT = "http://host.docker.internal:4566"` | `S3_PUBLIC_ENDPOINT = "http://${var.server_host}:4566"` |
 
 ---
 
@@ -334,7 +334,7 @@ The Metro bundler must run on the server and be reachable from external devices.
 **Option A — Direct host binding (public IP on a local interface):**
 
 ```bash
-npx expo start --host <server_public_ip>
+npx expo start --host <server_host>
 ```
 
 Works when `ip addr show` lists the public IP on an interface. Port 8081 must be reachable from external IPs.

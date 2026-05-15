@@ -65,7 +65,7 @@ To expose the full stack on a remote Linux server so external iOS/Android device
    ```bash
    cd terraform/environments/test
    # Create terraform.tfvars (not committed):
-   echo 'server_public_ip = "<your-server-ip>"' > terraform.tfvars
+   echo 'server_host = "staging-bubble.com"' > terraform.tfvars
    terraform init && terraform apply
    ```
 

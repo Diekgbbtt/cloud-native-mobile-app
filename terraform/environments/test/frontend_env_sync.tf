@@ -17,8 +17,10 @@ resource "null_resource" "sync_frontend_env" {
       TF_COGNITO_DOMAIN       = module.cognito.cognito_domain
       TF_API_GATEWAY_URL      = module.apigateway.api_gateway_url
       TF_API_GATEWAY_ID       = module.apigateway.rest_api_id
-      TF_WS_API_ID            = module.websocket_api.ws_api_id
-      FRONTEND_HOST           = var.server_host
+      TF_WS_API_ID               = module.websocket_api.ws_api_id
+      FRONTEND_HOST              = var.server_host
+      LOCALSTACK_PUBLIC_ENDPOINT = "https://${var.server_host}"
+      WS_PUBLIC_URL              = "wss://${var.server_host}/_aws/execute-api/${module.websocket_api.ws_api_id}/ws"
     }
     command = "${path.root}/../../../scripts/sync-frontend-env.sh"
   }

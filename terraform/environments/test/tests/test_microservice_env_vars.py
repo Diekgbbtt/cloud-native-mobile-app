@@ -7,7 +7,7 @@ environment has the correct environment variables wired.
 Key contracts asserted:
   - DYNAMODB_ENDPOINT uses host.docker.internal (not localhost)
   - S3_ENDPOINT / S3_PUBLIC_ENDPOINT correctly split: S3_ENDPOINT=host.docker.internal
-    for direct calls; S3_PUBLIC_ENDPOINT uses var.server_public_ip for presigned URLs
+    for direct calls; S3_PUBLIC_ENDPOINT uses var.server_host for presigned URLs
   - Table name env vars match the DynamoDB table names defined by the dynamodb module
   - Bucket name env vars are wired from module.media_storage outputs (not hardcoded)
   - AVP (Amazon Verified Permissions) env vars are consistent across enabled services
@@ -133,7 +133,7 @@ class TestS3EndpointSplit:
     """
     Services with S3 access must have two separate endpoint env vars:
       S3_ENDPOINT         = host.docker.internal (for direct service→S3 calls)
-      S3_PUBLIC_ENDPOINT  = var.server_public_ip  (for presigned URL generation)
+      S3_PUBLIC_ENDPOINT  = var.server_host  (for presigned URL generation)
     """
 
     SERVICES_WITH_S3 = ["user", "event", "chat", "dailypost"]
