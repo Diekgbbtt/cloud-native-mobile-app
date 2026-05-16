@@ -1,0 +1,157 @@
+groups:
+  - name: slo_alerts
+    rules:
+
+      # --- AVAILABILITY: CORE API ENDPOINTS ---
+      - alert: CoreAvailabilityCritical
+        expr: |
+          (
+            sum(rate(http_request_total{status_code=~"5.."}[5m]))
+            /
+            sum(rate(http_request_total[5m])) > 0.072
+          )
+          AND
+          (
+            sum(rate(http_request_total{status_code=~"5.."}[1h]))
+            /
+            sum(rate(http_request_total[1h])) > 0.072
+          )
+        labels:
+          severity: critical
+
+      - alert: CoreAvailabilityWarning
+        expr: |
+          (
+            sum(rate(http_request_total{status_code=~"5.."}[2h]))
+            /
+            sum(rate(http_request_total[2h])) > 0.015
+          )
+          AND
+          (
+            sum(rate(http_request_total{status_code=~"5.."}[1d]))
+            /
+            sum(rate(http_request_total[1d])) > 0.015
+          )
+        labels:
+          severity: warning
+
+      # --- HTTP LATENCY ---
+      - alert: CoreLatencyCritical
+        expr: |
+          (
+            sum(rate(http_requests_latency_count[5m]))
+            - sum(rate(http_requests_latency_bucket{le="0.5"}[5m]))
+          ) / sum(rate(http_requests_latency_count[5m])) > 0.5
+          AND
+          (
+            sum(rate(http_requests_latency_count[1h]))
+            - sum(rate(http_requests_latency_bucket{le="0.5"}[1h]))
+          ) / sum(rate(http_requests_latency_count[1h])) > 0.5
+        labels:
+          severity: critical
+
+      - alert: CoreLatencyWarning
+        expr: |
+          (
+            sum(rate(http_requests_latency_count[2h]))
+            - sum(rate(http_requests_latency_bucket{le="0.5"}[2h]))
+          ) / sum(rate(http_requests_latency_count[2h])) > 0.1
+          AND
+          (
+            sum(rate(http_requests_latency_count[1d]))
+            - sum(rate(http_requests_latency_bucket{le="0.5"}[1d]))
+          ) / sum(rate(http_requests_latency_count[1d])) > 0.1
+        labels:
+          severity: warning
+
+      # --- HTTP ERRORS ---
+      - alert: ServiceErrorsCritical
+        expr: |
+          (
+            sum(rate(http_requests_latency_count{status_code=~"5.."}[5m]))
+            / sum(rate(http_requests_latency_count[5m])) > 0.1
+          )
+          AND
+          (
+            sum(rate(http_requests_latency_count{status_code=~"5.."}[1h]))
+            / sum(rate(http_requests_latency_count[1h])) > 0.1
+          )
+        labels:
+          severity: critical
+
+      - alert: ServiceErrorsWarning
+        expr: |
+          (
+            sum(rate(http_requests_latency_count{status_code=~"5.."}[6h]))
+            / sum(rate(http_requests_latency_count[6h])) > 0.02
+          )
+          AND
+          (
+            sum(rate(http_requests_latency_count{status_code=~"5.."}[3d]))
+            / sum(rate(http_requests_latency_count[3d])) > 0.02
+          )
+        labels:
+          severity: warning
+
+      # --- BACKEND API LATENCY (le="0.25" — nearest bucket below 0.3) ---
+      - alert: BackendLatencyCritical
+        expr: |
+          (
+            sum(rate(http_requests_latency_count[2m]))
+            - sum(rate(http_requests_latency_bucket{le="0.25"}[2m]))
+          ) / sum(rate(http_requests_latency_count[2m])) >= 1.0
+          AND
+          (
+            sum(rate(http_requests_latency_count[30m]))
+            - sum(rate(http_requests_latency_bucket{le="0.25"}[30m]))
+          ) / sum(rate(http_requests_latency_count[30m])) >= 1.0
+        labels:
+          severity: critical
+
+      - alert: BackendLatencyWarning
+        expr: |
+          (
+            sum(rate(http_requests_latency_count[1h]))
+            - sum(rate(http_requests_latency_bucket{le="0.25"}[1h]))
+          ) / sum(rate(http_requests_latency_count[1h])) > 0.2
+          AND
+          (
+            sum(rate(http_requests_latency_count[12h]))
+            - sum(rate(http_requests_latency_bucket{le="0.25"}[12h]))
+          ) / sum(rate(http_requests_latency_count[12h])) > 0.2
+        labels:
+          severity: warning
+
+      # --- EDGE CASES ---
+      - alert: HighErrorRateShortTerm
+        expr: |
+          sum(rate(http_request_total{status_code=~"5.."}[1m]))
+          /
+          sum(rate(http_request_total[1m])) > 0.2
+        labels:
+          severity: critical
+        annotations:
+          summary: "Massive error spike detected"
+          description: "Over 20% of requests in the last 1 minute are failing."
+
+      - alert: ErrorBudgetHalfConsumedMidMonth
+        expr: |
+          sum(rate(http_request_total{status_code=~"5.."}[15d]))
+          /
+          sum(rate(http_request_total[15d])) > 0.005
+        labels:
+          severity: warning
+        annotations:
+          summary: "Error budget depleting too fast"
+          description: "50% of the monthly error budget has been consumed in only 15 days."
+
+      - alert: SustainedErrorBudgetBurn
+        expr: |
+          sum(rate(http_request_total{status_code=~"5.."}[6h]))
+          /
+          sum(rate(http_request_total[6h])) > 0.01
+        labels:
+          severity: warning
+        annotations:
+          summary: "6h error rate exceeds total budget"
+          description: "The error rate over the last 6 hours is higher than the allowed 1% threshold."

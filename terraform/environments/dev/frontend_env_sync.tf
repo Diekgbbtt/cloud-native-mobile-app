@@ -4,11 +4,22 @@ resource "null_resource" "sync_frontend_env" {
     cognito_user_pool_id = module.cognito.cognito_user_pool_id
     cognito_domain       = module.cognito.cognito_domain
     api_gateway_url      = module.apigateway.api_gateway_url
+    ws_api_id            = module.websocket_api.ws_api_id
+    # Always re-run so the detected LAN IP is refreshed on every apply
+    always_run = timestamp()
   }
 
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
-    command     = "${path.root}/../../../scripts/sync-frontend-env.sh"
+    environment = {
+      TF_COGNITO_CLIENT_ID    = module.cognito.cognito_client_id
+      TF_COGNITO_USER_POOL_ID = module.cognito.cognito_user_pool_id
+      TF_COGNITO_DOMAIN       = module.cognito.cognito_domain
+      TF_API_GATEWAY_URL      = module.apigateway.api_gateway_url
+      TF_API_GATEWAY_ID       = module.apigateway.rest_api_id
+      TF_WS_API_ID            = module.websocket_api.ws_api_id
+    }
+    command = "${path.root}/../../../scripts/sync-frontend-env.sh"
   }
 
   depends_on = [
@@ -16,7 +27,9 @@ resource "null_resource" "sync_frontend_env" {
     null_resource.build_microservice_images,
     null_resource.seed_database,
     null_resource.seed_cognito_test_user,
+    null_resource.api_gateway_redeploy_trigger,
     module.cognito,
-    module.apigateway
+    module.apigateway,
+    module.websocket_api
   ]
 }

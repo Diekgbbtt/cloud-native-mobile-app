@@ -41,13 +41,18 @@ The system is implemented using the following DynamoDB tables:
 - Events
 - Content
 - Chat
+- DailyPosts
+- Newsletters
 - Notifications
+- Connections
 
 Each table stores **multiple entity types** using structured PK/SK prefixes.
 
 ---
 
 ### Users Table
+
+**GSIs**: `SKIndex` — hash_key=`SK`, projection=ALL. Enables reverse lookups by sort key (e.g. find all `PROFILE` items, or all items with a given SK prefix across partitions).
 
 #### Key Schema
 
@@ -66,15 +71,20 @@ SK = PROFILE
   "email": "alice@example.com",
   "location_lat": 47.3769,
   "location_lon": 8.5417,
+  "location_updated_at": "2026-04-27T08:00:00Z",
   "event_discovery_radius_km": 20,
   "account_type": "USER",
   "created_at": "2026-03-05T10:00:00Z"
 }
 ```
 
+`location_updated_at` is refreshed by the `PATCH /user/location` endpoint (called from the FE `LocationContext` on app foreground / 5 min interval / 200 m movement). Treated as stale after 24 h by the feed and ping-dispatcher distance gates.
+
 ---
 
 ### SocialGraph Table
+
+Managed exclusively by the `social` microservice (port 3007). Every relationship is stored as **two symmetric items** — one for each direction — so each user can query their own `PK` to see all their relationships without a GSI.
 
 #### Key Schema
 
@@ -83,16 +93,29 @@ PK = USER#{user_id}
 SK = FRIEND#{friend_id}
 ```
 
-#### Example Item
+#### Status values
+
+| `status` | Meaning |
+|---|---|
+| `PENDING` | Friend request sent but not yet answered. `initiated_by` field holds the requester's `user_id`. Present on both sides. |
+| `FRIENDS` | Request accepted. `initiated_by` is removed. Present on both sides. |
+
+A rejected or deleted relationship removes both items entirely — no tombstone record is kept.
+
+#### Example Items
+
+Pending request (alice → bob):
 
 ```json
-{
-  "PK": "USER#123",
-  "SK": "FRIEND#456",
-  "status": "ACCEPTED",
-  "is_close_friend": true,
-  "created_at": "2026-03-05T11:00:00Z"
-}
+{ "PK": "USER#alice", "SK": "FRIEND#bob",   "status": "PENDING", "initiated_by": "alice", "created_at": "2026-03-31T10:00:00Z" }
+{ "PK": "USER#bob",   "SK": "FRIEND#alice", "status": "PENDING", "initiated_by": "alice", "created_at": "2026-03-31T10:00:00Z" }
+```
+
+After acceptance:
+
+```json
+{ "PK": "USER#alice", "SK": "FRIEND#bob",   "status": "FRIENDS", "created_at": "2026-03-31T10:00:00Z" }
+{ "PK": "USER#bob",   "SK": "FRIEND#alice", "status": "FRIENDS", "created_at": "2026-03-31T10:00:00Z" }
 ```
 
 ---
@@ -151,6 +174,12 @@ SK = MEDIA#{timestamp}
 
 ### Events Table
 
+**GSIs**:
+- `EventScopeStartIndex` — hash_key=`event_scope`, range_key=`start_time`, projection=ALL. Supports geo/time discovery queries.
+- `CreatedByTimeIndex` — hash_key=`created_by`, range_key=`start_time`, projection=ALL. Supports fetching events created by a specific user in chronological order.
+- `EventGeohashIndex` — hash_key=`geohash5`, range_key=`start_time`, projection=ALL. Geohash-based proximity discovery (precision-5 ≈ 5 km cell). Read paths that don't traverse the friend graph (e.g. future "events near me" queries) can scan the caller's cell and 8 neighbours, then filter by Haversine distance.
+- `GlobalEventsTimeIndex` — hash_key=`is_global`, range_key=`start_time`, projection=ALL. Supports fetching globally visible events chronologically.
+
 #### Event Metadata
 
 ##### Key Schema
@@ -166,15 +195,23 @@ SK = METADATA
 {
   "PK": "EVENT#987",
   "SK": "METADATA",
-  "creator_id": "123",
-  "event_scope": "PERSONAL",
-  "event_horizon": "DAILY_PLAN",
+  "created_by": "123",
+  "event_type": "SPONTANEOUS",
   "title": "Drinks tonight",
+  "place": {
+    "name": "Sky Bar",
+    "formatted_address": "Sky Bar, Zurich",
+    "city": "Zurich",
+    "country": "Switzerland",
+    "source": "geoapify"
+  },
   "location_lat": 47.38,
   "location_lon": 8.54,
-  "radius_km": 10,
+  "geohash5": "u0qjd",
+  "is_global": "true",
   "participant_limit": 8,
   "start_time": "2026-03-05T20:00:00Z",
+  "visibility": "FRIEND_CIRCLE",
   "created_at": "2026-03-05T17:00:00Z"
 }
 ```
@@ -251,18 +288,20 @@ SK = PARTICIPANT#{user_id}
 
 ```
 PK = CHAT#{chat_id}
-SK = MESSAGE#{timestamp}
+SK = MSG#{iso_timestamp}#{sender}
 ```
+
+The SK includes both the timestamp and sender so messages from the same sender never overwrite each other. DynamoDB sorts items by SK lexicographically, so querying by `PK` returns messages in chronological order automatically.
 
 ##### Example
 
 ```json
 {
   "PK": "CHAT#321",
-  "SK": "MESSAGE#1710005555",
-  "sender_id": "456",
-  "ciphertext_payload": "encrypted_blob_here",
-  "created_at": "2026-03-05T19:00:00Z"
+  "SK": "MSG#2026-03-31T19:00:00.123456+00:00#456",
+  "sender": "456",
+  "text": "Hey, are you coming tonight?",
+  "sent_at": "2026-03-31T19:00:00.123456+00:00"
 }
 ```
 
@@ -287,6 +326,31 @@ SK = NOTIF#{timestamp}
   "reference_id": "EVENT#987",
   "is_read": false,
   "created_at": "2026-03-05T17:45:00Z"
+}
+```
+
+---
+
+### Connections Table
+
+Stores active WebSocket connection records written by the `ws_connect_handler` Lambda on `$connect`. Records expire automatically via DynamoDB TTL on the `ttl` attribute.
+
+**GSIs**: `UserConnectionsIndex` — hash_key=`SK`, projection=ALL. Enables the notification dispatcher to look up all active connections for a given user by querying `SK = USER#{user_id}`.
+
+#### Key Schema
+
+```
+PK = CONNECTION#{connection_id}
+SK = USER#{user_id}
+```
+
+#### Example Item
+
+```json
+{
+  "PK": "CONNECTION#abc123",
+  "SK": "USER#456",
+  "ttl": 1770000000
 }
 ```
 
@@ -337,7 +401,9 @@ Terraform will create the following DynamoDB tables inside the LocalStack enviro
 - Events
 - Content
 - Chat
+- DailyPosts
 - Notifications
+- Connections
 
 These tables implement the NoSQL schema described in this document and provide the persistence layer for the social media platform.
 
@@ -359,4 +425,17 @@ cd terraform/modules/dynamodb
 terraform test
 ```
 
-**Covered assertions**: all 6 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `Notifications`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on the Events table with `event_scope`/`start_time` keys and `ALL` projection, no GSI on any other table.
+**Covered assertions**: all 9 table names (`Users`, `SocialGraph`, `Events`, `Content`, `Chat`, `DailyPosts`, `Newsletters`, `Notifications`, `Connections`), `PAY_PER_REQUEST` billing mode, `PK` (HASH) + `SK` (RANGE) key schema on every table, `EventScopeStartIndex` GSI on Events (`event_scope`/`start_time`, ALL projection), `CreatedByTimeIndex` GSI on Events (`created_by`/`start_time`, ALL projection), `EventGeohashIndex` GSI on Events (`geohash5`/`start_time`, ALL projection), `SKIndex` GSI on Users (`SK`, ALL projection), `UserConnectionsIndex` GSI on Connections (`SK`, ALL projection), TTL enabled on Connections.
+
+## Testing
+
+To run the integration tests for the DynamoDB schemas:
+
+```bash
+./test_dynamodb.sh
+```
+
+**What is Covered:**
+- Verifies that all tables are created.
+- Asserts that all tables have the correct `PK` and `SK` definitions per the schema design.
+- Integrates with LocalStack and `awslocal` for execution.

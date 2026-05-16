@@ -61,3 +61,47 @@ class TestFeedSearch:
         r = feed_client.get("/feed/search", params={"username": "ghost"})
         assert r.status_code == 200
         assert r.json() is None
+
+class TestGlobalFeedAround:
+    def test_feed_around_happy_path(self, feed_client):
+        r = feed_client.get("/feed/around", params={"user_id": "u1", "lat": 40.7128, "lon": -74.0060})
+        assert r.status_code == 200
+        assert "items" in r.json()
+
+    def test_feed_around_missing_lat(self, feed_client):
+        r = feed_client.get("/feed/around", params={"user_id": "u1", "lon": -74.0060})
+        assert r.status_code == 400
+
+    def test_feed_around_missing_lon(self, feed_client):
+        r = feed_client.get("/feed/around", params={"user_id": "u1", "lat": 40.7128})
+        assert r.status_code == 400
+
+    def test_feed_around_invalid_lat(self, feed_client):
+        r = feed_client.get("/feed/around", params={"user_id": "u1", "lat": "abc", "lon": -74.0060})
+        assert r.status_code == 400
+
+    def test_feed_around_invalid_lon(self, feed_client):
+        r = feed_client.get("/feed/around", params={"user_id": "u1", "lat": 40.7128, "lon": "abc"})
+        assert r.status_code == 400
+
+class TestGlobalFeedBeyond:
+    def test_feed_beyond_happy_path(self, feed_client):
+        r = feed_client.get("/feed/beyond", params={"user_id": "u1", "lat": 40.7128, "lon": -74.0060})
+        assert r.status_code == 200
+        assert "items" in r.json()
+
+    def test_feed_beyond_missing_lat(self, feed_client):
+        r = feed_client.get("/feed/beyond", params={"user_id": "u1", "lon": -74.0060})
+        assert r.status_code == 400
+
+    def test_feed_beyond_missing_lon(self, feed_client):
+        r = feed_client.get("/feed/beyond", params={"user_id": "u1", "lat": 40.7128})
+        assert r.status_code == 400
+
+    def test_feed_beyond_invalid_lat(self, feed_client):
+        r = feed_client.get("/feed/beyond", params={"user_id": "u1", "lat": "abc", "lon": -74.0060})
+        assert r.status_code == 400
+
+    def test_feed_beyond_invalid_lon(self, feed_client):
+        r = feed_client.get("/feed/beyond", params={"user_id": "u1", "lat": 40.7128, "lon": "abc"})
+        assert r.status_code == 400

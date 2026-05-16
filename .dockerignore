@@ -1,0 +1,16 @@
+node_modules
+.git
+android
+terraform
+localstack-data
+mobile
+app
+assets
+components
+constants
+data
+docs
+.expo
+.idea
+.github
+.claude

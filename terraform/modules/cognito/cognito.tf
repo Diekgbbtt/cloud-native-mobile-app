@@ -5,11 +5,6 @@
 resource "aws_cognito_user_pool" "users_pool" {
   name = "mvp-users-pool"
 
-  # Keep user pool ID stable across applies unless explicitly tainted/replaced.
-  lifecycle {
-    prevent_destroy = true
-  }
-
   password_policy {
     minimum_length    = 8
     require_uppercase = true
@@ -23,6 +18,12 @@ resource "aws_cognito_user_pool" "users_pool" {
   # Enable email verification
   email_configuration {
     email_sending_account = "COGNITO_DEFAULT"
+  }
+
+  verification_message_template {
+    default_email_option = "CONFIRM_WITH_CODE"
+    email_subject        = "Confirm Your Account for Bubble"
+    email_message        = "Welcome to Bubble! Your verification code is {####}. If you didn't sign up for a Bubble account, please ignore this email."
   }
 
   # Enable MFA (optional but recommended)
@@ -56,15 +57,10 @@ resource "aws_cognito_user_pool" "users_pool" {
 # =====================================================
 
 resource "aws_cognito_user_pool_client" "users_client" {
-  name                                 = "mvp-users-client"
-  user_pool_id                         = aws_cognito_user_pool.users_pool.id
-  generate_secret                      = false
+  name            = "mvp-users-client"
+  user_pool_id    = aws_cognito_user_pool.users_pool.id
+  generate_secret = false
 
-  # Keep app client ID stable across applies unless explicitly tainted/replaced.
-  lifecycle {
-    prevent_destroy = true
-  }
-  
   # Authentication flows
   explicit_auth_flows = [
     "ALLOW_USER_PASSWORD_AUTH",
@@ -73,17 +69,17 @@ resource "aws_cognito_user_pool_client" "users_client" {
   ]
 
   # OAuth configuration
-  allowed_oauth_flows          = ["code", "implicit"]
-  allowed_oauth_scopes         = ["openid", "email", "profile"]
+  allowed_oauth_flows                  = ["code", "implicit"]
+  allowed_oauth_scopes                 = ["openid", "email", "profile"]
   allowed_oauth_flows_user_pool_client = true
-  supported_identity_providers = ["COGNITO","Google"]
-  
+  supported_identity_providers         = ["COGNITO"]
+
   # Callback URLs for OAuth flow
   callback_urls = [
     "http://localhost:3000/callback",
     "http://localhost:8000/callback",
     "http://localhost:3000/auth/callback",
-    "exp://localhost:19000/--/callback"  # For Expo
+    "exp://localhost:19000/--/callback" # For Expo
   ]
 
   # Logout URLs
@@ -102,7 +98,6 @@ resource "aws_cognito_user_pool_client" "users_client" {
     refresh_token = "days"
   }
 
-  # Prevent user existence errors (security best practice)
   prevent_user_existence_errors = "ENABLED"
 }
 
@@ -117,8 +112,8 @@ resource "aws_cognito_identity_provider" "google" {
   provider_type = "Google"
 
   provider_details = {
-    client_id     = "***REDACTED***"        # Replace with actual Google client ID
-    client_secret = "***REDACTED***"    # Replace with actual Google client secret
+    client_id        = "***REDACTED***"
+    client_secret    = var.google_client_secret
     authorize_scopes = "openid email profile"
   }
 
@@ -139,11 +134,6 @@ resource "aws_cognito_identity_provider" "google" {
 resource "aws_cognito_user_pool_domain" "main" {
   domain       = "simpleauth-asesocialmedia-users-000000000000"
   user_pool_id = aws_cognito_user_pool.users_pool.id
-
-  # Keep hosted domain stable to avoid auth callback drift.
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 

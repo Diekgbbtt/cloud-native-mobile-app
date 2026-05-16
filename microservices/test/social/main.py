@@ -1,0 +1,571 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from botocore.exceptions import ClientError
+from boto3.dynamodb.conditions import Key, Attr
+from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import httpx
+import json
+import traceback
+import os
+from dynamo import social_graph_table
+
+
+USER_SERVICE_URL = os.getenv("USER_SERVICE_URL", "http://localhost:3001")
+
+
+# ---------------------------------------------------------
+# Utilities
+# ---------------------------------------------------------
+
+def convert_decimals(obj):
+    """
+    Recursively convert Decimal objects to float/int for JSON serialization.
+    DynamoDB returns numbers as Decimal, which json.dumps() cannot serialize.
+    """
+    if isinstance(obj, list):
+        return [convert_decimals(i) for i in obj]
+    elif isinstance(obj, dict):
+        return {k: convert_decimals(v) for k, v in obj.items()}
+    elif isinstance(obj, Decimal):
+        # Convert Decimal to int if it's a whole number, otherwise float
+        if obj % 1 == 0:
+            return int(obj)
+        return float(obj)
+    return obj
+
+
+# ---------------------------------------------------------
+# Models
+# ---------------------------------------------------------
+
+class FriendRequestBody(BaseModel):
+    from_user_id: str
+    to_user_id: str
+
+
+class FriendActionBody(BaseModel):
+    user_id: str
+    friend_id: str
+
+
+class ToggleCloseBody(BaseModel):
+    user_id: str
+    friend_id: str
+    close: bool
+
+
+# ---------------------------------------------------------
+# Router
+# ---------------------------------------------------------
+
+router = APIRouter(prefix="/social")
+
+
+@router.post("/request")
+def send_friend_request(req: FriendRequestBody):
+    """Send a friend request. Creates a PENDING entry on both sides."""
+    try:
+        if req.from_user_id == req.to_user_id:
+            raise HTTPException(status_code=400, detail="Cannot send a friend request to yourself")
+
+        existing = social_graph_table.get_item(
+            Key={"PK": f"USER#{req.from_user_id}", "SK": f"FRIEND#{req.to_user_id}"}
+        ).get("Item")
+        if existing:
+            raise HTTPException(status_code=409, detail="Friendship or request already exists")
+
+        now = datetime.now(timezone.utc).isoformat()
+        social_graph_table.put_item(Item={
+            "PK": f"USER#{req.from_user_id}",
+            "SK": f"FRIEND#{req.to_user_id}",
+            "status": "PENDING",
+            "initiated_by": req.from_user_id,
+            "created_at": now,
+        })
+        social_graph_table.put_item(Item={
+            "PK": f"USER#{req.to_user_id}",
+            "SK": f"FRIEND#{req.from_user_id}",
+            "status": "PENDING",
+            "initiated_by": req.from_user_id,
+            "created_at": now,
+        })
+        return {"status": "PENDING", "from_user_id": req.from_user_id, "to_user_id": req.to_user_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error sending friend request: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to send request: {str(e)}")
+
+
+@router.post("/accept")
+def accept_friend_request(req: FriendActionBody):
+    """Accept a received friend request. Both sides become FRIENDS."""
+    try:
+        requester_item = social_graph_table.get_item(
+            Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"}
+        ).get("Item")
+        if not requester_item or requester_item.get("status") != "PENDING":
+            raise HTTPException(status_code=404, detail="Pending friend request not found")
+        if requester_item.get("initiated_by") != req.friend_id:
+            raise HTTPException(status_code=400, detail="No incoming request from this user")
+
+        for pk_user, sk_user in [
+            (req.user_id, req.friend_id),
+            (req.friend_id, req.user_id),
+        ]:
+            social_graph_table.update_item(
+                Key={"PK": f"USER#{pk_user}", "SK": f"FRIEND#{sk_user}"},
+                UpdateExpression="SET #s = :s REMOVE initiated_by",
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={":s": "FRIENDS"},
+            )
+        return {"status": "FRIENDS", "user_id": req.user_id, "friend_id": req.friend_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error accepting friend request: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to accept request: {str(e)}")
+
+
+@router.post("/reject")
+def reject_friend_request(req: FriendActionBody):
+    """Reject a received friend request. Removes both PENDING entries."""
+    try:
+        requester_item = social_graph_table.get_item(
+            Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"}
+        ).get("Item")
+        if not requester_item or requester_item.get("status") != "PENDING":
+            raise HTTPException(status_code=404, detail="Pending friend request not found")
+        if requester_item.get("initiated_by") != req.friend_id:
+            raise HTTPException(status_code=400, detail="No incoming request from this user")
+
+        social_graph_table.delete_item(Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"})
+        social_graph_table.delete_item(Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"})
+        return {"status": "REJECTED", "user_id": req.user_id, "friend_id": req.friend_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error rejecting friend request: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to reject request: {str(e)}")
+
+
+@router.delete("/friendship")
+def delete_friendship(req: FriendActionBody):
+    """Remove an existing friendship. Deletes both sides."""
+    try:
+        existing = social_graph_table.get_item(
+            Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
+        ).get("Item")
+        if not existing or existing.get("status") != "FRIENDS":
+            raise HTTPException(status_code=404, detail="Friendship not found")
+
+        social_graph_table.delete_item(Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"})
+        social_graph_table.delete_item(Key={"PK": f"USER#{req.friend_id}", "SK": f"FRIEND#{req.user_id}"})
+        return {"deleted": True, "user_id": req.user_id, "friend_id": req.friend_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error deleting friendship: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to delete friendship: {str(e)}")
+
+
+@router.get("/friends")
+def get_friends(user_id: str):
+    """Return all accepted friends for a user with enriched profile data."""
+    try:
+        resp = social_graph_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+            FilterExpression=Attr("status").eq("FRIENDS"),
+        )
+        friends = []
+        for item in resp.get("Items", []):
+            try:
+                friend_id = item.get("SK", "").removeprefix("FRIEND#")
+                friends.append(friend_id)
+            except Exception as item_err:
+                print(f"[SOCIAL_SVC] Error parsing friend item: {item_err}")
+        
+        # Enrich friend data by fetching user profiles
+        enriched_friends = []
+        for friend_id in friends:
+            try:
+                async_client = httpx.Client()
+                profile_resp = async_client.get(
+                    f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}",
+                    headers={"Authorization": "Bearer system-service"},
+                    timeout=5.0,
+                )
+                if profile_resp.status_code == 200:
+                    profile = profile_resp.json()
+                    enriched_friends.append({
+                        "user_id": profile.get("user_id"),
+                        "username": profile.get("username"),
+                        "first_name": profile.get("first_name"),
+                        "last_name": profile.get("last_name"),
+                        "profile_picture_url": profile.get("profile_picture_url"),
+                    })
+                else:
+                    print(f"[SOCIAL_SVC] Failed to fetch profile for {friend_id}: {profile_resp.status_code}")
+            except Exception as e:
+                print(f"[SOCIAL_SVC] Error enriching friend {friend_id}: {e}")
+        
+        result = {"user_id": user_id, "friends": enriched_friends}
+        result = convert_decimals(result)
+        return result
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error fetching friends: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to fetch friends: {str(e)}")
+
+
+@router.get("/enriched-friends")
+async def get_friends_enriched(user_id: str):
+    """
+    Return all accepted friends for a user with enriched profile data.
+    Fetches friend profiles from the user service.
+    Endpoint: GET /social/enriched-friends?user_id={user_id}
+    """
+    print(f"[SOCIAL_SVC] Fetching enriched friends for user_id: {user_id}")
+    
+    try:
+        # Validate input
+        if not user_id:
+            raise ValueError("user_id must be provided")
+        
+        # Get friend IDs from social graph
+        print(f"[SOCIAL_SVC] Querying social graph for friends of {user_id}")
+        resp = social_graph_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+            FilterExpression=Attr("status").eq("FRIENDS"),
+        )
+        
+        # Extract friend IDs from DynamoDB items
+        items = resp.get("Items", [])
+        print(f"[SOCIAL_SVC] Query returned {len(items)} items")
+        
+        friend_ids = []
+        close_by_id: dict[str, bool] = {}
+        for item in items:
+            try:
+                sk = item.get("SK", "")
+                if sk:
+                    friend_id = sk.removeprefix("FRIEND#")
+                    friend_ids.append(friend_id)
+                    close_by_id[friend_id] = bool(item.get("close", False))
+            except Exception as item_err:
+                print(f"[SOCIAL_SVC] Error parsing item: {item_err}, item: {item}")
+        
+        print(f"[SOCIAL_SVC] Extracted {len(friend_ids)} friend IDs, fetching profiles...")
+
+        if not friend_ids:
+            print(f"[SOCIAL_SVC] No friends found for user {user_id}")
+            return {"user_id": user_id, "friends": []}
+
+        # Fetch profiles from user service
+        enriched_friends = []
+        async with httpx.AsyncClient(timeout=10) as client:
+            for friend_id in friend_ids:
+                try:
+                    profile_url = f"{USER_SERVICE_URL}/user/profile?user_id={friend_id}"
+                    print(f"[SOCIAL_SVC] Fetching profile from: {profile_url}")
+                    
+                    profile_resp = await client.get(profile_url)
+                    
+                    if profile_resp.status_code == 200:
+                        try:
+                            profile = profile_resp.json()
+                            print(f"[SOCIAL_SVC] Profile response for {friend_id}: {profile}")
+                            
+                            enriched_friends.append({
+                                "user_id": profile.get("user_id", friend_id),
+                                "username": profile.get("username", ""),
+                                "first_name": profile.get("first_name", ""),
+                                "last_name": profile.get("last_name", ""),
+                                "profile_picture_url": profile.get("profile_picture_url") or None,
+                                "created_at": profile.get("created_at"),
+                                "close": close_by_id.get(friend_id, False),
+                            })
+                            print(f"[SOCIAL_SVC] ✓ Fetched profile for friend {friend_id}")
+                        except json.JSONDecodeError as json_err:
+                            print(f"[SOCIAL_SVC] Failed to parse JSON response from user service: {json_err}")
+                            print(f"[SOCIAL_SVC] Response text: {profile_resp.text}")
+                            enriched_friends.append({"user_id": friend_id})
+                    else:
+                        error_detail = profile_resp.text if profile_resp.text else "Unknown error"
+                        print(f"[SOCIAL_SVC] Failed to fetch profile for {friend_id}: HTTP {profile_resp.status_code} - {error_detail}")
+                        enriched_friends.append({"user_id": friend_id})
+                        
+                except Exception as profile_err:
+                    print(f"[SOCIAL_SVC] Error fetching profile for {friend_id}: {type(profile_err).__name__}: {profile_err}")
+                    traceback.print_exc()
+                    enriched_friends.append({"user_id": friend_id})
+
+        print(f"[SOCIAL_SVC] ✓ Enriched friends retrieved: {len(enriched_friends)} profiles")
+        
+        # Convert Decimals to JSON-serializable types
+        result = {"user_id": user_id, "friends": enriched_friends}
+        result = convert_decimals(result)
+        return result
+
+    except Exception as e:
+        error_msg = f"{type(e).__name__}: {str(e)}"
+        print(f"[SOCIAL_SVC] ✗ Error fetching enriched friends: {error_msg}")
+        traceback.print_exc()
+        
+        # Return detailed error response
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch friends: {error_msg}"
+        )
+
+
+@router.get("/pending")
+def get_pending(user_id: str):
+    """Return pending requests sent and received by a user."""
+    try:
+        resp = social_graph_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+            FilterExpression=Attr("status").eq("PENDING"),
+        )
+        sent = []
+        received = []
+        for item in resp.get("Items", []):
+            try:
+                other_id = item.get("SK", "").removeprefix("FRIEND#")
+                entry = {
+                    "friend_id": other_id,
+                    "created_at": item.get("created_at"),
+                }
+                if item.get("initiated_by") == user_id:
+                    sent.append(entry)
+                else:
+                    received.append(entry)
+            except Exception as item_err:
+                print(f"[SOCIAL_SVC] Error parsing pending item: {item_err}")
+        
+        result = {"user_id": user_id, "sent": sent, "received": received}
+        result = convert_decimals(result)
+        return result
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error fetching pending requests: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to fetch pending requests: {str(e)}")
+
+
+@router.get("/status")
+def get_status(user_id: str, other_user_id: str):
+    """Return the friendship status between two users."""
+    print(f"[SOCIAL_SVC] Checking status between {user_id} and {other_user_id}")
+    try:
+        item = social_graph_table.get_item(
+            Key={"PK": f"USER#{user_id}", "SK": f"FRIEND#{other_user_id}"}
+        ).get("Item")
+
+        if not item:
+            print(f"[SOCIAL_SVC] No relationship found, returning NONE")
+            return {"user_id": user_id, "other_user_id": other_user_id, "status": "NONE"}
+
+        status = item.get("status", "NONE")
+        
+        if status == "FRIENDS":
+            print(f"[SOCIAL_SVC] Status is FRIENDS")
+            return {"user_id": user_id, "other_user_id": other_user_id, "status": "FRIENDS"}
+
+        if status == "PENDING":
+            direction = "PENDING_SENT" if item.get("initiated_by") == user_id else "PENDING_RECEIVED"
+            print(f"[SOCIAL_SVC] Status is PENDING ({direction})")
+            return {"user_id": user_id, "other_user_id": other_user_id, "status": direction}
+
+        print(f"[SOCIAL_SVC] Status is {status}")
+        return {"user_id": user_id, "other_user_id": other_user_id, "status": status}
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error checking status: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to check status: {str(e)}")
+
+
+@router.get("/status/{target_user_id}")
+def get_status_path(user_id: str, target_user_id: str):
+    """Return the friendship status between two users (path-based endpoint).
+    
+    Query params:
+    - user_id: current user (can be the authenticated user)
+    - target_user_id: the user to check status with (from path)
+    
+    Returns: { status: NONE | FRIENDS | PENDING_SENT | PENDING_RECEIVED }
+    """
+    print(f"[SOCIAL_SVC] Checking status (path) from {user_id} to {target_user_id}")
+    try:
+        if user_id == target_user_id:
+            raise HTTPException(status_code=400, detail="Cannot check status with yourself")
+        
+        item = social_graph_table.get_item(
+            Key={"PK": f"USER#{user_id}", "SK": f"FRIEND#{target_user_id}"}
+        ).get("Item")
+
+        if not item:
+            print(f"[SOCIAL_SVC] No relationship found, status is NONE")
+            return {"status": "NONE"}
+
+        status = item.get("status", "NONE")
+        
+        if status == "FRIENDS":
+            print(f"[SOCIAL_SVC] Status is FRIENDS")
+            return {"status": "FRIENDS"}
+
+        if status == "PENDING":
+            direction = "PENDING_SENT" if item.get("initiated_by") == user_id else "PENDING_RECEIVED"
+            print(f"[SOCIAL_SVC] Status is {direction}")
+            return {"status": direction}
+
+        print(f"[SOCIAL_SVC] Status is {status}")
+        return {"status": status}
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Status lookup error: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to check status: {str(e)}")
+
+
+@router.get("/pending-requests")
+async def get_pending_requests(user_id: str):
+    """
+    Return all INCOMING pending friend requests for a user with enriched profile data.
+    Filters for requests where the current user is the recipient (not the initiator).
+    Endpoint: GET /social/pending-requests?user_id={user_id}
+    """
+    print(f"[SOCIAL_SVC] Fetching enriched pending requests for user_id: {user_id}")
+    
+    try:
+        if not user_id:
+            raise ValueError("user_id must be provided")
+        
+        # Get all pending relationships where this user is the recipient
+        resp = social_graph_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),
+            FilterExpression=Attr("status").eq("PENDING"),
+        )
+        
+        # Extract incoming request IDs (where initiated_by != user_id)
+        requester_ids = []
+        for item in resp.get("Items", []):
+            try:
+                if item.get("initiated_by") != user_id:
+                    sk = item.get("SK", "")
+                    if sk:
+                        requester_id = sk.removeprefix("FRIEND#")
+                        requester_ids.append(requester_id)
+            except Exception as item_err:
+                print(f"[SOCIAL_SVC] Error parsing pending item: {item_err}, item: {item}")
+        
+        print(f"[SOCIAL_SVC] Found {len(requester_ids)} incoming pending requests")
+
+        if not requester_ids:
+            print(f"[SOCIAL_SVC] No incoming requests for user {user_id}")
+            return {"user_id": user_id, "pending_requests": []}
+
+        # Fetch profiles from user service
+        enriched_requests = []
+        async with httpx.AsyncClient(timeout=10) as client:
+            for requester_id in requester_ids:
+                try:
+                    profile_url = f"{USER_SERVICE_URL}/user/profile?user_id={requester_id}"
+                    print(f"[SOCIAL_SVC] Fetching profile from: {profile_url}")
+                    
+                    profile_resp = await client.get(profile_url)
+                    if profile_resp.status_code == 200:
+                        profile = profile_resp.json()
+                        enriched_requests.append({
+                            "user_id": requester_id,
+                            "username": profile.get("username", ""),
+                            "first_name": profile.get("first_name", ""),
+                            "last_name": profile.get("last_name", ""),
+                            "profile_picture_url": profile.get("profile_picture_url"),
+                        })
+                        print(f"[SOCIAL_SVC] ✓ Fetched profile for requester {requester_id}")
+                    else:
+                        print(f"[SOCIAL_SVC] Failed to fetch profile for {requester_id}: HTTP {profile_resp.status_code}")
+                        enriched_requests.append({"user_id": requester_id})
+                except Exception as profile_err:
+                    print(f"[SOCIAL_SVC] Error fetching profile for {requester_id}: {type(profile_err).__name__}: {profile_err}")
+                    traceback.print_exc()
+                    enriched_requests.append({"user_id": requester_id})
+
+        result = {"user_id": user_id, "pending_requests": enriched_requests}
+        result = convert_decimals(result)
+        return result
+
+    except ValueError as ve:
+        print(f"[SOCIAL_SVC] Validation error: {ve}")
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        print(f"[SOCIAL_SVC] Error fetching pending requests: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to fetch pending requests: {str(e)}")
+
+
+@router.patch("/close-friendship")
+def toggle_close_friendship(req: ToggleCloseBody):
+    item = social_graph_table.get_item(
+        Key={"PK": f"USER#{req.user_id}", "SK": f"FRIEND#{req.friend_id}"}
+    ).get("Item")
+    if not item or item.get("status") != "FRIENDS":
+        raise HTTPException(status_code=404, detail="Friendship not found")
+
+    if req.close and not item.get("close", False):
+        resp = social_graph_table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{req.user_id}"),
+            FilterExpression=Attr("status").eq("FRIENDS") & Attr("close").eq(True),
+        )
+        if len(resp.get("Items", [])) >= 25:
+            raise HTTPException(status_code=422, detail="Inner circle limit of 25 reached")
+
+    for pk_user, sk_user in [
+        (req.user_id, req.friend_id),
+        (req.friend_id, req.user_id),
+    ]:
+        social_graph_table.update_item(
+            Key={"PK": f"USER#{pk_user}", "SK": f"FRIEND#{sk_user}"},
+            UpdateExpression="SET #cl = :c",
+            ExpressionAttributeNames={"#cl": "close"},
+            ExpressionAttributeValues={":c": req.close},
+        )
+
+    return {"user_id": req.user_id, "friend_id": req.friend_id, "close": req.close}
+
+
+# ---------------------------------------------------------
+# FastAPI App
+# ---------------------------------------------------------
+
+app = FastAPI(title="Social Service")
+
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(router)
+
+
+@app.get("/")
+def root():
+    return {"service": "social", "status": "running", "version": "1.0.0"}
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "service": "social"}

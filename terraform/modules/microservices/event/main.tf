@@ -35,6 +35,14 @@ resource "aws_ecs_task_definition" "service" {
           value = value
         }
       ]
+
+      healthCheck = {
+        command     = ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${var.port}/health', timeout=5)"]
+        interval    = 30
+        timeout     = 10
+        retries     = 3
+        startPeriod = 60
+      }
     }
   ])
 }
@@ -48,6 +56,11 @@ resource "aws_ecs_service" "service" {
 
   wait_for_steady_state = false
 
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
   dynamic "service_registries" {
     for_each = var.service_registry_arn == null ? [] : [var.service_registry_arn]
     content {
@@ -57,8 +70,8 @@ resource "aws_ecs_service" "service" {
   }
 
   network_configuration {
-    subnets         = var.subnets
-    security_groups = var.security_groups
-    assign_public_ip = true
+    subnets          = var.subnets
+    security_groups  = var.security_groups
+    assign_public_ip = false
   }
 }

@@ -46,16 +46,35 @@ node_modules
 # Claude / agents config (local tooling)
 .agents/
 .claude/
-
+docs/superpowers/plans
 # Python cache
 **/__pycache__/
 **/*.pyc
 **/*.pyo
 
+# microservice python application venv dependencies packages
+**/.venv312/**
+**/.venv/**
+
+
 # Terraform state
 terraform.tfstate
+terraform.tfstate.*
 terraform.tfstate.backup
+terraform.tfstate.backup.*
 .terraform/
 .terraform.lock.hcl
+**/.terraform/
+**/.terraform.lock.hcl
 
+.zip
+coverage/
+**/.coverage
+**/*.coverage
+**/coverage.xml
+**/pytest-report.xml
+**/integration-report.xml
+package-lock 2.json
 
+# LocalStack persistence volume
+localstack-data/

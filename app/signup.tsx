@@ -1,186 +1,714 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, Alert } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/app/context/AuthContext';
+import * as ImagePicker from 'expo-image-picker';
+
+// ==========================================
+// BUBBLE ELECTRIC BRAND PALETTE
+// ==========================================
+const COLORS = {
+    background: '#000000',
+    cardDark: '#111111',       
+    purple: '#8B2CFF',         
+    white: '#FFFFFF',
+    greyText: '#444444', 
+    lightText: '#A0A0A0',
+    borderColor: '#333333', 
+    danger: '#E53935',
+    warning: '#F5A623',
+    success: '#8B2CFF' 
+};
 
 export default function SignUpScreen() {
+    const isNativeBuild = Constants.appOwnership !== 'expo';
     const router = useRouter();
-    const { signUp, isLoading } = useAuth();
+    const { signUp, signInWithGoogle, isLoading } = useAuth();
 
-    // Standard Form State
-    const [username, setUsername] = useState('');
+    // Form State
     const [firstName, setFirstName] = useState('');
     const [surname, setSurname] = useState('');
     const [email, setEmail] = useState('');
     const [dob, setDob] = useState('');
-    const [agreed, setAgreed] = useState(false);
-
-    // New Password State
     const [password, setPassword] = useState('');
-    const [confirmPassword, setConfirmPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
-    const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+    const [error, setError] = useState('');
 
-    // Real-time Password Validation Logic
-    const hasLength = password.length >= 8;
-    const hasUpper = /[A-Z]/.test(password);
-    const hasLower = /[a-z]/.test(password);
-    const hasNumber = /[0-9]/.test(password);
+    const [agreed, setAgreed] = useState(false);
+    const [showTermsModal, setShowTermsModal] = useState(false);
+    const [image, setImage] = useState<string | null>(null);
 
-    const isPasswordValid = hasLength && hasUpper && hasLower && hasNumber;
-    const passwordsMatch = password !== '' && password === confirmPassword;
+    const pickImage = async () => {
+        const result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            allowsEditing: true,
+            aspect: [1, 1],
+            quality: 0.7,
+        });
 
-    const handleSignUp = async () => {
-        // Prevent submission if passwords fail criteria
-        if (!isPasswordValid) {
-            Alert.alert("Invalid Password", "Please ensure your password meets all requirements.");
-            return;
-        }
-        if (!passwordsMatch) {
-            Alert.alert("Passwords Don't Match", "Please ensure both passwords are exactly the same.");
-            return;
-        }
-
-        const success = await signUp(username, email, password);
-        if (success) {
-            router.back();
+        if (!result.canceled) {
+            setImage(result.assets[0].uri);
         }
     };
 
-    // Helper component for rendering requirement checklist
-    const Requirement = ({ label, isValid }: { label: string, isValid: boolean }) => (
-        <View style={styles.requirementRow}>
-            <Ionicons name={isValid ? "checkmark-circle" : "ellipse-outline"} size={16} color={isValid ? "#4ade80" : "#777"} />
-            <Text style={[styles.requirementText, isValid && { color: '#4ade80' }]}>{label}</Text>
-        </View>
-    );
+    // Password strength check
+    const getPasswordStrength = () => {
+        let strength = 0;
+        if (password.length >= 8) strength++;
+        if (/[A-Z]/.test(password)) strength++;
+        if (/[0-9]/.test(password)) strength++;
+        return strength;
+    };
+
+    const passwordStrength = getPasswordStrength();
+    const isFormValid =
+        firstName &&
+        surname &&
+        email &&
+        dob &&
+        password &&
+        passwordStrength >= 2 &&
+        agreed;
+
+    const handleSignUp = async () => {
+        setError('');
+
+        if (!isFormValid) {
+            setError('COMPLETE ALL FIELDS & MEET PASSWORD SEC LEVEL.');
+            return;
+        }
+
+        const locationCoords = null;
+
+        try {
+            // Use email as Cognito username to enforce uniqueness
+            const signupSuccess = await signUp(email, email, password);
+
+            if (!signupSuccess) {
+                return; // Error already alerted by signUp function
+            }
+
+            router.replace('/login');
+        } catch (err: any) {
+            setError(err.message || 'An error occurred during signup');
+        }
+    };
+
 
     return (
         <View style={styles.container}>
-            <LinearGradient colors={['#0f172a', '#000']} style={StyleSheet.absoluteFillObject} />
-
-            <ScrollView contentContainerStyle={styles.content}>
-                <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-                    <Ionicons name="arrow-back" size={28} color="#FFF" />
-                </TouchableOpacity>
-
-                <Text style={styles.title}>Create Account</Text>
-
-                <TextInput placeholder="Username" placeholderTextColor="#777" style={styles.input} value={username} onChangeText={setUsername} autoCapitalize="none" />
-                <TextInput placeholder="First Name" placeholderTextColor="#777" style={styles.input} value={firstName} onChangeText={setFirstName} />
-                <TextInput placeholder="Surname" placeholderTextColor="#777" style={styles.input} value={surname} onChangeText={setSurname} />
-                <TextInput placeholder="Email" placeholderTextColor="#777" style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-                <TextInput placeholder="Date of Birth (YYYY-MM-DD)" placeholderTextColor="#777" style={styles.input} value={dob} onChangeText={setDob} />
-
-                {/* --- UPGRADED PASSWORD FIELD --- */}
-                <View style={styles.passwordContainer}>
-                    <TextInput
-                        placeholder="Password"
-                        placeholderTextColor="#777"
-                        style={styles.passwordInput}
-                        value={password}
-                        onChangeText={setPassword}
-                        secureTextEntry={!showPassword}
-                        autoCapitalize="none"
-                    />
-                    <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
-                        <Ionicons name={showPassword ? "eye-off" : "eye"} size={22} color="#777" />
+            <KeyboardAvoidingView 
+                style={{ flex: 1 }} 
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            >
+                <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+                    
+                    {/* Header */}
+                    <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+                        <Ionicons name="arrow-back" size={32} color={COLORS.white} />
                     </TouchableOpacity>
-                </View>
 
-                {/* Password Requirements Checklist */}
-                <View style={styles.requirementsContainer}>
-                    <View style={styles.requirementsColumn}>
-                        <Requirement label="8+ characters" isValid={hasLength} />
-                        <Requirement label="1 uppercase" isValid={hasUpper} />
-                        <Requirement label="1 lowercase" isValid={hasLower} />
+                    {/* LOUD TITLE */}
+                    <View style={styles.titleSection}>
+                        <Text style={styles.title}>JOIN /</Text>
+                        <Text style={styles.titleHighlight}>THE BUBBLE</Text>
                     </View>
-                    <View style={styles.requirementsColumn}>
-                        <Requirement label="1 number" isValid={hasNumber} />
-                    </View>
-                </View>
+                    <Text style={styles.subtitle}>INITIALIZE YOUR ACCOUNT.</Text>
 
-                {/* --- CONFIRM PASSWORD FIELD --- */}
-                <View style={[styles.passwordContainer, { marginBottom: 12 }]}>
-                    <TextInput
-                        placeholder="Confirm Password"
-                        placeholderTextColor="#777"
-                        style={styles.passwordInput}
-                        value={confirmPassword}
-                        onChangeText={setConfirmPassword}
-                        secureTextEntry={!showConfirmPassword}
-                        autoCapitalize="none"
-                    />
-                    <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} style={styles.eyeIcon}>
-                        <Ionicons name={showConfirmPassword ? "eye-off" : "eye"} size={22} color="#777" />
+                    {/* Brutalist Error Box */}
+                    {error ? (
+                        <View style={styles.errorBox}>
+                            <Ionicons name="warning" size={20} color={COLORS.danger} />
+                            <Text style={styles.errorText}>{error}</Text>
+                        </View>
+                    ) : null}
+
+                    {/* Google Sign-In option — native builds only */}
+                    {isNativeBuild && (
+                        <>
+                            {/* Google Sign-In button */}
+                            <TouchableOpacity
+                                onPress={signInWithGoogle}
+                                style={styles.googleButton}
+                                disabled={isLoading}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            >
+                                <Ionicons name="logo-google" size={20} color={COLORS.white} style={styles.googleIcon} />
+                                <Text style={styles.googleButtonText}>CONTINUE WITH GOOGLE</Text>
+                            </TouchableOpacity>
+
+                            {/* OR divider */}
+                            <View style={styles.orContainer}>
+                                <View style={styles.orLine} />
+                                <Text style={styles.orText}>OR</Text>
+                                <View style={styles.orLine} />
+                            </View>
+                        </>
+                    )}
+
+                    {/* FORM SECTION */}
+                    <View style={styles.formSection}>
+
+                        <View style={styles.twoColumnRow}>
+                            <View style={[styles.fieldGroup, { flex: 1, marginRight: 15 }]}>
+                                <Text style={styles.label}>FIRST NAME</Text>
+                                <TextInput
+                                    placeholder="JOHN"
+                                    placeholderTextColor={COLORS.greyText}
+                                    style={styles.input}
+                                    value={firstName}
+                                    onChangeText={setFirstName}
+                                />
+                            </View>
+                            <View style={[styles.fieldGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>LAST NAME</Text>
+                                <TextInput
+                                    placeholder="DOE"
+                                    placeholderTextColor={COLORS.greyText}
+                                    style={styles.input}
+                                    value={surname}
+                                    onChangeText={setSurname}
+                                />
+                            </View>
+                        </View>
+
+                        <View style={styles.fieldGroup}>
+                            <Text style={styles.label}>EMAIL ADDRESS</Text>
+                            <TextInput
+                                placeholder="USER@NODE.COM"
+                                placeholderTextColor={COLORS.greyText}
+                                style={styles.input}
+                                value={email}
+                                onChangeText={setEmail}
+                                autoCapitalize="none"
+                                keyboardType="email-address"
+                            />
+                        </View>
+
+                        <View style={styles.fieldGroup}>
+                            <Text style={styles.label}>DATE OF BIRTH</Text>
+                            <TextInput
+                                placeholder="YYYY-MM-DD"
+                                placeholderTextColor={COLORS.greyText}
+                                style={styles.input}
+                                value={dob}
+                                onChangeText={setDob}
+                            />
+                        </View>
+
+                        {/* IMAGE UPLOAD */}
+                        <TouchableOpacity style={styles.imagePicker} onPress={pickImage}>
+                            <Ionicons name="image-outline" size={22} color={COLORS.white} />
+                            <Text style={styles.imageText}>
+                                {image ? 'IMAGE SELECTED' : 'UPLOAD PROFILE IMAGE'}
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity style={styles.checkboxRow} onPress={() => setAgreed(!agreed)}>
+                            <Ionicons name={agreed ? 'checkbox' : 'square-outline'} size={22} color={COLORS.white} />
+                            <Text style={styles.checkboxText}>
+                                I AGREE TO{" "}
+                                <Text style={styles.link} onPress={() => setShowTermsModal(true)}>
+                                    Terms of Service, Privacy Policy & GDPR
+                                </Text>
+                            </Text>
+                        </TouchableOpacity>
+
+                        {/* BRUTALIST PASSWORD SECTION */}
+                        <View style={styles.fieldGroup}>
+                            <View style={styles.labelRow}>
+                                <Text style={styles.label}>SECURITY KEY</Text>
+                                <Text style={[
+                                    styles.strengthText,
+                                    { color: passwordStrength === 3 ? COLORS.success : passwordStrength === 2 ? COLORS.warning : COLORS.danger }
+                                ]}>
+                                    {passwordStrength === 0 ? 'STATUS: PENDING' : passwordStrength === 1 ? 'STATUS: WEAK' : passwordStrength === 2 ? 'STATUS: ACCEPTABLE' : 'STATUS: OPTIMAL'}
+                                </Text>
+                            </View>
+
+                            <View style={styles.passwordContainer}>
+                                <TextInput
+                                    placeholder="8+ CHARS / UPPERCASE / NUMBER"
+                                    placeholderTextColor={COLORS.greyText}
+                                    style={styles.passwordInput}
+                                    value={password}
+                                    onChangeText={setPassword}
+                                    secureTextEntry={!showPassword}
+                                    autoCapitalize="none"
+                                />
+                                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+                                    <Ionicons name={showPassword ? 'eye-off' : 'eye'} size={24} color={COLORS.lightText} />
+                                </TouchableOpacity>
+                            </View>
+
+                            {/* Segmented Strength Blocks */}
+                            <View style={styles.strengthBlocksContainer}>
+                                <View style={[styles.strengthBlock, passwordStrength >= 1 && { backgroundColor: COLORS.danger, borderColor: COLORS.danger }]} />
+                                <View style={[styles.strengthBlock, passwordStrength >= 2 && { backgroundColor: COLORS.warning, borderColor: COLORS.warning }]} />
+                                <View style={[styles.strengthBlock, passwordStrength >= 3 && { backgroundColor: COLORS.success, borderColor: COLORS.success }]} />
+                            </View>
+                        </View>
+                    </View>
+
+                    {/* HEAVY CTA BUTTON */}
+                    <TouchableOpacity
+                        style={[styles.button, !isFormValid && styles.buttonDisabled]}
+                        disabled={!isFormValid || isLoading}
+                        onPress={handleSignUp}
+                    >
+                        {isLoading ? (
+                            <ActivityIndicator color={COLORS.background} size="small" />
+                        ) : (
+                            <Text style={styles.buttonText}>CREATE ACCOUNT</Text>
+                        )}
                     </TouchableOpacity>
-                </View>
 
-                {/* Match Indicator */}
-                {confirmPassword.length > 0 && (
-                    <Text style={[styles.matchText, { color: passwordsMatch ? '#4ade80' : '#ef4444' }]}>
-                        {passwordsMatch ? "Passwords match" : "Passwords do not match"}
-                    </Text>
-                )}
+                    {/* LOGIN LINK */}
+                    <View style={styles.loginLinkSection}>
+                        <Text style={styles.loginLinkText}>ALREADY PART OF BUBBLE </Text>
+                        <TouchableOpacity onPress={() => router.push('/login')}>
+                            <Text style={styles.loginLink}>LOGIN</Text>
+                        </TouchableOpacity>
+                    </View>
 
-                <TouchableOpacity style={styles.imagePicker}>
-                    <Ionicons name="image-outline" size={24} color="#FFF" />
-                    <Text style={styles.imageText}>Upload Profile Picture</Text>
-                </TouchableOpacity>
+                    <Modal visible={showTermsModal} animationType="slide" transparent>
+                        <View style={styles.modalOverlay}>
+                            <View style={styles.modalContent}>
+                                <Text style={styles.modalTitle}>Terms of Service, Privacy Policy & GDPR</Text>
 
-                <TouchableOpacity style={styles.checkboxRow} onPress={() => setAgreed(!agreed)}>
-                    <Ionicons name={agreed ? 'checkbox' : 'square-outline'} size={22} color="#FFF" />
-                    <Text style={styles.checkboxText}>I agree to Terms, Privacy Policy & GDPR</Text>
-                </TouchableOpacity>
+                                <ScrollView style={{ marginBottom: 20 }}>
+                                    <Text style={styles.modalText}>
+                                    <Text style={styles.highlight}>Terms of Service</Text>
+                                    {"\n"}{"\n"}1. Acceptance of Terms
+                                    {"\n"}By creating an account or using this application (“the App”), you agree to be bound by these Terms of Service. If you do not agree, you must not use the App.
+                                    {"\n"}{"\n"}2. User Responsibilities
+                                    {"\n"} - You must be 18+ and provide accurate information.
+                                    {"\n"} - You are responsible for your account and activity.
+                                    {"\n"} - You keep ownership of your content, but allow us to display it within the app.
+                                    {"\n"} - Do not post illegal, harmful, or abusive content.
+                                    {"\n"} - The app facilitates social interactions and events, but we are not responsible for user behavior or real-world outcomes.
+                                    {"\n"} - We may suspend or terminate accounts that violate these rules.
+                                    {"\n"} - The service is provided “as is” without guarantees.
 
-                <TouchableOpacity
-                    style={[
-                        styles.button,
-                        // Disable button if terms aren't agreed OR password isn't valid/matching
-                        (!agreed || isLoading || !isPasswordValid || !passwordsMatch) && { opacity: 0.5 }
-                    ]}
-                    disabled={!agreed || isLoading || !isPasswordValid || !passwordsMatch}
-                    onPress={handleSignUp}
-                >
-                    {isLoading ? <ActivityIndicator color="#000" /> : <Text style={styles.buttonText}>Sign Up</Text>}
-                </TouchableOpacity>
-            </ScrollView>
+                                    {"\n\n"}<Text style={styles.highlight}>Privacy Policy</Text>
+                                    {"\n"}{"\n"}1. Information We Collect
+                                    {"\n"} - Personal info (name, email) when you sign up.
+                                    {"\n"} - Profile content you create.
+                                    {"\n"} - Usage data (interactions, device info).
+                                    {"\n"} - Location data if enabled.
+                                    {"\n"}{"\n"}2. How We Use Your Data
+                                    {"\n"} - Run and improve the app
+                                    {"\n"} - Personalize your feed and newsletter
+                                    {"\n"} - Enable event discovery
+                                    {"\n"} - Messages are protected with end-to-end encryption. 
+                                    {"\n"} - We only use limited metadata (e.g. timestamps, interactions).
+                                    {"\n"} - We do not sell your personal data.
+                                    {"\n"} - Data is stored only as long as needed (e.g. posts 24h, chats up to 30 days).
+                                    {"\n"} - You can request access, correction, or deletion of your data.
+
+                                    {"\n\n"}<Text style={styles.highlight}>GDPR Compliance</Text>
+
+                                    {"\n"}{"\n"}Under the General Data Protection Regulation, you have the right to:
+                                    {"\n"} - Access your data
+                                    {"\n"} - Correct or delete your data
+                                    {"\n"} - Restrict or object to processing
+                                    {"\n"} - Request a copy of your data
+                                    {"\n"}{"\n"}We process data based on:
+                                    {"\n"} - Your consent
+                                    {"\n"} - Providing the service
+                                    {"\n"} - Legitimate app functionality
+                                    {"\n"}{"\n"}We apply:
+                                    {"\n"} - Data minimization
+                                    {"\n"} - Encryption (including messages)
+                                    {"\n"} - Secure systems
+                                    </Text>
+                                </ScrollView>
+
+                                <TouchableOpacity onPress={() => setShowTermsModal(false)} style={styles.closeButton}>
+                                    <Text style={styles.closeButtonText}>CLOSE</Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    </Modal>
+
+                </ScrollView>
+            </KeyboardAvoidingView>
         </View>
     );
 }
 
+// ==========================================
+// BOLD & ROUNDED STYLES
+// ==========================================
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000' },
-    content: { padding: 20, paddingTop: 60 },
-    backButton: { marginBottom: 20, alignSelf: 'flex-start' },
-    title: { fontSize: 28, fontWeight: '800', color: '#FFF', marginBottom: 20 },
 
-    // Standard Input
-    input: { backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: 12, padding: 14, marginBottom: 12, color: '#FFF' },
+    sectionLabel: {
+        color: COLORS.lightText,
+        fontSize: 10,
+        fontWeight: '900',
+        letterSpacing: 2,
+        marginBottom: 10,
+        marginTop: 10,
+        paddingLeft: 4,
+    },
+    roleContainer: {
+        flexDirection: 'row',
+        gap: 8,
+        marginBottom: 25,
+    },
+    roleButton: {
+        flex: 1,
+        backgroundColor: COLORS.cardDark,
+        borderRadius: 12,
+        paddingVertical: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        gap: 4,
+    },
+    selectedRoleButton: {
+        borderColor: COLORS.purple,
+        backgroundColor: 'rgba(139, 44, 255, 0.1)',
+    },
+    roleButtonText: {
+        color: COLORS.lightText,
+        fontSize: 9,
+        fontWeight: '900',
+        letterSpacing: 0.5,
+    },
+    selectedRoleText: {
+        color: COLORS.white,
+    },
 
-    // Password Specific Styles
+    container: {
+        flex: 1,
+        backgroundColor: COLORS.background,
+    },
+    content: {
+        paddingHorizontal: 20,
+        paddingTop: Platform.OS === 'ios' ? 60 : 40,
+        paddingBottom: 50,
+    },
+    backButton: {
+        marginBottom: 30,
+        alignSelf: 'flex-start'
+    },
+
+    // LOUD TITLE
+    titleSection: {
+        marginBottom: 5,
+    },
+    title: {
+        fontSize: 52,
+        fontWeight: '900',
+        color: COLORS.white,
+        letterSpacing: -2,
+    },
+    titleHighlight: {
+        fontSize: 52,
+        fontWeight: '900',
+        color: COLORS.purple,
+        letterSpacing: -2,
+        marginTop: -10
+    },
+    subtitle: {
+        fontSize: 13,
+        color: COLORS.lightText,
+        fontWeight: '900',
+        marginBottom: 30,
+        letterSpacing: 2,
+    },
+
+    // Brutalist Error Box
+    errorBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(229, 57, 53, 0.1)',
+        borderWidth: 2,
+        borderColor: COLORS.danger,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        borderRadius: 16,
+        marginBottom: 25,
+        gap: 12,
+    },
+    errorText: {
+        color: COLORS.danger,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 1,
+        flex: 1,
+        textTransform: 'uppercase'
+    },
+
+    formSection: {
+        marginBottom: 30,
+    },
+    fieldGroup: {
+        marginBottom: 20,
+    },
+    twoColumnRow: {
+        flexDirection: 'row',
+    },
+    label: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: COLORS.white,
+        marginBottom: 10,
+        letterSpacing: 1.5,
+    },
+    
+    // Squircle Inputs
+    input: {
+        backgroundColor: COLORS.cardDark,
+        borderRadius: 20,
+        paddingVertical: 18,
+        paddingHorizontal: 20,
+        color: COLORS.white,
+        fontSize: 14,
+        fontWeight: '900',
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+
+    // Password Specific
+    labelRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 10,
+    },
+    strengthText: {
+        fontSize: 10,
+        fontWeight: '900',
+        letterSpacing: 1,
+    },
     passwordContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: 'rgba(255,255,255,0.05)',
-        borderRadius: 12,
+        backgroundColor: COLORS.cardDark,
+        borderRadius: 20,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        paddingRight: 10,
+        marginBottom: 12,
     },
-    passwordInput: { flex: 1, padding: 14, color: '#FFF' },
-    eyeIcon: { padding: 14 },
+    passwordInput: {
+        flex: 1,
+        paddingVertical: 18,
+        paddingHorizontal: 20,
+        color: COLORS.white,
+        fontSize: 14,
+        fontWeight: '900',
+    },
+    eyeIcon: {
+        padding: 10,
+    },
 
-    // Requirements Styles
-    requirementsContainer: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 15, paddingHorizontal: 5 },
-    requirementsColumn: { flex: 1, gap: 4 },
-    requirementRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    requirementText: { color: '#777', fontSize: 12 },
-    matchText: { fontSize: 12, marginBottom: 12, paddingHorizontal: 5 },
+    // Segmented Password Blocks
+    strengthBlocksContainer: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    strengthBlock: {
+        flex: 1,
+        height: 12,
+        borderRadius: 6,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        backgroundColor: COLORS.background,
+    },
 
-    imagePicker: { flexDirection: 'row', alignItems: 'center', marginVertical: 10, gap: 10 },
-    imageText: { color: '#FFF' },
-    checkboxRow: { flexDirection: 'row', alignItems: 'center', marginVertical: 15, gap: 10 },
-    checkboxText: { color: '#BBB', flex: 1, fontSize: 13 },
-    button: { backgroundColor: '#FFF', padding: 16, borderRadius: 14, alignItems: 'center', marginTop: 10 },
-    buttonText: { color: '#000', fontWeight: '700' }
+    // Huge Pill Button
+    button: {
+        backgroundColor: COLORS.purple,
+        borderRadius: 30,
+        paddingVertical: 20,
+        alignItems: 'center',
+        marginBottom: 25,
+    },
+    buttonDisabled: {
+        backgroundColor: COLORS.cardDark,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+    },
+    buttonText: {
+        color: COLORS.background, // Black text on purple button
+        fontSize: 15,
+        fontWeight: '900',
+        letterSpacing: 2,
+    },
+
+    // OR divider
+    orContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 25
+    },
+    orLine: {
+        flex: 1,
+        height: 2,
+        backgroundColor: COLORS.borderColor
+    },
+    orText: {
+        color: COLORS.lightText,
+        marginHorizontal: 15,
+        fontSize: 12,
+        fontWeight: '900',
+        letterSpacing: 2
+    },
+
+    // Google Sign-In button
+    googleButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: COLORS.cardDark,
+        paddingVertical: 18,
+        borderRadius: 30,
+        borderWidth: 2,
+        borderColor: COLORS.borderColor,
+        marginBottom: 30,
+        minHeight: 44,
+    },
+    googleIcon: { 
+        marginRight: 10 
+    },
+    googleButtonText: {
+        color: COLORS.white,
+        fontSize: 15,
+        fontWeight: '900',
+        letterSpacing: 2
+    },
+
+    // Login Link
+    loginLinkSection: {
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+        flexWrap: 'wrap'
+    },
+    loginLinkText: {
+        color: COLORS.lightText,
+        fontSize: 11,
+        fontWeight: '900',
+        letterSpacing: 1,
+    },
+    loginLink: {
+        color: COLORS.purple,
+        fontSize: 11,
+        fontWeight: '900',
+        letterSpacing: 1,
+        textDecorationLine: 'underline'
+    },
+
+    imagePicker: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginBottom: 20,
+    },
+    imageText: {
+        color: COLORS.white,
+        fontSize: 12,
+        fontWeight: '900',
+    },
+
+    sectionTitle: {
+        color: COLORS.white,
+        fontWeight: '900',
+        marginBottom: 10,
+    },
+
+    visibilityContainer: {
+        flexDirection: 'row',
+        gap: 10,
+        marginBottom: 20,
+    },
+
+    visibilityOption: {
+        flex: 1,
+        padding: 12,
+        borderRadius: 12,
+        backgroundColor: COLORS.cardDark,
+        alignItems: 'center',
+        flexDirection: 'row',
+        justifyContent: 'center',
+        gap: 6,
+    },
+
+    selectedOption: {
+        backgroundColor: COLORS.purple,
+    },
+
+    visibilityText: {
+        color: COLORS.white,
+        fontSize: 11,
+        fontWeight: '900',
+    },
+
+    checkboxRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginBottom: 20,
+    },
+
+    checkboxText: {
+        color: COLORS.lightText,
+        fontSize: 11,
+        fontWeight: '900',
+        flex: 1,
+    },
+
+    link: {
+        color: COLORS.purple,
+        textDecorationLine: 'underline',
+    },
+
+    highlight: {fontWeight: 'bold',color: '#0de9d3', fontSize: 20},
+
+    modalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.8)',
+        justifyContent: 'center',
+        padding: 20,
+    },
+
+    modalContent: {
+        backgroundColor: COLORS.cardDark,
+        borderRadius: 20,
+        padding: 20,
+        maxHeight: '80%',
+    },
+
+    modalTitle: {
+        color: COLORS.white,
+        fontSize: 18,
+        fontWeight: '900',
+        marginBottom: 10,
+    },
+
+    modalText: {
+        color: COLORS.lightText,
+        fontSize: 13,
+        lineHeight: 20,
+    },
+
+    closeButton: {
+        backgroundColor: COLORS.purple,
+        padding: 14,
+        borderRadius: 12,
+        alignItems: 'center',
+        marginTop: 10,
+    },
+
+    closeButtonText: {
+        color: COLORS.background,
+        fontWeight: '900',
+    }
 });
+
