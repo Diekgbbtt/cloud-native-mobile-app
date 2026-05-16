@@ -69,6 +69,11 @@ terraform.tfstate.backup.*
 
 .zip
 coverage/
+**/.coverage
+**/*.coverage
+**/coverage.xml
+**/pytest-report.xml
+**/integration-report.xml
 package-lock 2.json
 
 # LocalStack persistence volume
