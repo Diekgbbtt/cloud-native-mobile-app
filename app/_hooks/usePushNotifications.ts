@@ -87,25 +87,17 @@ export function usePushNotifications(authToken: string | null) {
         }
 
         // 4. Get Expo push token
-        // projectId must be a UUID (EAS project ID). Slug strings like
-        // 'bubble-mobile-app' are rejected by Expo's push service with HTTP 400.
-        const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         const projectId: string | undefined =
           Constants.easConfig?.projectId ||
           Constants.expoConfig?.extra?.eas?.projectId ||
           Constants.expoConfig?.extra?.projectId ||
           process.env.EXPO_PUBLIC_PROJECT_ID;
 
-        if (!projectId || !UUID_RE.test(projectId)) {
-          // No valid EAS project UUID — push notifications require a real Expo
-          // project registered at expo.dev. Skip silently in local dev.
-          console.debug('[usePushNotifications] No valid EAS project UUID configured, skipping push token registration');
-          return;
-        }
-
         let token: string | null = null;
         try {
-          const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+          const tokenData = await Notifications.getExpoPushTokenAsync(
+            projectId ? { projectId } : {}
+          );
           token = tokenData.data;
         } catch (err: any) {
           console.debug('[usePushNotifications] Could not get push token:', err.message);

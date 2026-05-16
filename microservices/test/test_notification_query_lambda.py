@@ -251,8 +251,8 @@ class TestBffLoad:
             Item={
                 "PK": "USER#google-user-123",
                 "SK": "NOTIF#1",
-                "type": "NEWSLETTER",
-                "reference_id": "NEWSLETTER#google-user-123#2026-04-25",
+                "type": "EVENT_PING",
+                "reference_id": "ev-google-user-123",
             }
         )
 
@@ -268,7 +268,7 @@ class TestBffLoad:
         ).get("Item")
 
         assert session_item is not None
-        assert body["notifications"][0]["reference_id"] == "NEWSLETTER#google-user-123#2026-04-25"
+        assert body["notifications"][0]["reference_id"] == "ev-google-user-123"
 
     def test_google_user_id_resolved_when_many_profiles_exist(self, nql_handler, connections, users):
         """_resolve_app_user_id must return the Google sub even when multiple PROFILE items

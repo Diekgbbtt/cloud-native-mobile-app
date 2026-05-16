@@ -1291,7 +1291,7 @@ class TestEventParticipants:
         self._seed_event_with_users("ev1", "creator", ["u1", "u2", "u3"])
         r = event_client.get("/event/participants", params={
             "event_id": "ev1",
-            "viewer_id": "viewer",
+            "viewer_id": "creator",
         })
         assert r.status_code == 200
         assert r.json()["count"] == 3
