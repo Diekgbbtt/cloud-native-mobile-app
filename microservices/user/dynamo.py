@@ -17,7 +17,15 @@ s3 = boto3.client(
     aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
 )
 
+cognito_client = boto3.client(
+    "cognito-idp",
+    endpoint_url=os.getenv("COGNITO_ENDPOINT"),
+    region_name=os.getenv("AWS_REGION", "eu-west-3"),
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "NO_CREDENTIALS_REQUIRED"),
+    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "NO_CREDENTIALS_REQUIRED"),
+)
+
 users_table = dynamodb.Table(os.getenv("USERS_TABLE", "Users"))
-social_graph_table = dynamodb.Table(os.getenv("SOCIAL_GRAPH_TABLE", "SocialGraph"))
+verification_codes_table = dynamodb.Table(os.getenv("VERIFICATION_CODES_TABLE", "VerificationCodes"))
 user_media_bucket = os.getenv("USER_MEDIA_BUCKET", "user-media")
 media_public_base_url = os.getenv("MEDIA_PUBLIC_BASE_URL", "http://localhost:4566")

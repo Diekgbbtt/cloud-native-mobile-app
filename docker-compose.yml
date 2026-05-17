@@ -1,0 +1,20 @@
+services:
+  localstack:
+    container_name: localstack-main
+    image: localstack/localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - PERSISTENCE=1
+    volumes:
+      - ./.localstack:/var/lib/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # Pre-pull the Lambda runtime image so LocalStack finds it cached on first invocation.
+  # Run once with: docker-compose --profile setup pull
+  # Cleanup stale Lambda images manually with: docker image prune -f
+  lambda-runtime:
+    image: public.ecr.aws/lambda/python:3.11
+    profiles: ["setup"]
+    restart: "no"
+    entrypoint: ["echo", "Lambda runtime image ready"]

@@ -225,8 +225,7 @@ curl -sS -X POST http://localhost:4566/rest/user/register \
     "location_lon": 8.5417,
     "event_discovery_radius_km": 20,
     "account_type": "USER",
-    "profile_picture_url": "http://localhost:4566/user-media/100/avatar.jpg",
-    "phone": "+41 999-999-9999"
+    "profile_picture_url": "http://localhost:4566/user-media/100/avatar.jpg"
   }'
 ```
 
