@@ -32,6 +32,8 @@ from dynamo import (
     social_service_url,
     user_service_url,
     s3,
+    sqs_client,
+    events_notification_queue_url,
 )
 
 
@@ -295,6 +297,24 @@ async def create_post(req: CreatePostRequest, caller_id: str = Depends(get_calle
     }
 
     daily_posts_table.put_item(Item=item)
+
+    # Notify friends via the shared events_notification SQS queue so the
+    # event_ping_dispatcher Lambda can push a DAILY_POST WebSocket message to
+    # each friend — same mechanism used by event pings.
+    if events_notification_queue_url:
+        try:
+            sqs_client.send_message(
+                QueueUrl=events_notification_queue_url,
+                MessageBody=json.dumps({
+                    "event_id": post_id,
+                    "creator_user_id": req.user_id,
+                    "notification_type": "DAILY_POST",
+                    "visibility": "FRIEND_CIRCLE",
+                }),
+            )
+        except Exception:
+            logger.exception("Failed to publish DAILY_POST notification to SQS")
+
     return item
 
 
@@ -368,6 +388,7 @@ async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str =
             user_resp = await client.get(
                 f"{user_service_url}/user/profile",
                 params={"user_id": target_user_id},
+                headers={"Authorization": authorization},
                 timeout=5.0,
             )
             if user_resp.status_code == 200:
@@ -541,20 +562,20 @@ async def share_post(req: SharePostRequest, background_tasks: BackgroundTasks, c
 
 
 @router.get("/friends-post")
-async def get_friends_posts(user_id: str, caller_id: str = Depends(get_caller_id)):
+async def get_friends_posts(user_id: str, caller_id: str = Depends(get_caller_id), authorization: str = Header(..., alias="Authorization")):
     """
-    Only returns posts that haven't passed their 24-hour expiration timestamp.
+    Returns active (non-expired) daily posts from ALL friends sorted newest first.
     Enriches each post with the sender's name and profile picture from the user service.
-    Returns up to 50 posts sorted newest first.
+    Returns up to 50 posts.
     """
-    # 1. Resolve friends via social service (includes close flag)
+    # 1. Resolve ALL friends via social service
     friend_ids: list[str] = []
-    close_friend_ids: set[str] = set()
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
                 f"{social_service_url}/social/friends",
                 params={"user_id": user_id},
+                headers={"Authorization": authorization},
                 timeout=5.0,
             )
             if resp.status_code == 200:
@@ -563,15 +584,10 @@ async def get_friends_posts(user_id: str, caller_id: str = Depends(get_caller_id
                     if not fid:
                         continue
                     friend_ids.append(fid)
-                    if f.get("close"):
-                        close_friend_ids.add(fid)
     except Exception:
         pass
 
-    # FEED tab shows only non-close friends; close friends appear in INNER via /feed/inner-circle
-    feed_friend_ids = [fid for fid in friend_ids if fid not in close_friend_ids]
-
-    if not feed_friend_ids:
+    if not friend_ids:
         return {"count": 0, "total": 0, "items": []}
 
     # 2. Fetch user profiles concurrently for name + picture enrichment
@@ -583,13 +599,14 @@ async def get_friends_posts(user_id: str, caller_id: str = Depends(get_caller_id
                     client.get(
                         f"{user_service_url}/user/profile",
                         params={"user_id": fid},
+                        headers={"Authorization": authorization},
                         timeout=5.0,
                     )
-                    for fid in feed_friend_ids
+                    for fid in friend_ids
                 ],
                 return_exceptions=True,
             )
-        for fid, r in zip(feed_friend_ids, responses):
+        for fid, r in zip(friend_ids, responses):
             if isinstance(r, Exception):
                 continue
             if r.status_code == 200:
@@ -601,9 +618,9 @@ async def get_friends_posts(user_id: str, caller_id: str = Depends(get_caller_id
     except Exception:
         pass
 
-    # 3. Query each non-close friend's active posts (within 24 hours)
+    # 3. Query each friend's active posts (within 24 hours)
     all_posts: list[dict] = []
-    for fid in feed_friend_ids:
+    for fid in friend_ids:
         try:
             response = daily_posts_table.query(
                 KeyConditionExpression=Key("PK").eq(f"USER#{fid}") & Key("SK").begins_with("POST#")

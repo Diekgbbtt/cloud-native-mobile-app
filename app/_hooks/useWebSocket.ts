@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 
 export interface WsMessage {
-  type: 'EVENT_PING' | 'NEWSLETTER' | string;
+  type: 'EVENT_PING' | 'DAILY_POST' | 'NEWSLETTER' | string;
   reference_id: string;
   [key: string]: unknown;
 }

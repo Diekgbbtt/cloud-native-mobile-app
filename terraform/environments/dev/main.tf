@@ -471,15 +471,17 @@ module "microservice_dailypost" {
     AWS_REGION             = "eu-west-3"
     AWS_ACCESS_KEY_ID      = "NO_CREDENTIALS_REQUIRED"
     AWS_SECRET_ACCESS_KEY  = "NO_CREDENTIALS_REQUIRED"
-    DAILY_POSTS_TABLE      = "DailyPosts"
-    DAILYPOST_MEDIA_BUCKET = module.media_storage.dailypost_media_bucket
-    MEDIA_PUBLIC_BASE_URL  = module.media_storage.media_public_base_url
-    EVENT_SERVICE_URL      = "http://host.docker.internal:${local.microservices.event.port}"
-    SOCIAL_SERVICE_URL     = "http://host.docker.internal:${local.microservices.social.port}"
-    USER_SERVICE_URL       = "http://host.docker.internal:${local.microservices.user.port}"
-    AVP_ENABLED            = "true"
-    AVP_POLICY_STORE_ID    = module.verifiedpermissions.policy_store_id
-    AVP_ENDPOINT_URL       = var.localstack_internal_endpoint
+    DAILY_POSTS_TABLE             = "DailyPosts"
+    DAILYPOST_MEDIA_BUCKET        = module.media_storage.dailypost_media_bucket
+    MEDIA_PUBLIC_BASE_URL         = module.media_storage.media_public_base_url
+    EVENT_SERVICE_URL             = "http://host.docker.internal:${local.microservices.event.port}"
+    SOCIAL_SERVICE_URL            = "http://host.docker.internal:${local.microservices.social.port}"
+    USER_SERVICE_URL              = "http://host.docker.internal:${local.microservices.user.port}"
+    SQS_ENDPOINT                  = var.localstack_internal_endpoint
+    EVENTS_NOTIFICATION_QUEUE_URL = module.notification_lambdas.events_notification_queue_url
+    AVP_ENABLED                   = "true"
+    AVP_POLICY_STORE_ID           = module.verifiedpermissions.policy_store_id
+    AVP_ENDPOINT_URL              = var.localstack_internal_endpoint
   }
 }
 

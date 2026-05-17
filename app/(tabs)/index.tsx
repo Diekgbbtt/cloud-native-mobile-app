@@ -84,8 +84,8 @@ interface FriendEvent {
 // ==========================================
 
 // Minimum ms between full-feed loads triggered by useFocusEffect.
-// Pull-to-refresh and EVENT_PING reactions bypass this guard.
-const FEED_STALE_MS = 90_000;
+// Pull-to-refresh and EVENT_PING/DAILY_POST reactions bypass this guard.
+const FEED_STALE_MS = 15_000;
 
 function sortEvents(a: FriendEvent, b: FriendEvent): number {
     if (a.event_type !== b.event_type)
@@ -259,21 +259,42 @@ export default function FeedPage() {
         }
     }
 
+    async function refreshPostsOnly() {
+        if (!userId || !user?.token) return;
+        try {
+            const token = user.token;
+            const [innerCircleResult, friendsPostResult] = await Promise.allSettled([
+                authenticatedFetch(`/feed/inner-circle?user_id=${userId}`, token),
+                authenticatedFetch(`/dailypost/friends-post?user_id=${userId}`, token),
+            ]);
+            if (innerCircleResult.status === 'fulfilled') setInnerCirclePosts(innerCircleResult.value.items ?? []);
+            if (friendsPostResult.status === 'fulfilled') setFriendsPosts(friendsPostResult.value.items ?? []);
+        } catch {
+            // keep state as-is on network error
+        }
+    }
+
     useFocusEffect(
         useCallback(() => {
             isFocusedRef.current = true;
-            // Skip refetch if data was loaded recently (e.g. user swiping between tabs).
-            // Pull-to-refresh and EVENT_PING reactions always bypass this guard.
             if (Date.now() - lastFetchedRef.current >= FEED_STALE_MS) {
                 setPostsLoading(true);
                 setEventsLoading(true);
                 loadAll();
             } else if (userId) {
-                // Even when skipping a full reload, re-sync participatingIds from the
-                // local store so RSVPs made in the notifications screen show up immediately.
                 setParticipatingIds(new Set(getParticipatingEvents(userId).map(e => e.event_id)));
             }
-            return () => { isFocusedRef.current = false; };
+
+            // Poll for new friend posts every 30s while this tab is focused.
+            // Falls back gracefully until the WebSocket backend is deployed.
+            const pollInterval = setInterval(() => {
+                if (isFocusedRef.current && userId) refreshPostsOnly();
+            }, 30_000);
+
+            return () => {
+                isFocusedRef.current = false;
+                clearInterval(pollInterval);
+            };
         }, [userId])
     );
 
@@ -282,9 +303,10 @@ export default function FeedPage() {
     // tabs don't fire silent network requests.
     const { latestWsMessage } = useNotifications();
     useEffect(() => {
-        if (!latestWsMessage || latestWsMessage.type !== 'EVENT_PING' || !userId) return;
+        if (!latestWsMessage || !userId) return;
         if (!isFocusedRef.current) return;
-        refreshEventsOnly();
+        if (latestWsMessage.type === 'EVENT_PING') refreshEventsOnly();
+        if (latestWsMessage.type === 'DAILY_POST') refreshPostsOnly();
     }, [latestWsMessage, userId]);
 
     const onRefresh = async () => {
@@ -293,6 +315,8 @@ export default function FeedPage() {
         setRefreshing(false);
     };
 
+    // FEED uses friendsPosts which now contains all friends (close + non-close).
+    // INNER CIRCLE uses innerCirclePosts which is close-friends-only ranked by affinity.
     const displayedPosts = activeView === 'inner-circle' ? innerCirclePosts : friendsPosts;
 
     const eventsForCurrentView = (() => {

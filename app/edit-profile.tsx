@@ -65,6 +65,17 @@ export default function EditProfileScreen() {
     const [saving, setSaving] = useState(false);
     const [uploadingImage, setUploadingImage] = useState(false);
 
+    // Fetch the real profile from the API so is_public reflects the stored value,
+    // not the stale AuthContext (which never persists is_public after registration).
+    useEffect(() => {
+        if (!user?.user_id || !user?.token) return;
+        authenticatedFetch(`/user/profile?user_id=${user.user_id}`, user.token)
+            .then((data) => {
+                setProfile(prev => ({ ...prev, isPublic: data.is_public ?? false }));
+            })
+            .catch(() => {});
+    }, [user?.user_id]);
+
     // Determine if form has changes
     const hasChanges = 
         profile.firstName !== (user?.first_name || '') ||

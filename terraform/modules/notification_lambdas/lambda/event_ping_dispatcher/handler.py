@@ -104,6 +104,7 @@ _PUSH_COPY = {
     "EVENT_UPDATED":   ("Event Updated", "An event you're attending has been updated"),
     "EVENT_CANCELLED": ("Event Cancelled", "An event you were attending has been cancelled"),
     "EVENT_RSVP":      ("New RSVP!", "Someone is attending your event"),
+    "DAILY_POST":      ("New Post", "A friend just shared their daily post"),
 }
 
 

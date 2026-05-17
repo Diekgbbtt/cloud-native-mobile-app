@@ -716,13 +716,21 @@ export default function PublicProfileScreen() {
                     </View>
                 )}
 
-                {/* Events created by this user */}
+                {/* Events created by this user — only visible to friends */}
                 <View style={styles.postSection}>
                         <View style={styles.postSectionHeader}>
                             <Ionicons name="flash-outline" size={16} color={COLORS.lightText} />
                             <Text style={styles.postSectionTitle}>LIVE PINGS</Text>
                         </View>
-                        {eventsLoading ? (
+                        {!isOwnProfile && friendStatus !== 'FRIENDS' ? (
+                            <View style={styles.privateAccountCard}>
+                                <Ionicons name="people-outline" size={40} color={COLORS.lightText} />
+                                <Text style={styles.privateAccountTitle}>Friends Only</Text>
+                                <Text style={styles.privateAccountMessage}>
+                                    Become friends to see their live pings.
+                                </Text>
+                            </View>
+                        ) : eventsLoading ? (
                             <ActivityIndicator color={COLORS.purple} style={{ paddingVertical: 20 }} />
                         ) : profileEvents.length === 0 ? (
                             <View style={styles.noPostBox}>
