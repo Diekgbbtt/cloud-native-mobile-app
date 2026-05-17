@@ -14,7 +14,7 @@ from fastapi import BackgroundTasks, FastAPI, APIRouter, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.authn import get_caller_id
 from _shared.authorization import authorize
-from _shared.authorization_entities import boolean_attr, entity_ref, event_entity, events_container_entity, string_attr, user_entity
+from _shared.authorization_entities import boolean_attr, entity_ref, event_entity, events_container_entity, friend_group_entities, string_attr, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 import base64
@@ -219,7 +219,6 @@ def _has_posted_today(user_id: str) -> bool:
     resp = daily_posts_table.query(
         KeyConditionExpression=Key("PK").eq(f"USER#{user_id}") & Key("SK").begins_with("POST#"),
         FilterExpression=Attr("created_at").gte(window_start.isoformat()),
-        Limit=1,
     )
     return len(resp.get("Items", [])) > 0
 def _sanitize_filename(name: str) -> str:
@@ -340,33 +339,47 @@ def _is_event_visible(item: dict, now: datetime, window_start: datetime) -> bool
 
 def _provision_event_group_chat(event_id: str, creator_id: str, title: str) -> dict | None:
     """
-    Provision a GROUP chat for a new event.
-    Called after event is created in DynamoDB.
-    
-    Returns:
-        dict with chat_id if successful, None if provisioning fails (non-blocking)
+    Provision a GROUP chat for a new event and write the chat_id back to the event record.
+    This runs synchronously so the event record is never returned without a chat_id.
     """
-    try:
-        payload = {
-            "event_id": event_id,
-            "creator_id": creator_id,
-            "participants": [creator_id],  # Start with creator; others join via RSVP
-            "chat_name": title,
-        }
+    payload = {
+        "event_id": event_id,
+        "creator_id": creator_id,
+        "participants": [creator_id],  # Start with creator; others join via RSVP
+        "chat_name": title,
+    }
 
-        with httpx.Client() as client:
-            response = client.post(
-                f"{CHAT_SERVICE_URL}/chat/create-group",
-                json=payload,
-                timeout=5.0,
-            )
-            response.raise_for_status()
-            result = response.json()
-            logger.info(f"Successfully provisioned group chat {result.get('chat_id')} for event {event_id}")
-            return result
-    except Exception as e:
-        logger.exception(f"Failed to provision group chat for event {event_id}: {e}")
-        # Non-blocking: don't fail event creation if chat provisioning fails
+    with httpx.Client(timeout=5.0) as client:
+        response = client.post(
+            f"{CHAT_SERVICE_URL}/chat/create-group",
+            json=payload,
+        )
+        response.raise_for_status()
+        result = response.json()
+
+    chat_id = result.get("chat_id")
+    if not chat_id:
+        raise HTTPException(status_code=502, detail="Chat service did not return a chat_id")
+
+    events_table.update_item(
+        Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"},
+        UpdateExpression="SET chat_id = :cid",
+        ExpressionAttributeValues={":cid": chat_id},
+    )
+
+    logger.info(f"Successfully provisioned group chat {chat_id} for event {event_id}")
+    return result
+
+
+def _get_event_group_chat_id(event_id: str) -> str | None:
+    try:
+        with httpx.Client(timeout=5.0) as client:
+            response = client.get(f"{CHAT_SERVICE_URL}/chat/group/{event_id}")
+            if response.status_code != 200:
+                return None
+            return response.json().get("chat_id") or None
+    except Exception:
+        logger.exception(f"Failed to resolve group chat for event {event_id}")
         return None
 
 
@@ -404,7 +417,7 @@ def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, calle
     # GLOBAL_BUBBLE visibility requires a premium account type
     if req.visibility == "GLOBAL_BUBBLE":
         try:
-            _profile = users_table.e_item(
+            _profile = users_table.get_item(
                 Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"}
             ).get("Item")
             if not _profile:
@@ -454,9 +467,15 @@ def create_ping(req: PingCreateRequest, background_tasks: BackgroundTasks, calle
         "invited_friend_ids": req.invited_friend_ids, 
     }
     events_table.put_item(Item=item)
-
-    # Provision GROUP chat after response is sent — do not block the caller
-    background_tasks.add_task(_provision_event_group_chat, event_id, req.user_id, req.title)
+    try:
+        chat_result = _provision_event_group_chat(event_id, req.user_id, req.title)
+        chat_id = chat_result.get("chat_id")
+        if chat_id:
+            item["chat_id"] = chat_id
+    except Exception:
+        events_table.delete_item(Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"})
+        logger.exception(f"Failed to provision group chat for event {event_id}")
+        raise HTTPException(status_code=502, detail="Failed to provision group chat for event")
 
     # Push notifications for SPONTANEOUS events; LONG_PLAN appears only in the Feed.
     if req.event_type == 'SPONTANEOUS':
@@ -499,7 +518,11 @@ def create_global_event(req: PingCreateRequest, background_tasks: BackgroundTask
         principal=entity_ref("User", caller_id),
         action="EventCreate",
         resource=entity_ref("EventsContainer", "events"),
-        entities=[user_entity(principal_user), events_container_entity()],
+        entities=[
+            user_entity(principal_user),
+            *friend_group_entities(principal_user),
+            events_container_entity()
+        ],
         context={
             "visibility": string_attr("GLOBAL_BUBBLE"),
             "has_posted_today": boolean_attr(_has_posted_today(caller_id)),
@@ -571,9 +594,15 @@ def create_global_event(req: PingCreateRequest, background_tasks: BackgroundTask
         "radius_km": Decimal(str(req.radius_km)) if req.radius_km is not None else None,
     }
     events_table.put_item(Item=item)
-
-    # Step 5: Provision GROUP chat after response is sent — do not block the caller
-    background_tasks.add_task(_provision_event_group_chat, event_id, req.user_id, req.title)
+    try:
+        chat_result = _provision_event_group_chat(event_id, req.user_id, req.title)
+        chat_id = chat_result.get("chat_id")
+        if chat_id:
+            item["chat_id"] = chat_id
+    except Exception:
+        events_table.delete_item(Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"})
+        logger.exception(f"Failed to provision group chat for global event {event_id}")
+        raise HTTPException(status_code=502, detail="Failed to provision group chat for event")
 
     # Step 6: Publish notification to SQS
     try:
@@ -601,9 +630,25 @@ def create_global_event(req: PingCreateRequest, background_tasks: BackgroundTask
 def _join_event_group_chat(event_id: str, user_id: str) -> None:
     try:
         with httpx.Client(timeout=5) as client:
-            client.post(f"{CHAT_SERVICE_URL}/chat/group/{event_id}/join?user_id={user_id}")
+            r = client.post(f"{CHAT_SERVICE_URL}/chat/group/{event_id}/join?user_id={user_id}")
+            r.raise_for_status()
     except Exception:
         logger.warning(f"Failed to add user {user_id} to group chat for event {event_id}")
+
+
+def _leave_event_group_chat(event_id: str, user_id: str) -> None:
+    try:
+        with httpx.Client(timeout=5) as client:
+            lookup = client.get(f"{CHAT_SERVICE_URL}/chat/group/{event_id}")
+            if lookup.status_code != 200:
+                logger.warning(f"No group chat found for event {event_id}, skipping leave for {user_id}")
+                return
+            chat_id = lookup.json().get("chat_id")
+            if not chat_id:
+                return
+            client.post(f"{CHAT_SERVICE_URL}/chat/group/{chat_id}/leave?user_id={user_id}")
+    except Exception:
+        logger.warning(f"Failed to remove user {user_id} from group chat for event {event_id}")
 
 
 @router.post("/rsvp")
@@ -615,6 +660,8 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
     - ATTEND is rejected with 409 if the event's participant_limit is already reached.
       The limit counts the creator + all attending participants.
     """
+    if req.user_id != caller_id:
+        raise HTTPException(status_code=403, detail="user_id does not match authenticated identity")
     if req.response not in ("ATTEND", "DECLINE"):
         raise HTTPException(status_code=400, detail="response must be ATTEND or DECLINE")
 
@@ -623,13 +670,29 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
     event_item = event_resp.get("Item") or {}
     if not event_item:
         raise HTTPException(status_code=404, detail="Event not found")
-    # req.user_id is the DynamoDB profile key; caller_id (JWT sub) is used as the Cedar principal.
-    principal_user = _load_user_for_authz(req.user_id)
+    chat_id = event_item.get("chat_id")
+    if not chat_id:
+        try:
+            chat_id = _get_event_group_chat_id(req.event_id)
+        except Exception:
+            chat_id = None
+        if chat_id:
+            event_item["chat_id"] = chat_id
+            try:
+                events_table.update_item(
+                    Key={"PK": f"EVENT#{req.event_id}", "SK": "METADATA"},
+                    UpdateExpression="SET chat_id = :cid",
+                    ExpressionAttributeValues={":cid": chat_id},
+                )
+            except Exception:
+                logger.exception(f"Failed to backfill chat_id for event {req.event_id}")
+    # caller_id (JWT sub) is the Cedar principal AND the DynamoDB profile key (enforced above).
+    principal_user = _load_user_for_authz(caller_id)
     authorize(
         principal=entity_ref("User", caller_id),
         action="EventRSVP",
         resource=entity_ref("Event", req.event_id),
-        entities=[user_entity(principal_user), event_entity(event_item, participants=_get_event_participant_ids(req.event_id))],
+        entities=[user_entity(principal_user), *friend_group_entities(principal_user), event_entity(event_item, participants=_get_event_participant_ids(req.event_id))],
     )
     if event_item.get("created_by") == req.user_id:
         raise HTTPException(status_code=400, detail="Creator cannot RSVP their own event")
@@ -686,6 +749,10 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
 
     if req.response == "ATTEND":
         background_tasks.add_task(_join_event_group_chat, req.event_id, req.user_id)
+    else:
+        background_tasks.add_task(_leave_event_group_chat, req.event_id, req.user_id)
+
+    if req.response == "ATTEND":
         try:
             creator_id = event_item.get("created_by")
             if creator_id and creator_id != req.user_id and events_notification_queue_url:
@@ -700,7 +767,7 @@ def rsvp_event(req: RSVPRequest, background_tasks: BackgroundTasks, caller_id: s
         except Exception:
             logger.exception("Failed to notify event creator of RSVP")
 
-    return {"status": "ok", "event_id": req.event_id, "response": req.response}
+    return {"status": "ok", "event_id": req.event_id, "response": req.response, "chat_id": chat_id}
 
 
 @router.get("/friends-events")
@@ -1201,8 +1268,20 @@ def event_details(event_id: str, caller_id: str = Depends(get_caller_id)):
         principal=entity_ref("User", caller_id),
         action="EventRead",
         resource=entity_ref("Event", event_id),
-        entities=[user_entity(principal_user), event_entity(item, participants=_get_event_participant_ids(event_id))],
+        entities=[user_entity(principal_user), *friend_group_entities(principal_user), event_entity(item, participants=_get_event_participant_ids(event_id))],
     )
+    if not item.get("chat_id"):
+        try:
+            chat_id = _get_event_group_chat_id(event_id)
+            if chat_id:
+                item["chat_id"] = chat_id
+                events_table.update_item(
+                    Key={"PK": f"EVENT#{event_id}", "SK": "METADATA"},
+                    UpdateExpression="SET chat_id = :cid",
+                    ExpressionAttributeValues={":cid": chat_id},
+                )
+        except Exception:
+            logger.exception(f"Failed to resolve chat_id for event {event_id}")
     if "cover_image_url" in item:
         item["cover_image_url"] = _normalize_media_url(item["cover_image_url"])
     return _decimal_to_number(item)
@@ -1228,7 +1307,11 @@ def event_upload_url(req: EventMediaUploadUrlRequest, caller_id: str = Depends(g
         principal=entity_ref("User", caller_id),
         action="EventUploadMedia",
         resource=entity_ref("Event", req.event_id),
-        entities=[user_entity(principal_user), event_entity(event_item, participants=_get_event_participant_ids(req.event_id))],
+        entities=[
+            user_entity(principal_user),
+            *friend_group_entities(principal_user),
+            event_entity(event_item, participants=_get_event_participant_ids(req.event_id))
+        ],
     )
     if event_item.get("created_by") != caller_id:
         raise HTTPException(status_code=403, detail="Only the event creator can upload media")

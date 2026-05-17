@@ -17,20 +17,18 @@
               "type": "String",
               "required": false
             },
-            "friends": {
-              "type": "Set",
-              "element": {
-                "type": "Entity",
-                "name": "User"
-              },
+            "user_id": {
+              "type": "String",
               "required": true
             },
-            "close_friends": {
-              "type": "Set",
-              "element": {
-                "type": "Entity",
-                "name": "User"
-              },
+            "friend_group": {
+              "type": "Entity",
+              "name": "FriendGroup",
+              "required": true
+            },
+            "close_friend_group": {
+              "type": "Entity",
+              "name": "CloseFriendGroup",
               "required": true
             }
           }
@@ -45,6 +43,10 @@
               "name": "User",
               "required": true
             },
+            "created_by_str": {
+              "type": "String",
+              "required": true
+            },
             "visibility": {
               "type": "String",
               "required": true
@@ -57,11 +59,10 @@
               "type": "Long",
               "required": false
             },
-            "participants": {
+            "participant_ids": {
               "type": "Set",
               "element": {
-                "type": "Entity",
-                "name": "User"
+                "type": "String"
               },
               "required": true
             }
@@ -86,6 +87,18 @@
               "required": false
             }
           }
+        }
+      },
+      "FriendGroup": {
+        "shape": {
+          "type": "Record",
+          "attributes": {}
+        }
+      },
+      "CloseFriendGroup": {
+        "shape": {
+          "type": "Record",
+          "attributes": {}
         }
       },
       "EventsContainer": {

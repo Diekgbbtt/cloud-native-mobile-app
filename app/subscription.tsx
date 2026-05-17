@@ -67,6 +67,13 @@ export default function SubscriptionScreen() {
     const accountType = (accountTypeRaw || 'INFLUENCER').toUpperCase();
     const benefits = BENEFITS[accountType] ?? BENEFITS['INFLUENCER'];
     const requiresPayment = accountType !== 'NORMAL';
+    
+    // Extract profile data from params passed from complete-profile
+    const firstName = params.first_name as string | undefined;
+    const lastName = params.last_name as string | undefined;
+    const locationLat = params.location_lat ? parseFloat(params.location_lat as string) : null;
+    const locationLon = params.location_lon ? parseFloat(params.location_lon as string) : null;
+    const profilePictureUrl = params.profile_picture_url as string | undefined;
 
     const handleProceedToPayment = () => {
         if (!requiresPayment) {
@@ -92,10 +99,23 @@ export default function SubscriptionScreen() {
             }
 
             const isPublic = visibility?.toLowerCase() !== 'private';
+            
+            const paymentBody: Record<string, unknown> = {
+                user_id: userId,
+                account_type: accountType,
+                is_public: isPublic,
+            };
+            
+            // Include profile data if available
+            if (firstName) paymentBody.first_name = firstName;
+            if (lastName) paymentBody.last_name = lastName;
+            if (locationLat !== null) paymentBody.location_lat = locationLat;
+            if (locationLon !== null) paymentBody.location_lon = locationLon;
+            if (profilePictureUrl) paymentBody.profile_picture_url = profilePictureUrl;
 
             await authenticatedFetch('/user/subscription/mock-pay', token, {
                 method: 'POST',
-                body: JSON.stringify({ user_id: userId, account_type: accountType, is_public: isPublic }),
+                body: JSON.stringify(paymentBody),
             });
 
             updateUser({ is_new_user: false, account_type: accountType, is_public: isPublic });

@@ -59,6 +59,7 @@ export default function Chats() {
     const [searchQuery, setSearchQuery] = useState('');
     const [creatingChatWithUserId, setCreatingChatWithUserId] = useState<string | null>(null);
     const [unreadChats, setUnreadChats] = useState<Set<string>>(new Set());
+    const [activeTab, setActiveTab] = useState<'personal' | 'events'>('personal');
 
     // Auto-reload chats and friends when screen is focused
     useFocusEffect(
@@ -80,7 +81,12 @@ export default function Chats() {
                 `/chat/list?user_id=${user.user_id}`,
                 user.token
             );
-            const chatList = data.chats || [];
+            const chatList: ChatItem[] = data.chats || [];
+            chatList.sort((a, b) => {
+                const aTime = a.last_message_time || a.created_at;
+                const bTime = b.last_message_time || b.created_at;
+                return new Date(bTime).getTime() - new Date(aTime).getTime();
+            });
             setChats(chatList);
             await loadUnreadStatus(chatList);
         } catch (error: any) {
@@ -381,15 +387,65 @@ export default function Chats() {
                                 <Text style={styles.emptyButtonText}>Start a chat</Text>
                             </TouchableOpacity>
                         </ScrollView>
-                    ) : (
-                        <FlatList
-                            data={chats}
-                            renderItem={renderChatItem}
-                            keyExtractor={(item) => item.chat_id}
-                            contentContainerStyle={styles.listContent}
-                            scrollIndicatorInsets={{ right: 1 }}
-                        />
-                    )}
+                    ) : (() => {
+                        const personalChats = chats.filter(c => c.type === 'DIRECT' || (c.type === 'GROUP' && !c.event_id));
+                        const eventChats = chats.filter(c => c.type === 'GROUP' && !!c.event_id);
+                        const personalUnread = personalChats.filter(c => unreadChats.has(c.chat_id)).length;
+                        const eventUnread = eventChats.filter(c => unreadChats.has(c.chat_id)).length;
+                        const displayed = activeTab === 'personal' ? personalChats : eventChats;
+
+                        return (
+                            <>
+                                {/* Tab toggle */}
+                                <View style={styles.tabRow}>
+                                    <TouchableOpacity
+                                        style={[styles.tab, activeTab === 'personal' && styles.tabActive]}
+                                        onPress={() => setActiveTab('personal')}
+                                        activeOpacity={0.7}
+                                    >
+                                        <Text style={[styles.tabText, activeTab === 'personal' && styles.tabTextActive]}>
+                                            PERSONAL
+                                        </Text>
+                                        {personalUnread > 0 && (
+                                            <View style={styles.tabBadge}>
+                                                <Text style={styles.tabBadgeText}>{personalUnread}</Text>
+                                            </View>
+                                        )}
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[styles.tab, activeTab === 'events' && styles.tabActive]}
+                                        onPress={() => setActiveTab('events')}
+                                        activeOpacity={0.7}
+                                    >
+                                        <Text style={[styles.tabText, activeTab === 'events' && styles.tabTextActive]}>
+                                            EVENT CHATS
+                                        </Text>
+                                        {eventUnread > 0 && (
+                                            <View style={styles.tabBadge}>
+                                                <Text style={styles.tabBadgeText}>{eventUnread}</Text>
+                                            </View>
+                                        )}
+                                    </TouchableOpacity>
+                                </View>
+
+                                <FlatList
+                                    data={displayed}
+                                    renderItem={renderChatItem}
+                                    keyExtractor={(item) => item.chat_id}
+                                    contentContainerStyle={styles.listContent}
+                                    scrollIndicatorInsets={{ right: 1 }}
+                                    ListEmptyComponent={
+                                        <View style={styles.emptyTabContainer}>
+                                            <Ionicons name="chatbubbles-outline" size={48} color={COLORS.textGrey} />
+                                            <Text style={styles.emptyTabText}>
+                                                {activeTab === 'personal' ? 'No personal chats yet' : 'No event chats yet'}
+                                            </Text>
+                                        </View>
+                                    }
+                                />
+                            </>
+                        );
+                    })()}
 
                     {/* Floating Action Button */}
                     <TouchableOpacity
@@ -805,6 +861,97 @@ const styles = StyleSheet.create({
         fontSize: 12,
         color: COLORS.textSecondary,
         marginTop: 2,
+    },
+
+    sectionHeader: {
+        marginBottom: 12,
+        marginTop: 8,
+    },
+    sectionDivider: {
+        height: 1,
+        backgroundColor: COLORS.border,
+        marginBottom: 10,
+    },
+    sectionLabelRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    sectionLabel: {
+        fontSize: 10,
+        fontWeight: '900',
+        color: COLORS.textSecondary,
+        letterSpacing: 2,
+    },
+    sectionBadge: {
+        backgroundColor: COLORS.primary,
+        borderRadius: 10,
+        minWidth: 20,
+        height: 20,
+        paddingHorizontal: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    sectionBadgeText: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: COLORS.text,
+    },
+
+    tabRow: {
+        flexDirection: 'row',
+        marginHorizontal: 16,
+        marginVertical: 12,
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        padding: 4,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+    },
+    tab: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 10,
+        borderRadius: 12,
+        gap: 6,
+    },
+    tabActive: {
+        backgroundColor: COLORS.primary,
+    },
+    tabText: {
+        fontSize: 11,
+        fontWeight: '900',
+        letterSpacing: 1,
+        color: COLORS.textSecondary,
+    },
+    tabTextActive: {
+        color: COLORS.text,
+    },
+    tabBadge: {
+        backgroundColor: COLORS.text,
+        borderRadius: 8,
+        minWidth: 18,
+        height: 18,
+        paddingHorizontal: 5,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    tabBadgeText: {
+        fontSize: 10,
+        fontWeight: '900',
+        color: COLORS.primary,
+    },
+    emptyTabContainer: {
+        alignItems: 'center',
+        paddingTop: 60,
+        gap: 12,
+    },
+    emptyTabText: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: COLORS.textSecondary,
     },
 });
 

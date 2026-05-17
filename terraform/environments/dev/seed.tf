@@ -24,9 +24,7 @@ resource "null_resource" "seed_database" {
 
 resource "null_resource" "seed_cognito_test_user" {
   triggers = {
-    # TEMPORARILY DISABLED: timestamp() replaced with static value so Cognito
-    # user seeding does not re-run on every apply.
-    run_once = "true"
+    always_run = timestamp()
   }
 
   provisioner "local-exec" {

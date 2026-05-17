@@ -209,8 +209,10 @@ export default function CompleteProfileScreen() {
                         username,
                         account_type: accountType,
                         visibility: visibility.toLowerCase(),
-                        location_lat,
-                        location_lon,
+                        location_lat: location_lat?.toString() || '',
+                        location_lon: location_lon?.toString() || '',
+                        ...(user?.first_name && { first_name: user.first_name }),
+                        ...(user?.last_name && { last_name: user.last_name }),
                         ...(profilePicturePublicUrl ? { profile_picture_url: profilePicturePublicUrl } : {}),
                     },
                 });
@@ -229,6 +231,9 @@ export default function CompleteProfileScreen() {
                 location_lon,
             };
 
+            // Include first_name and last_name from Cognito auth
+            if (user?.first_name) body.first_name = user.first_name;
+            if (user?.last_name) body.last_name = user.last_name;
             if (profilePicturePublicUrl) body.profile_picture_url = profilePicturePublicUrl;
 
             await authenticatedFetch('/user/complete-registration', user.token, {

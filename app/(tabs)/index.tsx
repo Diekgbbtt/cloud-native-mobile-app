@@ -76,6 +76,7 @@ interface FriendEvent {
     participant_limit?: number;
     visibility?: string;
     creator_is_close_friend?: boolean;
+    chat_id?: string;
 }
 
 // ==========================================
@@ -267,6 +268,10 @@ export default function FeedPage() {
                 setPostsLoading(true);
                 setEventsLoading(true);
                 loadAll();
+            } else if (userId) {
+                // Even when skipping a full reload, re-sync participatingIds from the
+                // local store so RSVPs made in the notifications screen show up immediately.
+                setParticipatingIds(new Set(getParticipatingEvents(userId).map(e => e.event_id)));
             }
             return () => { isFocusedRef.current = false; };
         }, [userId])
@@ -318,7 +323,11 @@ export default function FeedPage() {
         
         if (targetEvent) {
             if (response === 'ATTEND') {
-                addParticipatingEvent(userId, { ...targetEvent, viewer_rsvp: 'ATTEND' });
+                addParticipatingEvent(userId, {
+                    ...targetEvent,
+                    location: targetEvent.place ? formatPlace(targetEvent.place) : '',
+                    viewer_rsvp: 'ATTEND',
+                });
             } else {
                 removeParticipatingEvent(userId, eventId);
             }
@@ -381,7 +390,10 @@ export default function FeedPage() {
                 body: JSON.stringify({ user_id: userId, event_id: eventId }),
             });
             if (deletedEvent && deletedEvent.created_by === userId) {
-                addDeletedEvent(userId, { ...deletedEvent });
+                addDeletedEvent(userId, {
+                    ...deletedEvent,
+                    location: deletedEvent.place ? formatPlace(deletedEvent.place) : '',
+                });
             }
             await loadAll();
         } catch {
@@ -463,7 +475,7 @@ export default function FeedPage() {
                         <TouchableOpacity 
                             key={ev.event_id} 
                             style={styles.blockWrapper}
-                            onPress={() => setSelectedEvent(ev)}
+                            onPress={() => setSelectedEvent(ev as unknown as EventData)}
                             activeOpacity={0.7}
                         >
                             <View style={[
@@ -732,6 +744,29 @@ export default function FeedPage() {
                     setDeleteConfirmId(eventId);
                 }}
                 onLeave={handleLeave}
+                onChatPress={async () => {
+                    if (!selectedEvent?.event_id || !user?.token) return;
+                    try {
+                        // Use chat_id directly from the event data if already present
+                        let chatId: string | undefined = selectedEvent.chat_id;
+                        if (!chatId) {
+                            const res = await fetch(`${getApiBaseUrl()}/chat/group/${selectedEvent.event_id}`, {
+                                headers: { Authorization: `Bearer ${user.token}` },
+                            });
+                            if (res.ok) {
+                                chatId = (await res.json()).chat_id;
+                            }
+                        }
+                        if (chatId) {
+                            setSelectedEvent(null);
+                            router.push(`/chat/${chatId}` as any);
+                        } else {
+                            showToast('Group chat not available yet', 'error');
+                        }
+                    } catch {
+                        showToast('Could not open group chat', 'error');
+                    }
+                }}
                 onAttend={(eventId) => handleRsvp(eventId, 'ATTEND')}
                 onDecline={(eventId) => handleRsvp(eventId, 'DECLINE')}
                 onParticipantPress={(uid) => router.push(`/user/${uid}`)}

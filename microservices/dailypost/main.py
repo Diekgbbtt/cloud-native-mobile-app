@@ -20,7 +20,7 @@ from fastapi import FastAPI, APIRouter, BackgroundTasks, Depends, Header, HTTPEx
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.authn import get_caller_id
 from _shared.authorization import authorize
-from _shared.authorization_entities import daily_post_entity, daily_posts_container_entity, entity_ref, user_entity
+from _shared.authorization_entities import daily_post_entity, daily_posts_container_entity, entity_ref, friend_group_entities, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
 import json
 from pydantic import BaseModel, Field
@@ -258,11 +258,16 @@ async def create_post(req: CreatePostRequest, caller_id: str = Depends(get_calle
     if req.user_id != caller_id:
         raise HTTPException(status_code=403, detail="Forbidden")
     try:
+      principal_user = _load_principal_user(caller_id, authorization)
       authorize(
           principal=entity_ref("User", caller_id),
           action="DailyPostCreate",
           resource=entity_ref("DailyPostsContainer", "daily-posts"),
-          entities=[user_entity(_load_principal_user(caller_id, authorization)), daily_posts_container_entity()],
+          entities=[
+              user_entity(principal_user),
+              *friend_group_entities(principal_user),
+              daily_posts_container_entity()
+          ],
       )
     except Exception:
       raise HTTPException(status_code=403, detail="Cannot create post on behalf of another user")
@@ -343,11 +348,16 @@ async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str =
         if not active_posts:
             return {"post": None}
         active_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+        principal_user = _load_principal_user(caller_id, authorization)
         authorize(
             principal=entity_ref("User", caller_id),
             action="DailyPostReadOwn",
             resource=entity_ref("DailyPost", active_posts[0]["post_id"]),
-            entities=[user_entity(_load_principal_user(caller_id, authorization)), daily_post_entity(active_posts[0])],
+            entities=[
+                user_entity(principal_user),
+                *friend_group_entities(principal_user),
+                daily_post_entity(active_posts[0])
+            ],
         )
         return {"post": active_posts[0]}
 
@@ -422,12 +432,14 @@ async def get_profile_post(viewer_id: str, target_user_id: str, caller_id: str =
     # Return the most recent post
     active_posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     target_post = active_posts[0]
+    principal_user = _load_principal_user(caller_id, authorization)
     authorize(
         principal=entity_ref("User", caller_id),
         action="DailyPostReadUserPost",
         resource=entity_ref("DailyPost", target_post["post_id"]),
         entities=[
-            user_entity(_load_principal_user(caller_id, authorization)),
+            user_entity(principal_user),
+            *friend_group_entities(principal_user),
             daily_post_entity(target_post, owner_visibility="PUBLIC" if target_is_public else "PRIVATE"),
         ],
     )

@@ -11,7 +11,7 @@ from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Respons
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.authn import get_caller_id
 from _shared.authorization import authorize
-from _shared.authorization_entities import entity_ref, string_attr, user_entity
+from _shared.authorization_entities import entity_ref, friend_group_containers, string_attr, user_entity
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel, Field
 
@@ -90,6 +90,8 @@ class PaidAccountType(str, Enum):
 class CompleteRegistrationRequest(BaseModel):
     user_id: str
     username: str = Field(..., max_length=50)
+    first_name: str | None = Field(None, max_length=100)
+    last_name: str | None = Field(None, max_length=100)
     account_type: UserType
     visibility: VisibilityType
     location_lat: float | None = None
@@ -102,6 +104,11 @@ class MockPaymentRequest(BaseModel):
     user_id: str
     account_type: PaidAccountType
     is_public: bool
+    first_name: str | None = None
+    last_name: str | None = None
+    location_lat: float | None = None
+    location_lon: float | None = None
+    profile_picture_url: str | None = None
 
 
 class LocationPatchRequest(BaseModel):
@@ -216,13 +223,22 @@ def _authorize_user_read(caller_id: str, target_item: dict) -> None:
     principal_user = _load_user_for_authz(caller_id)
     target_user = dict(target_item)
     target_user["user_id"] = _user_id_from_item(target_item)
+    target_uid = target_user["user_id"]
+    principal_friends: list[str] = principal_user.get("friends", [])
+    principal_close_friends: list[str] = principal_user.get("close_friends", [])
+    target_parents = []
+    if target_uid in principal_friends:
+        target_parents.append(entity_ref("FriendGroup", caller_id))
+    if target_uid in principal_close_friends:
+        target_parents.append(entity_ref("CloseFriendGroup", caller_id))
     authorize(
         principal=entity_ref("User", caller_id),
         action="UserRead",
-        resource=entity_ref("User", target_user["user_id"]),
+        resource=entity_ref("User", target_uid),
         entities=[
             user_entity(principal_user),
-            user_entity(target_user, friends=target_user.get("friends", []), close_friends=target_user.get("close_friends", [])),
+            *friend_group_containers(caller_id),
+            user_entity(target_user, parents=target_parents),
         ],
     )
 
@@ -304,6 +320,15 @@ def complete_registration(req: CompleteRegistrationRequest, caller_id: str = Dep
     }
     expr_names = {"#st": "status"}
 
+    # Set first_name and last_name if provided
+    if req.first_name is not None:
+        set_parts.append("first_name = :first_name")
+        expr_values[":first_name"] = req.first_name
+    
+    if req.last_name is not None:
+        set_parts.append("last_name = :last_name")
+        expr_values[":last_name"] = req.last_name
+
     # Only set location if provided
     if req.location_lat is not None:
         set_parts.append("location_lat = :lat")
@@ -345,25 +370,47 @@ def mock_pay_subscription(req: MockPaymentRequest, caller_id: str = Depends(get_
 
     visibility_value = "public" if req.is_public else "private"
 
+    # Build SET expression dynamically
+    set_parts = [
+        "account_type = :account_type",
+        "is_public = :is_public",
+        "visibility = :visibility",
+        "#st = :status",
+    ]
+    expr_values = {
+        ":account_type": req.account_type.value,
+        ":is_public": req.is_public,
+        ":visibility": visibility_value,
+        ":status": "ENABLED",
+    }
+    expr_names = {"#st": "status", "#ttl": "ttl"}
+
+    # Add optional fields if provided
+    if req.first_name is not None:
+        set_parts.append("first_name = :first_name")
+        expr_values[":first_name"] = req.first_name
+    
+    if req.last_name is not None:
+        set_parts.append("last_name = :last_name")
+        expr_values[":last_name"] = req.last_name
+    
+    if req.location_lat is not None:
+        set_parts.append("location_lat = :lat")
+        expr_values[":lat"] = Decimal(str(req.location_lat))
+    
+    if req.location_lon is not None:
+        set_parts.append("location_lon = :lon")
+        expr_values[":lon"] = Decimal(str(req.location_lon))
+    
+    if req.profile_picture_url is not None:
+        set_parts.append("profile_picture_url = :pic")
+        expr_values[":pic"] = _normalize_media_url(req.profile_picture_url)
+
     response = users_table.update_item(
         Key={"PK": f"USER#{req.user_id}", "SK": "PROFILE"},
-        UpdateExpression=(
-            "SET account_type = :account_type, "
-            "is_public = :is_public, "
-            "visibility = :visibility, "
-            "#st = :status "
-            "REMOVE #ttl"
-        ),
-        ExpressionAttributeNames={
-            "#st": "status",
-            "#ttl": "ttl",
-        },
-        ExpressionAttributeValues={
-            ":account_type": req.account_type.value,
-            ":is_public": req.is_public,
-            ":visibility": visibility_value,
-            ":status": "ENABLED",
-        },
+        UpdateExpression="SET " + ", ".join(set_parts) + " REMOVE #ttl",
+        ExpressionAttributeNames=expr_names,
+        ExpressionAttributeValues=expr_values,
         ReturnValues="ALL_NEW",
     )
 

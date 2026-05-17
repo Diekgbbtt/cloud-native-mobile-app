@@ -349,10 +349,8 @@ def get_event_group_chat(event_id: str) -> dict:
 
 
 @router.post("/group/{event_id}/join")
-def join_event_group_chat(event_id: str, user_id: str = Query(...), caller_id: str = Depends(get_caller_id)) -> dict:
-    """Add a user to an existing event group chat (called on RSVP ATTEND)."""
-    if user_id != caller_id:
-        raise HTTPException(status_code=403, detail="Cannot join chat on behalf of another user")
+def join_event_group_chat(event_id: str, user_id: str = Query(...)) -> dict:
+    """Add a user to an existing event group chat. Internal endpoint called by the event service on RSVP ATTEND."""
 
     resp = chats_table.query(
         IndexName="EventIdIndex",
@@ -1011,15 +1009,17 @@ def leave_group_chat(chat_id: str, user_id: str) -> dict:
         raise HTTPException(status_code=400, detail="Not a group chat")
 
     try:
-        # Remove from participants set
+        # participants is stored as a DynamoDB List (written via list_append), so we
+        # must filter and overwrite — DELETE only works on DynamoDB Set types.
+        new_participants = [p for p in chat.get("participants", []) if p != user_id]
         chats_table.update_item(
             Key={"chat_id": chat_id},
-            UpdateExpression="DELETE participants :user_set",
-            ExpressionAttributeValues={":user_set": {user_id}}
+            UpdateExpression="SET participants = :p",
+            ExpressionAttributeValues={":p": new_participants},
         )
-        
+
         logger.info(f"User {user_id} left group chat {chat_id}")
-        
+
         return {
             "status": "ok",
             "chat_id": chat_id,

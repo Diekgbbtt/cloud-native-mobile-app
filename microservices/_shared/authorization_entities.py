@@ -32,7 +32,11 @@ def entity_set_attr(entity_type: str, values: list[str]) -> dict:
     }
 
 
-def user_entity(user: dict, *, friends: list[str] | None = None, close_friends: list[str] | None = None) -> dict:
+def string_set_attr(values: list[str]) -> dict:
+    return {"set": [{"string": str(v)} for v in sorted({str(v) for v in values if v})]}
+
+
+def user_entity(user: dict, *, friends: list[str] | None = None, close_friends: list[str] | None = None, parents: list[dict] | None = None) -> dict:
     user_id = (
         user.get("user_id")
         or user.get("id")
@@ -46,14 +50,84 @@ def user_entity(user: dict, *, friends: list[str] | None = None, close_friends: 
                 str(user.get("visibility") or ("PUBLIC" if user.get("is_public") else "PRIVATE")).upper()
             ),
             "status": string_attr(user.get("status", "ENABLED")),
-            "friends": entity_set_attr("User", friends if friends is not None else user.get("friends", [])),
-            "close_friends": entity_set_attr(
-                "User",
-                close_friends if close_friends is not None else user.get("close_friends", []),
-            ),
+            "user_id": string_attr(user_id),
+            "friend_group": entity_identifier_attr("FriendGroup", user_id),
+            "close_friend_group": entity_identifier_attr("CloseFriendGroup", user_id),
         },
-        "parents": [],
+        "parents": parents or [],
     }
+
+
+def friend_group_containers(user_id: str) -> list[dict]:
+    """Returns just the FriendGroup and CloseFriendGroup container entities for a user."""
+    return [
+        {"identifier": entity_ref("FriendGroup", user_id), "attributes": {}, "parents": []},
+        {"identifier": entity_ref("CloseFriendGroup", user_id), "attributes": {}, "parents": []},
+    ]
+
+
+def friend_group_entities(principal_user: dict) -> list[dict]:
+    """Returns FriendGroup + CloseFriendGroup container entities plus stub User entities for each friend.
+
+    Each friend User stub gets the principal's FriendGroup (or CloseFriendGroup) as a parent,
+    enabling Cedar's entity-hierarchy `in` operator to resolve friendship checks like
+    `resource.created_by in principal.friend_group`.
+    """
+    user_id = (
+        principal_user.get("user_id")
+        or principal_user.get("id")
+        or str(principal_user.get("PK", "")).removeprefix("USER#")
+    )
+    friends: list[str] = principal_user.get("friends", [])
+    close_friends: list[str] = principal_user.get("close_friends", [])
+
+    fg = entity_ref("FriendGroup", user_id)
+    cfg = entity_ref("CloseFriendGroup", user_id)
+
+    entities: list[dict] = [
+        {"identifier": fg, "attributes": {}, "parents": []},
+        {"identifier": cfg, "attributes": {}, "parents": []},
+    ]
+
+    seen: set[str] = set()
+    for fid in friends:
+        if not fid or fid in seen:
+            continue
+        seen.add(fid)
+        parents = [fg]
+        if fid in close_friends:
+            parents.append(cfg)
+        entities.append({
+            "identifier": entity_ref("User", fid),
+            "attributes": {
+                "account_type": string_attr("NORMAL"),
+                "visibility": string_attr("PUBLIC"),
+                "status": string_attr("ENABLED"),
+                "user_id": string_attr(fid),
+                "friend_group": entity_identifier_attr("FriendGroup", fid),
+                "close_friend_group": entity_identifier_attr("CloseFriendGroup", fid),
+            },
+            "parents": parents,
+        })
+
+    for fid in close_friends:
+        if not fid or fid in seen:
+            continue
+        seen.add(fid)
+        entities.append({
+            "identifier": entity_ref("User", fid),
+            "attributes": {
+                "account_type": string_attr("NORMAL"),
+                "visibility": string_attr("PUBLIC"),
+                "status": string_attr("ENABLED"),
+                "user_id": string_attr(fid),
+                "friend_group": entity_identifier_attr("FriendGroup", fid),
+                "close_friend_group": entity_identifier_attr("CloseFriendGroup", fid),
+            },
+            "parents": [cfg],
+        })
+
+    return entities
 
 
 def event_entity(event: dict, *, participants: list[str] | None = None) -> dict:
@@ -63,8 +137,9 @@ def event_entity(event: dict, *, participants: list[str] | None = None) -> dict:
     participant_values = participants if participants is not None else event.get("participants", [])
     attrs = {
         "created_by": entity_identifier_attr("User", created_by),
+        "created_by_str": string_attr(created_by),
         "visibility": string_attr(str(visibility).upper()),
-        "participants": entity_set_attr("User", participant_values),
+        "participant_ids": string_set_attr(participant_values),
     }
     if event.get("event_type") is not None:
         attrs["event_type"] = string_attr(event["event_type"])

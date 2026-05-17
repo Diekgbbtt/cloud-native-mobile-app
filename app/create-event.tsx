@@ -206,9 +206,12 @@ export default function CreateEventScreen() {
                 });
             } catch (err: any) {
                 if (err.message?.startsWith('HTTP 403')) {
+                    const isGlobalRestricted = eventVisibility === 'GLOBAL_BUBBLE' || err.message?.includes('Global Bubble');
                     Alert.alert(
                         'Access Restricted',
-                        'Global Bubble events are only available for Business and Influencer accounts.',
+                        isGlobalRestricted
+                            ? 'Global Bubble events are only available for Business and Influencer accounts.'
+                            : (err.message || 'You do not have permission to create this event.'),
                     );
                     return;
                 }

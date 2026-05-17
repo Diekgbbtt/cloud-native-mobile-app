@@ -273,6 +273,19 @@ export default function TabLayout() {
                             });
                         } catch {}
                     }}
+                    onChatPress={async () => {
+                        if (!selectedEvent?.event_id || !authToken) return;
+                        try {
+                            const chatRes = await fetch(`${getApiBaseUrl()}/chat/group/${selectedEvent.event_id}`, {
+                                headers: { Authorization: `Bearer ${authToken}` },
+                            });
+                            if (chatRes.ok) {
+                                const { chat_id } = await chatRes.json();
+                                setSelectedEvent(null);
+                                router.push(`/chat/${chat_id}` as any);
+                            }
+                        } catch {}
+                    }}
                 />
             </EventModalErrorBoundary>
         </SafeAreaView>

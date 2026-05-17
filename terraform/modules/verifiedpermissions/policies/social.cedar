@@ -16,7 +16,7 @@ permit (
   action == Bubble::Action::"SocialDeleteFriend",
   resource
 )
-when { resource in principal.friends };
+when { resource in principal.friend_group };
 
 permit (
   principal,

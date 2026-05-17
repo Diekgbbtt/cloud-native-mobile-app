@@ -31,6 +31,7 @@ import {
 } from '@/utils/cryptoMedia';
 import { authenticatedFetch } from '@/utils/apiClient';
 import { Ionicons } from '@expo/vector-icons';
+import EventDetailModal, { EventData } from '@/components/EventDetailModal';
 import storageClient from '@/utils/storageClient';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -99,13 +100,6 @@ interface Friend {
     profile_picture_url?: string;
 }
 
-interface Event {
-    event_id: string;
-    title: string;
-    image_url?: string;
-    start_time: string;
-    end_time: string;
-}
 
 function MessageImage({ uri, style, messageId, isEncrypted }: { uri: string; style: any; messageId?: string; isEncrypted?: boolean }) {
     const [broken, setBroken] = useState(false);
@@ -209,7 +203,8 @@ export default function ChatRoomScreen() {
     const [isLoading, setIsLoading] = useState(true);
     const [isSending, setIsSending] = useState(false);
     const [friends, setFriends] = useState<Friend[]>([]);
-    const [eventData, setEventData] = useState<Event | null>(null);
+    const [eventData, setEventData] = useState<EventData | null>(null);
+    const [showEventModal, setShowEventModal] = useState(false);
     const [showAttachmentSheet, setShowAttachmentSheet] = useState(false);
     const [showGifPicker, setShowGifPicker] = useState(false);
     const [gifSearchQuery, setGifSearchQuery] = useState('');
@@ -1310,39 +1305,50 @@ export default function ChatRoomScreen() {
 
     return (
         <View style={[styles.container, { paddingTop: insets.top }]}>
-            {/* ✅ EVENT HEADER CARD - for group chats with event_id */}
+            {/* EVENT BANNER - opens detail modal */}
             {chat.type === 'GROUP' && eventData && (
                 <TouchableOpacity
-                    onPress={() => {
-                        if (chat.event_id) {
-                            router.push(`/event/${chat.event_id}`);
-                        }
-                    }}
-                    activeOpacity={0.8}
+                    onPress={() => setShowEventModal(true)}
+                    activeOpacity={0.85}
                     style={styles.eventHeaderCard}
                 >
-                    {eventData.image_url && (
-                        <Image
-                            source={{ uri: eventData.image_url }}
-                            style={styles.eventHeaderImage}
-                        />
-                    )}
-                    <View style={styles.eventHeaderOverlay}>
-                        <Text style={styles.eventHeaderTitle} numberOfLines={2}>
-                            {eventData.title}
-                        </Text>
-                        <Text style={styles.eventHeaderDate}>
-                            {new Date(eventData.start_time).toLocaleDateString('en-US', {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                            })}
+                    <View style={styles.eventHeaderLeft}>
+                        <View style={styles.eventHeaderDot} />
+                        <Text style={styles.eventHeaderLabel}>
+                            {eventData.event_type === 'SPONTANEOUS' ? 'LIVE PING' : 'LONG PLAN'}
                         </Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={18} color={COLORS.white} style={styles.eventHeaderChevron} />
+                    <Text style={styles.eventHeaderTitle} numberOfLines={1}>
+                        {eventData.title.toUpperCase()}
+                    </Text>
+                    <Text style={styles.eventHeaderDate}>
+                        {new Date(eventData.start_time).toLocaleTimeString('en-US', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            timeZone: 'UTC',
+                        })} UTC
+                        {eventData.event_type === 'LONG_PLAN'
+                            ? ` · ${new Date(eventData.start_time).toLocaleDateString('en-US', {
+                                month: 'short', day: 'numeric', timeZone: 'UTC',
+                            }).toUpperCase()}`
+                            : ''}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={16} color={COLORS.purple} style={styles.eventHeaderChevron} />
                 </TouchableOpacity>
             )}
+
+            {/* EVENT DETAIL MODAL — passes null when closed to hide it */}
+            <EventDetailModal
+                event={showEventModal ? eventData : null}
+                currentUserId={user?.user_id}
+                currentUsername={user?.username}
+                token={user?.token}
+                isParticipating={true}
+                onClose={() => setShowEventModal(false)}
+                onParticipantPress={(uid) => { setShowEventModal(false); router.push(`/user/${uid}`); }}
+                onEventUpdated={(updated) => setEventData(updated)}
+                disableChat={true}
+            />
 
             {/* Header - LOCKED AT TOP */}
             <View style={styles.header}>
@@ -1379,6 +1385,7 @@ export default function ChatRoomScreen() {
                     renderItem={renderMessage}
                     keyExtractor={keyExtractor}
                     ListEmptyComponent={renderEmptyState}
+                    inverted
                     style={{ flex: 1 }}
                     contentContainerStyle={{ flexGrow: 1, paddingVertical: 12, paddingHorizontal: 8 }}
                     scrollEnabled={true}
@@ -2258,39 +2265,52 @@ const styles = StyleSheet.create({
 
     // ── Event Header Card ──────────────────────────────────────────────────────
     eventHeaderCard: {
+        backgroundColor: COLORS.surface,
+        borderBottomWidth: 2,
+        borderBottomColor: COLORS.purple,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+    },
+
+    eventHeaderLeft: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: COLORS.surfaceLight,
-        borderBottomWidth: 1,
-        borderBottomColor: COLORS.borderColor,
-        paddingHorizontal: 12,
-        paddingVertical: 12,
-        gap: 10,
+        gap: 6,
+        marginBottom: 4,
     },
 
-    eventHeaderImage: {
-        width: 60,
-        height: 60,
-        borderRadius: 8,
+    eventHeaderDot: {
+        width: 7,
+        height: 7,
+        borderRadius: 4,
+        backgroundColor: COLORS.purple,
     },
 
-    eventHeaderOverlay: {
-        flex: 1,
-        gap: 4,
+    eventHeaderLabel: {
+        fontSize: 10,
+        fontWeight: '900',
+        color: COLORS.purple,
+        letterSpacing: 2,
     },
 
     eventHeaderTitle: {
-        fontSize: 13,
-        fontWeight: '700',
+        fontSize: 15,
+        fontWeight: '900',
         color: COLORS.white,
+        letterSpacing: -0.3,
+        marginBottom: 2,
     },
 
     eventHeaderDate: {
-        fontSize: 11,
+        fontSize: 10,
+        fontWeight: '700',
         color: COLORS.lightText,
+        letterSpacing: 0.5,
     },
 
     eventHeaderChevron: {
-        marginLeft: 8,
+        position: 'absolute',
+        right: 14,
+        top: '50%',
     },
 });

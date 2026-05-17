@@ -399,9 +399,9 @@ export default function ProfileScreen() {
         }
     }
 
-    function openEventDetailModal(ev: MyEventItem) {
+    async function openEventDetailModal(ev: MyEventItem) {
         if (ev.deleted_by_creator) return;
-        const eventData: EventData = {
+        const baseEventData: EventData = {
             event_id: ev.event_id,
             title: ev.title,
             description: ev.description,
@@ -416,7 +416,24 @@ export default function ProfileScreen() {
             participant_limit: ev.participant_limit,
             deleted_by_creator: ev.deleted_by_creator,
         };
-        setSelectedEventForDetail(eventData);
+        if (!user?.token) {
+            setSelectedEventForDetail(baseEventData);
+            return;
+        }
+        try {
+            const hydratedEvent = await authenticatedFetch(
+                `/event/details?event_id=${encodeURIComponent(ev.event_id)}`,
+                user.token,
+            );
+            setSelectedEventForDetail({
+                ...baseEventData,
+                ...hydratedEvent,
+                // Preserve original names that may not be in the backend response
+                created_by_username: hydratedEvent?.created_by_username || ev.created_by_username,
+            });
+        } catch {
+            setSelectedEventForDetail(baseEventData);
+        }
     }
 
     async function handleDeleteFromModal(eventId: string) {
@@ -1137,6 +1154,16 @@ export default function ProfileScreen() {
                 onClose={() => setSelectedEventForDetail(null)}
                 onDelete={handleDeleteFromModal}
                 onLeave={handleLeaveFromModal}
+                onChatPress={() => {
+                    const chatId = selectedEventForDetail?.chat_id;
+                    if (!chatId) {
+                        console.warn('Missing chat_id! Cannot route to chat.');
+                        Alert.alert('Error', 'Chat is still initializing. Please try again in a moment.');
+                        return;
+                    }
+                    setSelectedEventForDetail(null);
+                    router.push(`/chat/${chatId}` as any);
+                }}
                 onParticipantPress={(uid) => {
                     setSelectedEventForDetail(null);
                     router.push(`/user/${uid}`);

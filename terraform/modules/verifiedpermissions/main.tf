@@ -1,13 +1,25 @@
 locals {
   policy_files = {
-    user_read          = file("${path.module}/policies/user_read.cedar")
-    user_mutation      = file("${path.module}/policies/user_mutation.cedar")
-    event_read         = file("${path.module}/policies/event_read.cedar")
-    event_mutation     = file("${path.module}/policies/event_mutation.cedar")
-    dailypost_read     = file("${path.module}/policies/dailypost_read.cedar")
-    dailypost_mutation = file("${path.module}/policies/dailypost_mutation.cedar")
-    social             = file("${path.module}/policies/social.cedar")
-    disabled_users     = file("${path.module}/policies/disabled_users.cedar")
+    user_read_own               = file("${path.module}/policies/user_read_own.cedar")
+    user_read_public            = file("${path.module}/policies/user_read_public.cedar")
+    user_read_friend            = file("${path.module}/policies/user_read_friend.cedar")
+    user_mutation               = file("${path.module}/policies/user_mutation.cedar")
+    event_create_permit         = file("${path.module}/policies/event_create_permit.cedar")
+    event_create_forbid_global  = file("${path.module}/policies/event_create_forbid_global.cedar")
+    event_create_forbid_normal  = file("${path.module}/policies/event_create_forbid_normal.cedar")
+    event_update_delete_media   = file("${path.module}/policies/event_update_delete_media.cedar")
+    event_rsvp                  = file("${path.module}/policies/event_rsvp.cedar")
+    event_read_own              = file("${path.module}/policies/event_read_own.cedar")
+    event_read_friend_circle    = file("${path.module}/policies/event_read_friend_circle.cedar")
+    event_read_close_circle     = file("${path.module}/policies/event_read_close_circle.cedar")
+    event_read_global           = file("${path.module}/policies/event_read_global.cedar")
+    dailypost_read_own          = file("${path.module}/policies/dailypost_read_own.cedar")
+    dailypost_read_user_own     = file("${path.module}/policies/dailypost_read_user_own.cedar")
+    dailypost_read_public       = file("${path.module}/policies/dailypost_read_public.cedar")
+    dailypost_read_friend       = file("${path.module}/policies/dailypost_read_friend.cedar")
+    dailypost_mutation          = file("${path.module}/policies/dailypost_mutation.cedar")
+    social                      = file("${path.module}/policies/social.cedar")
+    disabled_users              = file("${path.module}/policies/disabled_users.cedar")
   }
 }
 

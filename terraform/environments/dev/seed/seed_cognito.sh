@@ -52,14 +52,20 @@ seed_user() {
 
 put_friendship() {
   local from_sub="$1" to_sub="$2" status="$3" ts="$4"
+  # Always store status as "FRIENDS"; add close=true for CLOSE_FRIENDS entries so
+  # _get_friend_ids (status="FRIENDS") and _get_close_friend_ids (close=true) both work.
+  local close_field=""
+  if [ "$status" = "CLOSE_FRIENDS" ]; then
+    close_field=",\"close\":{\"BOOL\":true}"
+  fi
   awslocal dynamodb put-item \
     --region eu-west-3 \
     --table-name SocialGraph \
     --item "{
       \"PK\":{\"S\":\"USER#$from_sub\"},
       \"SK\":{\"S\":\"FRIEND#$to_sub\"},
-      \"status\":{\"S\":\"$status\"},
-      \"created_at\":{\"S\":\"$ts\"}
+      \"status\":{\"S\":\"FRIENDS\"},
+      \"created_at\":{\"S\":\"$ts\"}${close_field}
     }" >/dev/null
 }
 
@@ -202,5 +208,81 @@ put_friendship "${SUBS[999]}" "${SUBS[200]}" "FRIENDS"       "2026-04-01T12:00:0
 put_friendship "${SUBS[999]}" "${SUBS[300]}" "FRIENDS"       "2026-04-01T12:00:00Z"
 put_friendship "${SUBS[100]}" "${SUBS[011]}" "FRIENDS"       "2026-04-02T10:00:00Z"
 put_friendship "${SUBS[200]}" "${SUBS[012]}" "FRIENDS"       "2026-04-03T11:00:00Z"
+
+echo "Patching Events table: replacing short IDs with real Cognito subs..."
+
+patch_event_created_by() {
+  local event_id="$1" new_sub="$2"
+  awslocal dynamodb update-item \
+    --region eu-west-3 \
+    --table-name Events \
+    --key "{\"PK\":{\"S\":\"EVENT#$event_id\"},\"SK\":{\"S\":\"METADATA\"}}" \
+    --update-expression "SET created_by = :sub" \
+    --expression-attribute-values "{\":sub\":{\"S\":\"$new_sub\"}}" >/dev/null
+}
+
+patch_participant() {
+  local event_id="$1" old_short="$2" new_sub="$3" joined_at="$4"
+  awslocal dynamodb delete-item \
+    --region eu-west-3 \
+    --table-name Events \
+    --key "{\"PK\":{\"S\":\"EVENT#$event_id\"},\"SK\":{\"S\":\"PARTICIPANT#$old_short\"}}" >/dev/null
+  awslocal dynamodb put-item \
+    --region eu-west-3 \
+    --table-name Events \
+    --item "{
+      \"PK\":{\"S\":\"EVENT#$event_id\"},
+      \"SK\":{\"S\":\"PARTICIPANT#$new_sub\"},
+      \"user_id\":{\"S\":\"$new_sub\"},
+      \"joined_at\":{\"S\":\"$joined_at\"}
+    }" >/dev/null
+}
+
+# Patch METADATA created_by fields
+patch_event_created_by "001-spont-morning-run"    "${SUBS[001]}"
+patch_event_created_by "002-long-yoga-sunday"     "${SUBS[002]}"
+patch_event_created_by "003-spont-game-night"     "${SUBS[003]}"
+patch_event_created_by "004-long-hiking-bernese"  "${SUBS[003]}"
+patch_event_created_by "005-spont-coffee-basel"   "${SUBS[004]}"
+patch_event_created_by "006-long-tech-conference" "${SUBS[005]}"
+patch_event_created_by "007-spont-dinner-geneva"  "${SUBS[006]}"
+patch_event_created_by "008-long-art-exhibition"  "${SUBS[007]}"
+patch_event_created_by "009-spont-picnic-lugano"  "${SUBS[008]}"
+patch_event_created_by "010-long-concert"         "${SUBS[009]}"
+patch_event_created_by "011-spont-wine-tasting"   "${SUBS[010]}"
+patch_event_created_by "012-long-cooking-class"   "${SUBS[011]}"
+patch_event_created_by "013-spont-bike-ride"      "${SUBS[012]}"
+patch_event_created_by "014-long-photography-walk" "${SUBS[013]}"
+patch_event_created_by "015-spont-live-music"     "${SUBS[014]}"
+patch_event_created_by "001-influencer-retreat"   "${SUBS[011]}"
+patch_event_created_by "002-fitness-challenge"    "${SUBS[012]}"
+patch_event_created_by "003-travel-tips"          "${SUBS[013]}"
+patch_event_created_by "glbl-zrh-001"             "${SUBS[100]}"
+patch_event_created_by "glbl-zrh-002"             "${SUBS[100]}"
+patch_event_created_by "glbl-zrh-003"             "${SUBS[100]}"
+patch_event_created_by "glbl-zrh-004"             "${SUBS[100]}"
+patch_event_created_by "glbl-zrh-005"             "${SUBS[100]}"
+patch_event_created_by "glbl-out-001"             "${SUBS[100]}"
+patch_event_created_by "glbl-out-002"             "${SUBS[100]}"
+patch_event_created_by "glbl-out-003"             "${SUBS[100]}"
+patch_event_created_by "glbl-out-004"             "${SUBS[100]}"
+patch_event_created_by "glbl-out-005"             "${SUBS[100]}"
+patch_event_created_by "seed-long-001"            "${SUBS[100]}"
+patch_event_created_by "seed-long-002"            "${SUBS[200]}"
+patch_event_created_by "seed-long-003"            "${SUBS[100]}"
+
+# Patch PARTICIPANT records (delete old short-ID SK, recreate with real sub SK)
+patch_participant "glbl-zrh-001"         "011" "${SUBS[011]}" "2026-05-01T10:00:00Z"
+patch_participant "glbl-zrh-001"         "031" "${SUBS[031]}" "2026-05-01T10:05:00Z"
+patch_participant "glbl-zrh-002"         "012" "${SUBS[012]}" "2026-05-01T11:00:00Z"
+patch_participant "glbl-zrh-002"         "032" "${SUBS[032]}" "2026-05-01T11:05:00Z"
+patch_participant "glbl-zrh-003"         "015" "${SUBS[015]}" "2026-05-01T12:00:00Z"
+patch_participant "glbl-zrh-003"         "001" "${SUBS[001]}" "2026-05-01T12:10:00Z"
+patch_participant "001-influencer-retreat" "001" "${SUBS[001]}" "2026-05-02T09:00:00Z"
+patch_participant "001-influencer-retreat" "015" "${SUBS[015]}" "2026-05-02T09:05:00Z"
+patch_participant "002-fitness-challenge" "032" "${SUBS[032]}" "2026-05-02T09:30:00Z"
+patch_participant "002-fitness-challenge" "200" "${SUBS[200]}" "2026-05-02T09:40:00Z"
+patch_participant "003-spont-game-night" "035" "${SUBS[035]}" "2026-05-09T15:00:00Z"
+patch_participant "003-spont-game-night" "034" "${SUBS[034]}" "2026-05-09T15:10:00Z"
 
 echo "Successfully seeded all users and social graph."

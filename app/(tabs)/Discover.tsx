@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
     View, Text, FlatList, RefreshControl, Image, StyleSheet,
-    TouchableOpacity, ActivityIndicator, useWindowDimensions, Linking,
+    TouchableOpacity, ActivityIndicator, useWindowDimensions, Linking, Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -280,6 +280,17 @@ export default function Discover() {
                 body: JSON.stringify({ user_id: currentUserId, event_id: eventId, response: 'DECLINE' }),
             });
         } catch {}
+    };
+
+    const handleOpenChat = () => {
+        const chatId = selectedEvent?.chat_id;
+        if (!chatId) {
+            console.warn('Missing chat_id! Cannot route to chat.');
+            Alert.alert('Error', 'Chat is still initializing. Please try again in a moment.');
+            return;
+        }
+        setSelectedEvent(null);
+        router.push(`/chat/${chatId}` as any);
     };
 
     const handlePlaceSelect = async (place: SelectedPlace) => {
@@ -578,9 +589,28 @@ export default function Discover() {
                         renderItem={({ item }) => (
                             <EventCard
                                 event={item}
-                                onPress={() => {
+                                onPress={async () => {
                                     setSearchExpanded(false);
-                                    setSelectedEvent(item);
+                                    if (!user?.token) {
+                                        setSelectedEvent(item);
+                                        return;
+                                    }
+                                    try {
+                                        const eventData = await authenticatedFetch(
+                                            `/event/details?event_id=${encodeURIComponent(item.event_id)}`,
+                                            user.token,
+                                        );
+                                        setSelectedEvent({
+                                            ...item,
+                                            ...eventData,
+                                            // Preserve original names and UI fields that may not be in the backend response
+                                            created_by_username: eventData?.created_by_username || item.created_by_username,
+                                            distance_label: item.distance_label,
+                                            radius_label: item.radius_label,
+                                        });
+                                    } catch {
+                                        setSelectedEvent(item);
+                                    }
                                 }}
                             />
                         )}
@@ -638,6 +668,7 @@ export default function Discover() {
                 onClose={() => setSelectedEvent(null)}
                 onAttend={handleAttend}
                 onDecline={handleDecline}
+                onChatPress={handleOpenChat}
                 onParticipantPress={(uid) => { setSelectedEvent(null); router.push(`/user/${uid}`); }}
             />
         </View>

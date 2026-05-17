@@ -195,6 +195,15 @@ def verify_google_id_token(id_token):
         raise ValueError("No email in token")
     print(f"[VERIFY_TOKEN] ✓ Email present")
 
+    # Ensure name fields exist (provide defaults if missing from Google token)
+    if "given_name" not in payload or not payload["given_name"]:
+        payload["given_name"] = ""
+        print(f"[VERIFY_TOKEN] given_name not in token, set to empty string")
+    
+    if "family_name" not in payload or not payload["family_name"]:
+        payload["family_name"] = ""
+        print(f"[VERIFY_TOKEN] family_name not in token, set to empty string")
+
     print(f"[VERIFY_TOKEN] ✓✓✓ All validations passed")
     return payload
 # ---------------------------------------------------------------------------
@@ -214,7 +223,7 @@ def _generate_random_password(length=24):
     return "".join(pw)
 
 
-def _get_or_create_cognito_user(email, name, picture):
+def _get_or_create_cognito_user(email, name, picture, given_name="", family_name=""):
     """Look up or create a Cognito user, return the (username, password)."""
     print(f"[COGNITO_USER] Looking up user: {email}")
     password = _generate_random_password()
@@ -242,6 +251,10 @@ def _get_or_create_cognito_user(email, name, picture):
         ]
         if name:
             attributes.append({"Name": "name", "Value": name})
+        if given_name:
+            attributes.append({"Name": "given_name", "Value": given_name})
+        if family_name:
+            attributes.append({"Name": "family_name", "Value": family_name})
         if picture:
             attributes.append({"Name": "picture", "Value": picture})
 
@@ -498,7 +511,7 @@ def lambda_handler(event, context):
 
         # Step 2: Get or create Cognito user
         print(f"[HANDLER] ➜ Step 2: Creating/updating Cognito user")
-        username, password = _get_or_create_cognito_user(email, name, picture)
+        username, password = _get_or_create_cognito_user(email, name, picture, given_name, family_name)
         print(f"[HANDLER] ✓ Cognito user created/updated: {username}")
 
         # Step 3: Get Cognito tokens

@@ -493,6 +493,16 @@ export default function Newsletter() {
         token={authToken ?? undefined}
         isParticipating={false}
         onClose={() => setSelectedEvent(null)}
+        onChatPress={async () => {
+          if (!selectedEvent?.event_id || !authToken) return;
+          try {
+            const data = await authenticatedFetch(`/chat/group/${selectedEvent.event_id}`, authToken);
+            if (data?.chat_id) {
+              setSelectedEvent(null);
+              router.push(`/chat/${data.chat_id}` as any);
+            }
+          } catch {}
+        }}
         onParticipantPress={(uid) => {
           setSelectedEvent(null);
           router.push(`/user/${uid}` as any);

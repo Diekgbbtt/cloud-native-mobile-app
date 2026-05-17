@@ -53,6 +53,7 @@ export interface EventData {
     participant_limit?: number;
     deleted_by_creator?: boolean;
     visibility?: string;
+    chat_id?: string;
 }
 
 interface EventParticipant {
@@ -77,6 +78,7 @@ interface EventDetailModalProps {
     onDecline?: (eventId: string) => void;
     onParticipantPress: (userId: string) => void;
     onEventUpdated?: (updated: EventData) => void;
+    onChatPress?: () => void;
     disableChat?: boolean;
 }
 
@@ -93,6 +95,7 @@ export default function EventDetailModal({
     onDecline,
     onParticipantPress,
     onEventUpdated,
+    onChatPress,
     disableChat = false,
 }: EventDetailModalProps) {
     const [participants, setParticipants] = useState<EventParticipant[]>([]);
@@ -137,7 +140,7 @@ export default function EventDetailModal({
             isCreator: true,
         };
 
-        // Fetch creator's profile picture for the header
+        // Fetch creator's profile picture and name info for the header and participant list
         try {
             const profileRes = await fetch(
                 `${API_BASE_URL}/user/profile?user_id=${encodeURIComponent(event.created_by)}`,
@@ -146,15 +149,34 @@ export default function EventDetailModal({
             if (profileRes.ok) {
                 const profile = await profileRes.json();
                 creatorEntry.profile_picture_url = profile.profile_picture_url ?? undefined;
+                creatorEntry.first_name = profile.first_name ?? undefined;
+                creatorEntry.last_name = profile.last_name ?? undefined;
                 setCreatorPicUrl(profile.profile_picture_url ?? null);
             }
         } catch {}
 
         // If the viewer is attending and is NOT the creator, always show them too
-        const selfEntry: EventParticipant | null =
-            isParticipating && currentUserId !== event.created_by
-                ? { user_id: currentUserId, username: currentUsername }
-                : null;
+        let selfEntry: EventParticipant | null = null;
+        if (isParticipating && currentUserId !== event.created_by) {
+            selfEntry = {
+                user_id: currentUserId,
+                username: currentUsername,
+            };
+
+            // Fetch current user's full profile to show complete information
+            try {
+                const selfProfileRes = await fetch(
+                    `${API_BASE_URL}/user/profile?user_id=${encodeURIComponent(currentUserId)}`,
+                    { headers: { Authorization: `Bearer ${token}` } }
+                );
+                if (selfProfileRes.ok) {
+                    const selfProfile = await selfProfileRes.json();
+                    selfEntry.first_name = selfProfile.first_name ?? undefined;
+                    selfEntry.last_name = selfProfile.last_name ?? undefined;
+                    selfEntry.profile_picture_url = selfProfile.profile_picture_url ?? undefined;
+                }
+            } catch {}
+        }
 
         try {
             const res = await fetch(
@@ -447,8 +469,9 @@ export default function EventDetailModal({
                                         {!disableChat && (
                                             <TouchableOpacity
                                                 style={[styles.chatButton, (!isParticipating && !isCreator) && styles.chatButtonDim]}
-                                                onPress={() => Alert.alert('Coming Soon', 'Group chat launches here once implemented.')}
+                                                onPress={(isParticipating || isCreator) ? onChatPress : undefined}
                                                 activeOpacity={0.7}
+                                                disabled={!isParticipating && !isCreator}
                                             >
                                                 <Ionicons name="chatbubble-ellipses" size={16} color={COLORS.purple} style={{ marginRight: 7 }} />
                                                 <Text style={styles.chatButtonText}>CHAT</Text>

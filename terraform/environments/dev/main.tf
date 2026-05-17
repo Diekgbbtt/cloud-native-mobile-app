@@ -419,6 +419,7 @@ module "microservice_event" {
     EVENTS_NOTIFICATION_QUEUE_URL = module.notification_lambdas.events_notification_queue_url
     SQS_ENDPOINT                  = var.localstack_internal_endpoint
     LOCATION_SERVICE_URL          = "http://host.docker.internal:${local.microservices.location.port}"
+    CHAT_SERVICE_URL              = "http://host.docker.internal:${local.microservices.chat.port}"
     AVP_ENABLED                   = "true"
     AVP_POLICY_STORE_ID           = module.verifiedpermissions.policy_store_id
     AVP_ENDPOINT_URL              = var.localstack_internal_endpoint

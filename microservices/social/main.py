@@ -11,7 +11,7 @@ from fastapi import FastAPI, APIRouter, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from _shared.authn import get_caller_id
 from _shared.authorization import authorize
-from _shared.authorization_entities import entity_ref, user_entity
+from _shared.authorization_entities import entity_ref, user_entity, friend_group_entities
 from _shared.metrics import LatencyMiddleware, metrics_response
 from pydantic import BaseModel
 import httpx
@@ -326,11 +326,15 @@ def reject_friend_request(req: FriendActionBody, caller_id: str = Depends(get_ca
             raise HTTPException(status_code=404, detail="Pending friend request not found")
         if requester_item.get("initiated_by") != req.friend_id:
             raise HTTPException(status_code=400, detail="No incoming request from this user")
+        principal_user = _load_principal_user(caller_id)
         authorize(
             principal=entity_ref("User", caller_id),
             action="SocialRejectRequest",
             resource=entity_ref("User", req.friend_id),
-            entities=[user_entity(_load_principal_user(caller_id))],
+            entities=[
+                user_entity(principal_user),
+                *friend_group_entities(principal_user)
+            ],
             context={"is_incoming_request": {"boolean": True}},
         )
 
@@ -378,11 +382,15 @@ def get_friends(user_id: str, caller_id: str = Depends(get_caller_id), authoriza
     try:
         if user_id != caller_id:
             raise HTTPException(status_code=403, detail="Forbidden")
+        principal_user = _load_principal_user(caller_id)
         authorize(
             principal=entity_ref("User", caller_id),
             action="SocialReadFriends",
             resource=entity_ref("User", user_id),
-            entities=[user_entity(_load_principal_user(caller_id))],
+            entities=[
+                user_entity(principal_user),
+                *friend_group_entities(principal_user)
+            ],
         )
         resp = social_graph_table.query(
             KeyConditionExpression=Key("PK").eq(f"USER#{user_id}"),

@@ -785,6 +785,16 @@ export default function PublicProfileScreen() {
                 onAttend={(eventId) => handleEventRsvp(eventId, 'ATTEND')}
                 onDecline={(eventId) => handleEventRsvp(eventId, 'DECLINE')}
                 onLeave={handleLeaveEvent}
+                onChatPress={async () => {
+                    if (!selectedEvent?.event_id || !user?.token) return;
+                    try {
+                        const data = await authenticatedFetch(`/chat/group/${selectedEvent.event_id}`, user.token);
+                        if (data?.chat_id) {
+                            setSelectedEvent(null);
+                            router.push(`/chat/${data.chat_id}` as any);
+                        }
+                    } catch {}
+                }}
                 onParticipantPress={(uid) => {
                     setSelectedEvent(null);
                     router.push(`/user/${uid}`);
