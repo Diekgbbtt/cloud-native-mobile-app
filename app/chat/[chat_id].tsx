@@ -1265,7 +1265,7 @@ export default function ChatRoomScreen() {
     // EMPTY STATE (defined here to satisfy Rules of Hooks — must not be after early return)
     // ==========================================
     const renderEmptyState = useCallback(() => (
-        <View style={styles.emptyContainer}>
+        <View style={[styles.emptyContainer, { transform: [{ scaleY: -1 }] }]}>
             <Ionicons name="chatbubbles-outline" size={72} color={COLORS.borderColor} />
             <Text style={styles.emptyText}>No messages yet</Text>
             <Text style={styles.emptySubtext}>Be the first to say something.</Text>
