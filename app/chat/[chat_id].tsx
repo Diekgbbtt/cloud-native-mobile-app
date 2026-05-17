@@ -24,11 +24,17 @@ import { useDecryptedMedia } from '@/app/_hooks/useDecryptedMedia';
 import VoiceNoteBubble from '@/components/VoiceNoteBubble';
 import * as FileSystem from 'expo-file-system';
 import {
-    generateAESKey,
-    generateIV,
-    encryptFileData,
+    generateAESKeyBytes,
+    encryptFileDataGCM,
     EncryptedMediaPayload,
 } from '@/utils/cryptoMedia';
+import {
+    encryptGroupMessage,
+    decryptGroupMessage,
+    sealAesKey,
+    unsealAesKey,
+    getRecipientPublicKey,
+} from '@/utils/cryptoKeys';
 import { authenticatedFetch } from '@/utils/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import EventDetailModal, { EventData } from '@/components/EventDetailModal';
@@ -64,9 +70,15 @@ interface MessagePayload {
     media_url?: string;
     media?: {
         url: string;
-        aes_key?: string;
+        aes_key?: string;         // legacy CBC key (plaintext) — old messages only
         iv?: string;
+        sealed_key_map?: { [userId: string]: string }; // RSA-sealed AES key per recipient
+        _gcmKey?: Uint8Array | any; // pre-unsealed AES key bytes — client-side only, never sent to server
     };
+    // E2EE text fields (present when type='TEXT' and message is encrypted)
+    ciphertext?: string;
+    iv?: string;
+    sender_key_map?: { [userId: string]: string };
     metadata?: {
         lat?: number;
         lng?: number;
@@ -81,6 +93,8 @@ interface Message {
     encrypted_payload?: string;
     created_at: string;
     status?: 'sending' | 'sent' | 'failed';
+    // Populated after client-side decryption; used by renderMessage instead of raw payload
+    decryptedPayload?: MessagePayload;
 }
 
 interface Chat {
@@ -228,23 +242,50 @@ export default function ChatRoomScreen() {
     /**
      * Safely parse the encrypted_payload JSON.
      * Falls back to TEXT type if parsing fails.
+     * NOTE: for E2EE text messages the returned payload has `ciphertext` instead
+     * of `text` — callers should prefer `message.decryptedPayload` when present.
      */
     const parseMessagePayload = (payload?: string): MessagePayload => {
-        if (!payload) {
-            return { type: 'TEXT', text: '[Empty Message]' };
-        }
-
+        if (!payload) return { type: 'TEXT', text: '[Empty Message]' };
         try {
             const parsed = JSON.parse(payload);
             if (parsed.type && ['TEXT', 'IMAGE', 'VOICE', 'LOCATION', 'GIF'].includes(parsed.type)) {
                 return parsed;
             }
-        } catch (error) {
-            // Silent fallback - no console logging to avoid JS thread blocking
+        } catch {
+            // silent fallback
         }
-
-        // Fallback to plain TEXT if not valid JSON structure
         return { type: 'TEXT', text: payload };
+    };
+
+    /**
+     * Decrypt a batch of messages in-place.
+     * Returns new array with `decryptedPayload` set on each E2EE message.
+     */
+    const decryptMessages = async (msgs: Message[], myUserId: string): Promise<Message[]> => {
+        return Promise.all(msgs.map(async (msg) => {
+            if (msg.decryptedPayload) return msg; // already done
+            const raw = parseMessagePayload(msg.encrypted_payload);
+            // E2EE text: has ciphertext + sender_key_map
+            if (raw.type === 'TEXT' && raw.ciphertext && raw.iv && raw.sender_key_map) {
+                try {
+                    const text = await decryptGroupMessage(raw.ciphertext, raw.iv, raw.sender_key_map, myUserId);
+                    return { ...msg, decryptedPayload: { type: 'TEXT', text } };
+                } catch {
+                    return { ...msg, decryptedPayload: { type: 'TEXT', text: '🔒 Unable to decrypt' } };
+                }
+            }
+            // E2EE media: has sealed_key_map instead of plaintext aes_key
+            if (raw.media?.sealed_key_map?.[myUserId] && raw.media.iv) {
+                try {
+                    const aesKeyBytes = await unsealAesKey(raw.media.sealed_key_map[myUserId]);
+                    return { ...msg, decryptedPayload: { ...raw, media: { ...raw.media, _gcmKey: aesKeyBytes as any } } };
+                } catch {
+                    return msg;
+                }
+            }
+            return msg;
+        }));
     };
 
     // ==========================================
@@ -356,8 +397,10 @@ export default function ChatRoomScreen() {
                     new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
             );
 
-            setMessages(sorted);
-            
+            // Decrypt E2EE messages before rendering
+            const decrypted = await decryptMessages(sorted, user.user_id);
+            setMessages(decrypted);
+
             // Save to cache for next time
             await saveMessagesToCache(cacheKey, sorted);
 
@@ -612,7 +655,7 @@ export default function ChatRoomScreen() {
      * Handles message sending with proper optimistic updates and metadata
      */
     const handleSendMediaMessage = useCallback(
-        async (payload: MessagePayload) => {
+        async (payload: MessagePayload, decryptedPayload?: MessagePayload) => {
             if (!user?.user_id || !user?.token || !chatIdStr) {
                 showToast('Missing user or chat info', 'error');
                 return;
@@ -625,11 +668,13 @@ export default function ChatRoomScreen() {
                 const hasMedia = payload.type !== 'TEXT';
                 const mediaType = payload.type || 'NONE';
 
-                // Optimistic message update
+                // Optimistic message — use decryptedPayload if provided so media renders
+                // immediately from the local file without waiting for S3 download + decrypt.
                 const optimisticMessage: Message = {
                     message_id: tempId,
                     sender_id: user.user_id,
                     encrypted_payload: JSON.stringify(payload),
+                    decryptedPayload,
                     created_at: new Date().toISOString(),
                     status: 'sending',
                 };
@@ -776,10 +821,7 @@ export default function ChatRoomScreen() {
                 // ============================================
                 // STEP 1: Generate encryption keys
                 // ============================================
-                console.log('[E2EE] Generating AES-256 key and IV...');
-                const aesKey = await generateAESKey();
-                const iv = await generateIV();
-                console.log('[E2EE] Keys generated successfully');
+                const aesKeyBytes = generateAESKeyBytes(); // raw bytes for GCM + sealing
 
                 // ============================================
                 // STEP 2: Determine file metadata and local URI
@@ -827,10 +869,10 @@ export default function ChatRoomScreen() {
                 if (!localUri) throw new Error('No local URI to encrypt');
 
                 // ============================================
-                // STEP 3: Encrypt file locally
+                // STEP 3: Encrypt file locally (AES-256-GCM)
                 // ============================================
                 console.log(`[E2EE] Encrypting ${mediaType} file from ${localUri}...`);
-                const ciphertext = await encryptFileData(localUri, aesKey, iv);
+                const { ciphertext, iv: gcmIv } = await encryptFileDataGCM(localUri, aesKeyBytes);
                 console.log(`[E2EE] Encryption complete: ${localUri} → Ciphertext length: ${ciphertext.length}`);
 
                 // ============================================
@@ -872,31 +914,48 @@ export default function ChatRoomScreen() {
                 console.log('[S3] File uploaded successfully');
 
                 // ============================================
-                // STEP 6: Create encrypted JSON payload
+                // STEP 6: Seal AES key per recipient, build payload
                 // ============================================
-                // This payload contains:
-                // - Media URL (public, but points to encrypted file)
-                // - AES key (base64, needed to decrypt)
-                // - IV (base64, needed to decrypt)
-                // - Metadata
+                const participants = chat?.participants ?? [user.user_id];
+                const sealedKeyMap: { [userId: string]: string } = {};
+                for (const pid of participants) {
+                    try {
+                        const pubKey = await getRecipientPublicKey(pid, user.token);
+                        sealedKeyMap[pid] = await sealAesKey(aesKeyBytes, pubKey);
+                    } catch { /* skip participant if public key unavailable */ }
+                }
                 const mediaPayload: EncryptedMediaPayload = {
                     type: mediaType,
                     text: textCaption,
                     media: {
                         url: s3Url,
-                        aes_key: aesKey,
-                        iv: iv,
+                        sealed_key_map: sealedKeyMap,
+                        iv: gcmIv,
                     },
                     metadata: metadata || {},
                 };
 
-                console.log('[E2EE] Created media payload with encrypted keys');
+                // Optimistic decrypted payload: use the local file URI so the sender
+                // sees their own media immediately without an S3 download + decrypt round-trip.
+                // localUri still exists (encryptFileDataGCM only reads it, never deletes).
+                // _gcmKey is kept so VoiceNoteBubble can fall back to S3 if the local file
+                // is cleaned up before the bubble renders.
+                const optimisticDecrypted: MessagePayload = {
+                    type: mediaType as MessagePayload['type'],
+                    text: textCaption,
+                    media: {
+                        url: localUri!,
+                        iv: gcmIv,
+                        _gcmKey: aesKeyBytes,
+                    },
+                    metadata: metadata || {},
+                };
 
                 // ============================================
                 // STEP 7: Send message with fully encrypted payload
                 // ============================================
                 console.log('[CHAT] Sending encrypted message...');
-                await handleSendMediaMessage(mediaPayload);
+                await handleSendMediaMessage(mediaPayload, optimisticDecrypted);
 
                 showToast('Message sent securely!', 'success');
 
@@ -915,22 +974,44 @@ export default function ChatRoomScreen() {
         setMessageText('');
         setIsSending(true);
 
-        // Create temporary message for optimistic rendering
+        // Optimistic message shows plaintext immediately
         const tempMessageId = `temp_${Date.now()}`;
         const tempMessage: Message = {
             message_id: tempMessageId,
             sender_id: user.user_id,
             encrypted_payload: messageContent,
+            decryptedPayload: { type: 'TEXT', text: messageContent },
             created_at: new Date().toISOString(),
             status: 'sending',
         };
-
-        // Add to front of list (newest first due to inverted)
         setMessages(prevMessages => [tempMessage, ...prevMessages]);
 
         try {
-            console.log('[CHAT] Sending message...');
-            
+            // Encrypt with the sender-key model (same for DMs and groups).
+            // All participants (including self) get a sealed copy of the AES key.
+            const participants = chat?.participants ?? [user.user_id];
+            const { encryptedMessage, senderKeyMap, iv, missingKeyUserIds } = await encryptGroupMessage({
+                messageText: messageContent,
+                groupParticipantIds: participants,
+                myUserId: user.user_id,
+                authToken: user.token,
+            });
+
+            // Warn if any participant can't decrypt — their app isn't E2EE-enabled yet.
+            if (missingKeyUserIds.length > 0) {
+                const names = missingKeyUserIds
+                    .map(id => friends.find(f => f.user_id === id)?.first_name ?? 'A participant')
+                    .join(', ');
+                showToast(`${names} hasn't set up encryption yet and won't be able to read this message`, 'error');
+            }
+
+            const encryptedPayload = JSON.stringify({
+                type: 'TEXT',
+                ciphertext: encryptedMessage,
+                iv,
+                sender_key_map: senderKeyMap,
+            });
+
             const response = await authenticatedFetch(
                 `/chat/send`,
                 user.token,
@@ -939,7 +1020,7 @@ export default function ChatRoomScreen() {
                     body: JSON.stringify({
                         chat_id: chatIdStr,
                         sender_id: user.user_id,
-                        encrypted_payload: messageContent,
+                        encrypted_payload: encryptedPayload,
                         has_media: false,
                         media_type: 'NONE',
                     }),
@@ -1000,6 +1081,30 @@ export default function ChatRoomScreen() {
             );
 
             try {
+                // Re-encrypt before retrying — the original encrypted_payload on the
+                // failed message was set to plaintext (optimistic message), so sending
+                // it as-is would expose the message to the server unencrypted.
+                const plaintext = failedMessage.decryptedPayload?.text ?? failedMessage.encrypted_payload ?? '';
+                const participants = chat?.participants ?? [user.user_id];
+                const { encryptedMessage, senderKeyMap, iv, missingKeyUserIds } = await encryptGroupMessage({
+                    messageText: plaintext,
+                    groupParticipantIds: participants,
+                    myUserId: user.user_id,
+                    authToken: user.token,
+                });
+                if (missingKeyUserIds.length > 0) {
+                    const names = missingKeyUserIds
+                        .map(id => friends.find(f => f.user_id === id)?.first_name ?? 'A participant')
+                        .join(', ');
+                    showToast(`${names} hasn't set up encryption yet and won't be able to read this message`, 'error');
+                }
+                const encryptedPayload = JSON.stringify({
+                    type: 'TEXT',
+                    ciphertext: encryptedMessage,
+                    iv,
+                    sender_key_map: senderKeyMap,
+                });
+
                 const response = await authenticatedFetch(
                     `/chat/send`,
                     user.token,
@@ -1008,7 +1113,9 @@ export default function ChatRoomScreen() {
                         body: JSON.stringify({
                             chat_id: chatIdStr,
                             sender_id: user.user_id,
-                            encrypted_payload: failedMessage.encrypted_payload,
+                            encrypted_payload: encryptedPayload,
+                            has_media: false,
+                            media_type: 'NONE',
                         }),
                     }
                 );
@@ -1072,7 +1179,7 @@ export default function ChatRoomScreen() {
             const isOwnMessage = item.sender_id === user?.user_id;
             const isSendingMessage = item.status === 'sending';
             const isFailedMessage = item.status === 'failed';
-            const payload = parseMessagePayload(item.encrypted_payload);
+            const payload = item.decryptedPayload ?? parseMessagePayload(item.encrypted_payload);
 
             return (
                 <View
@@ -1127,21 +1234,30 @@ export default function ChatRoomScreen() {
 
                         {/* Conditional Media Rendering */}
                         {payload.type === 'TEXT' && (
-                            <Text
-                                style={[
-                                    styles.messageText,
-                                    isOwnMessage && styles.ownMessageText,
-                                    isFailedMessage && styles.failedMessageText,
-                                ]}
-                            >
-                                {payload.text || '[Empty Message]'}
-                            </Text>
+                            payload.text === '🔒 Unable to decrypt' ? (
+                                <Text style={styles.undecryptableText}>
+                                    Message unavailable
+                                </Text>
+                            ) : (
+                                <Text
+                                    style={[
+                                        styles.messageText,
+                                        isOwnMessage && styles.ownMessageText,
+                                        isFailedMessage && styles.failedMessageText,
+                                    ]}
+                                >
+                                    {payload.text || '[Empty Message]'}
+                                </Text>
+                            )
                         )}
 
                         {/* IMAGE - Supports both encrypted (payload.media) and legacy (payload.media_url) formats */}
                         {payload.type === 'IMAGE' && (
-                            payload.media ? (
-                                // New encrypted format with AES keys
+                            payload.media?.url?.startsWith('file://') ? (
+                                // Optimistic message: local file URI — render directly, no decrypt needed
+                                <ExpoImage source={{ uri: payload.media.url }} style={styles.mediaImage} cachePolicy="memory" contentFit="cover" />
+                            ) : payload.media ? (
+                                // Encrypted remote image: download + decrypt via hook
                                 <EncryptedMessageImage
                                     uri={JSON.stringify(payload.media)}
                                     style={styles.mediaImage}
@@ -1159,7 +1275,7 @@ export default function ChatRoomScreen() {
                                 audioUri={payload.media?.url || payload.media_url || ''}
                                 messageId={item.message_id}
                                 isMe={isOwnMessage}
-                                mediaPayload={"payload.media"}
+                                mediaPayload={payload.media}
                             />
                         )}
 
@@ -1768,6 +1884,12 @@ const styles = StyleSheet.create({
 
     failedMessageText: {
         color: COLORS.error,
+    },
+
+    undecryptableText: {
+        color: 'rgba(255,255,255,0.35)',
+        fontSize: 13,
+        fontStyle: 'italic',
     },
 
     messageFooter: {

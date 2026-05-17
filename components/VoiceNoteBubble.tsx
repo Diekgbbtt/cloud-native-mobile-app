@@ -10,7 +10,13 @@ type Props = {
     audioUri: string;
     messageId: string;
     isMe: boolean;
-    mediaPayload?: { url: string; aes_key?: string; iv?: string };
+    mediaPayload?: {
+        url: string;
+        aes_key?: string;          // legacy CBC key (plaintext)
+        iv?: string;
+        sealed_key_map?: { [userId: string]: string };
+        _gcmKey?: Uint8Array | any; // pre-unsealed AES key bytes from decryptMessages
+    };
 };
 
 const RATE_STEPS = [1.0, 1.5, 2.0] as const;
@@ -37,6 +43,8 @@ function generateWaveform(seed: string): number[] {
 export default function VoiceNoteBubble({ audioUri, messageId, isMe, mediaPayload }: Props) {
     const soundRef = useRef<Audio.Sound | null>(null);
     const isMountedRef = useRef(true);
+    // Prevent re-running loadSound after a failed attempt (avoids AVPlayer spam).
+    const loadAttemptedRef = useRef(false);
 
     const [sound, setSound] = useState<Audio.Sound | null>(null);
     const [isPlaying, setIsPlaying] = useState(false);
@@ -64,10 +72,30 @@ export default function VoiceNoteBubble({ audioUri, messageId, isMe, mediaPayloa
         setDuration(status.durationMillis ?? 0);
     }, []);
 
+    // Stable key for detecting when we need to (re-)load.
+    // Include _gcmKey presence so the effect re-runs when decryptMessages finishes
+    // unsealing the AES key asynchronously (first render has no key yet).
+    const hasGcmKey = !!mediaPayload?._gcmKey;
+    const loadKey = `${messageId}:${mediaPayload?.url ?? audioUri}:${hasGcmKey}`;
+
     useEffect(() => {
         isMountedRef.current = true;
+        loadAttemptedRef.current = false;
+
+        return () => {
+            isMountedRef.current = false;
+            const cleanupSound = soundRef.current;
+            soundRef.current = null;
+            setSound(null);
+            void cleanupSound?.unloadAsync();
+        };
+    }, [loadKey]);
+
+    useEffect(() => {
+        if (loadAttemptedRef.current) return;
 
         const loadSound = async () => {
+            loadAttemptedRef.current = true;
             setIsLoading(true);
             setHasError(false);
             setErrorMessage(null);
@@ -81,31 +109,14 @@ export default function VoiceNoteBubble({ audioUri, messageId, isMe, mediaPayloa
 
                 let uriToPlay: string | null = null;
 
+                // ── 1. Already decrypted and cached locally ──────────────────
                 const fileInfo = await FileSystem.getInfoAsync(playableUri);
-
                 if (fileInfo.exists) {
                     uriToPlay = playableUri;
 
-                } else if (mediaPayload?.aes_key && mediaPayload?.iv) {
-                    const response = await fetch(mediaPayload.url);
-                    if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`);
-                    const ciphertext = await response.text();
-
-                    const key = CryptoJS.enc.Base64.parse(mediaPayload.aes_key);
-                    const iv = CryptoJS.enc.Base64.parse(mediaPayload.iv);
-
-                    const decrypted = CryptoJS.AES.decrypt(ciphertext, key, {
-                        iv,
-                        mode: CryptoJS.mode.CBC,
-                        padding: CryptoJS.pad.Pkcs7,
-                    });
-
-                    const decryptedBase64 = decrypted.toString(CryptoJS.enc.Utf8);
-                    if (!decryptedBase64) throw new Error('Decryption produced empty output — keys or IV mismatch.');
-
-                    await FileSystem.writeAsStringAsync(playableUri, decryptedBase64, { encoding: 'base64' });
-                    uriToPlay = playableUri;
-
+                // ── 2. Local file (just-recorded or optimistic send URI) ──────
+                // MUST come before the _gcmKey path: local files are raw audio,
+                // NOT encrypted ciphertext. Running AES decrypt on them always fails.
                 } else if (audioUri.startsWith('file://')) {
                     const recordingInfo = await FileSystem.getInfoAsync(audioUri);
                     if (recordingInfo.exists) {
@@ -114,9 +125,51 @@ export default function VoiceNoteBubble({ audioUri, messageId, isMe, mediaPayloa
                         throw new Error('__UNAVAILABLE__');
                     }
 
-                } else if (audioUri) {
-                    const downloadResult = await FileSystem.downloadAsync(audioUri, playableUri);
-                    uriToPlay = downloadResult.uri;
+                // ── 3. New E2EE path — AES key pre-unsealed as _gcmKey ───────
+                } else if (mediaPayload?._gcmKey && mediaPayload?.iv && mediaPayload?.url) {
+                    console.log(`[AUDIO] Decrypting E2EE voice message ${messageId} with pre-unsealed key`);
+                    const response = await fetch(mediaPayload.url);
+                    if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`);
+                    const ciphertext = await response.text();
+                    if (!ciphertext?.trim()) throw new Error('Empty response from storage');
+
+                    const key = CryptoJS.lib.WordArray.create(mediaPayload._gcmKey as any);
+                    const ivWA = CryptoJS.enc.Base64.parse(mediaPayload.iv);
+                    const decrypted = CryptoJS.AES.decrypt(ciphertext, key, {
+                        iv: ivWA,
+                        mode: CryptoJS.mode.CBC,
+                        padding: CryptoJS.pad.Pkcs7,
+                    });
+                    const decryptedBase64 = decrypted.toString(CryptoJS.enc.Utf8);
+                    if (!decryptedBase64) throw new Error('Decryption produced empty output — key or IV mismatch.');
+
+                    await FileSystem.writeAsStringAsync(playableUri, decryptedBase64, { encoding: 'base64' });
+                    uriToPlay = playableUri;
+
+                // ── 4. Legacy CBC path — plaintext aes_key in payload ────────
+                } else if (mediaPayload?.aes_key && mediaPayload?.iv && mediaPayload?.url) {
+                    console.log(`[AUDIO] Decrypting legacy CBC voice message ${messageId}`);
+                    const response = await fetch(mediaPayload.url);
+                    if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`);
+                    const ciphertext = await response.text();
+                    if (!ciphertext?.trim()) throw new Error('Empty response from storage');
+
+                    const key = CryptoJS.enc.Base64.parse(mediaPayload.aes_key);
+                    const iv = CryptoJS.enc.Base64.parse(mediaPayload.iv);
+                    const decrypted = CryptoJS.AES.decrypt(ciphertext, key, {
+                        iv,
+                        mode: CryptoJS.mode.CBC,
+                        padding: CryptoJS.pad.Pkcs7,
+                    });
+                    const decryptedBase64 = decrypted.toString(CryptoJS.enc.Utf8);
+                    if (!decryptedBase64) throw new Error('Decryption produced empty output — keys or IV mismatch.');
+
+                    await FileSystem.writeAsStringAsync(playableUri, decryptedBase64, { encoding: 'base64' });
+                    uriToPlay = playableUri;
+
+                // ── 5. No usable key or local file — media unavailable ────────
+                } else {
+                    throw new Error('__UNAVAILABLE__');
                 }
 
                 if (!uriToPlay) throw new Error('Missing audio URI');
@@ -140,24 +193,22 @@ export default function VoiceNoteBubble({ audioUri, messageId, isMe, mediaPayloa
                     setPosition(status.positionMillis ?? 0);
                 }
             } catch (error) {
-                console.error(`[AUDIO ERROR] Failed to load message ${messageId}:`, error);
+                if (!isMountedRef.current) return;
+                const msg = error instanceof Error ? error.message : 'Unknown audio error';
+                // Only log unexpected errors — __UNAVAILABLE__ is a known state.
+                if (msg !== '__UNAVAILABLE__') {
+                    console.error(`[AUDIO ERROR] Failed to load message ${messageId}:`, error);
+                }
                 setHasError(true);
-                setErrorMessage(error instanceof Error ? error.message : 'Unknown audio error');
+                setErrorMessage(msg);
             } finally {
                 if (isMountedRef.current) setIsLoading(false);
             }
         };
 
         void loadSound();
-
-        return () => {
-            isMountedRef.current = false;
-            const cleanupSound = soundRef.current;
-            soundRef.current = null;
-            setSound(null);
-            void cleanupSound?.unloadAsync();
-        };
-    }, [audioUri, playableUri, mediaPayload, messageId, onPlaybackStatusUpdate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loadKey]);
 
     const handlePlayPause = useCallback(async () => {
         if (!sound) return;
@@ -254,10 +305,7 @@ export default function VoiceNoteBubble({ audioUri, messageId, isMe, mediaPayloa
                         })}
                     </View>
 
-                    {/* Transparent slider on top for seeking — thumb is fully hidden so
-                        only the waveform bars show progress. thumbImage replaces the
-                        iOS native UIImage (which keeps a drop-shadow even when
-                        thumbTintColor is transparent). */}
+                    {/* Transparent slider on top for seeking */}
                     <Slider
                         style={styles.slider}
                         minimumValue={0}
@@ -314,6 +362,14 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
+    },
+    iconButton: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(139,44,255,0.2)',
     },
     playButton: {
         width: 36,

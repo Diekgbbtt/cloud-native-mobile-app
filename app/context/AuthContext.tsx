@@ -7,7 +7,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import Constants from 'expo-constants';
 import { getApiBaseUrl } from '@/constants/apiUrl';
-import { initKeyInfrastructure } from '@/utils/cryptoKeys';
+import { initKeyInfrastructure, deletePrivateKey } from '@/utils/cryptoKeys';
 import storage from '@/app/utils/safeAsyncStorage';
 import { registerTokenRefreshCallback } from '@/utils/apiClient';
 
@@ -281,6 +281,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         storage.removeItem('refresh_token').catch((err: any) =>
             console.warn('[Auth] Failed to clear refresh_token from storage:', err)
         );
+        // Keys are intentionally NOT wiped on sign-out.
+        // The RSA private key lives in hardware-backed SecureStore
+        // (WHEN_UNLOCKED_THIS_DEVICE_ONLY) — it already requires device
+        // PIN/biometrics to access, making sign-out wiping security theatre.
+        // Wiping here would permanently destroy the ability to read past messages
+        // on re-login, which is worse than the marginal security gain.
+        // Keys are only wiped on explicit account deletion.
         setUser(null);
     };
 

@@ -17,10 +17,12 @@
 import { RSA } from 'react-native-rsa-native';
 import * as SecureStore from 'expo-secure-store';
 import { getApiBaseUrl } from '@/constants/apiUrl';
+import CryptoJS from 'crypto-js';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const PRIVATE_KEY_STORE_KEY = 'chat_private_key_pem';
+const PUBLIC_KEY_STORE_KEY  = 'chat_public_key_pem';
 
 // ─── Key Generation ───────────────────────────────────────────────────────────
 
@@ -39,7 +41,7 @@ const PRIVATE_KEY_STORE_KEY = 'chat_private_key_pem';
  * @returns The PEM-encoded public key (safe to transmit).
  */
 export async function generateAndStoreKeyPair(): Promise<string> {
-  const keys = await RSA.generateKeys(4096);
+  const keys = await RSA.generateKeys(2048);
 
   // Store private key in hardware-backed secure storage.
   // WHEN_UNLOCKED_THIS_DEVICE_ONLY: prevents iCloud Keychain sync and
@@ -48,7 +50,20 @@ export async function generateAndStoreKeyPair(): Promise<string> {
     keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
   });
 
+  // Store public key alongside — needed so initKeyInfrastructure can
+  // re-register it after a backend reset without generating a new pair.
+  await SecureStore.setItemAsync(PUBLIC_KEY_STORE_KEY, keys.public, {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
+
   return keys.public;
+}
+
+/**
+ * Returns the stored public key PEM, or null if no key pair exists on device.
+ */
+async function _loadPublicKeyPem(): Promise<string | null> {
+  return SecureStore.getItemAsync(PUBLIC_KEY_STORE_KEY);
 }
 
 // ─── Key Retrieval ────────────────────────────────────────────────────────────
@@ -63,7 +78,7 @@ export async function hasPrivateKey(): Promise<boolean> {
 
 /**
  * Returns the raw PEM private key from SecureStore, or null if not present.
- * Callers use this with RSA.decryptOAEP — keep the return value in a local
+ * Callers use this with RSA.decrypt — keep the return value in a local
  * variable and never assign it to component state or log it.
  */
 async function _loadPrivateKeyPem(): Promise<string | null> {
@@ -115,7 +130,8 @@ export async function sealAesKey(
   recipientPublicKeyPem: string
 ): Promise<string> {
   const base64AesKey = btoa(String.fromCharCode(...aesKeyBytes));
-  return RSA.encryptOAEP(base64AesKey, 'sha256', recipientPublicKeyPem);
+  // RSA.encryptOAEP doesn't exist on react-native-rsa-native; use RSA.encrypt (PKCS1v1.5).
+  return RSA.encrypt(base64AesKey, recipientPublicKeyPem);
 }
 
 /**
@@ -133,7 +149,7 @@ export async function unsealAesKey(sealedAesKeyBase64: string): Promise<Uint8Arr
     );
   }
 
-  const base64AesKey = await RSA.decryptOAEP(sealedAesKeyBase64, 'sha256', privateKeyPem);
+  const base64AesKey = await RSA.decrypt(sealedAesKeyBase64, privateKeyPem);
   return Uint8Array.from(atob(base64AesKey), c => c.charCodeAt(0));
 }
 
@@ -151,14 +167,24 @@ export async function initKeyInfrastructure(
   userId: string,
   authToken: string
 ): Promise<void> {
-  if (await hasPrivateKey()) {
-    console.log('[E2EE] Key pair already present — skipping keygen');
-    return;
-  }
+  // Reuse the existing key pair if one is already on the device.
+  // A new pair is only generated when:
+  //   - First login after install (no key in SecureStore), OR
+  //   - After explicit sign-out (deletePrivateKey wipes it).
+  //
+  // This keeps messages decryptable across backend resets (e.g. Terraform
+  // reapply) — the same private key can still unseal old sender_key_map entries
+  // as long as the device hasn't been signed out. Rotating on every login would
+  // make every previous message permanently unreadable.
+  let publicKeyPem = await _loadPublicKeyPem();
 
-  console.log('[E2EE] Generating RSA-OAEP-4096 key pair (native)…');
-  const publicKeyPem = await generateAndStoreKeyPair();
-  console.log('[E2EE] Key pair generated. Private key quarantined in SecureStore.');
+  if (publicKeyPem) {
+    console.log('[E2EE] Existing key pair found — re-registering public key.');
+  } else {
+    console.log('[E2EE] No key pair found — generating RSA-2048 key pair (native)…');
+    publicKeyPem = await generateAndStoreKeyPair();
+    console.log('[E2EE] Key pair generated. Private key quarantined in SecureStore.');
+  }
 
   const response = await fetch(
     `${getApiBaseUrl()}/user/public-key?user_id=${encodeURIComponent(userId)}`,
@@ -186,7 +212,8 @@ export async function initKeyInfrastructure(
  */
 export async function deletePrivateKey(): Promise<void> {
   await SecureStore.deleteItemAsync(PRIVATE_KEY_STORE_KEY);
-  console.log('[E2EE] Private key wiped from secure enclave.');
+  await SecureStore.deleteItemAsync(PUBLIC_KEY_STORE_KEY);
+  console.log('[E2EE] Key pair wiped from secure enclave.');
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -237,30 +264,23 @@ export async function encryptMessageWithSenderKey(
   messageText: string,
   senderKeyBytes: Uint8Array
 ): Promise<{ encryptedMessage: string; iv: string }> {
-  const encoder = new TextEncoder();
-  const messageBuffer = encoder.encode(messageText);
+  // Use CryptoJS AES-256-CBC — crypto.subtle is unavailable in Hermes because
+  // react-native-get-random-values replaces global.crypto with a plain object
+  // that only has getRandomValues, leaving crypto.subtle undefined.
+  const key = CryptoJS.lib.WordArray.create(senderKeyBytes as any);
+  // Use getRandomValues (polyfilled) — CryptoJS.lib.WordArray.random() hits the same
+  // unavailable native module and throws "could not be used to get secure random number".
+  const iv = CryptoJS.lib.WordArray.create(crypto.getRandomValues(new Uint8Array(16)) as any);
 
-  // AES-GCM requires a 96-bit (12-byte) nonce
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-
-  // Import sender key as a CryptoKey
-  const senderKey = await crypto.subtle.importKey(
-    'raw',
-    senderKeyBytes,
-    { name: 'AES-GCM' },
-    false,
-    ['encrypt']
-  );
-
-  const encryptedBuffer = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
-    senderKey,
-    messageBuffer
-  );
+  const encrypted = CryptoJS.AES.encrypt(messageText, key, {
+    iv,
+    mode: CryptoJS.mode.CBC,
+    padding: CryptoJS.pad.Pkcs7,
+  });
 
   return {
-    encryptedMessage: btoa(String.fromCharCode(...new Uint8Array(encryptedBuffer))),
-    iv: btoa(String.fromCharCode(...iv))
+    encryptedMessage: encrypted.toString(),
+    iv: CryptoJS.enc.Base64.stringify(iv),
   };
 }
 
@@ -280,26 +300,18 @@ export async function decryptMessageWithSenderKey(
   iv: string,
   senderKeyBytes: Uint8Array
 ): Promise<string> {
-  const encryptedBuffer = Uint8Array.from(atob(encryptedMessage), c => c.charCodeAt(0));
-  const ivBuffer = Uint8Array.from(atob(iv), c => c.charCodeAt(0));
+  const key = CryptoJS.lib.WordArray.create(senderKeyBytes as any);
+  const ivWordArray = CryptoJS.enc.Base64.parse(iv);
 
-  // Import sender key as a CryptoKey
-  const senderKey = await crypto.subtle.importKey(
-    'raw',
-    senderKeyBytes,
-    { name: 'AES-GCM' },
-    false,
-    ['decrypt']
-  );
+  const decrypted = CryptoJS.AES.decrypt(encryptedMessage, key, {
+    iv: ivWordArray,
+    mode: CryptoJS.mode.CBC,
+    padding: CryptoJS.pad.Pkcs7,
+  });
 
-  const decryptedBuffer = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: ivBuffer },
-    senderKey,
-    encryptedBuffer
-  );
-
-  const decoder = new TextDecoder();
-  return decoder.decode(decryptedBuffer);
+  const plaintext = decrypted.toString(CryptoJS.enc.Utf8);
+  if (!plaintext) throw new Error('[E2EE] Decryption failed — sender key or IV mismatch');
+  return plaintext;
 }
 
 /**
@@ -316,9 +328,8 @@ export async function encryptSenderKeyForRecipient(
   senderKeyBytes: Uint8Array,
   recipientPublicKeyPem: string
 ): Promise<string> {
-  // Encode sender key as base64, then RSA-encrypt
   const base64SenderKey = btoa(String.fromCharCode(...senderKeyBytes));
-  return RSA.encryptOAEP(base64SenderKey, 'sha256', recipientPublicKeyPem);
+  return RSA.encrypt(base64SenderKey, recipientPublicKeyPem);
 }
 
 /**
@@ -339,11 +350,7 @@ export async function decryptSenderKeyForRecipient(
     );
   }
 
-  const base64SenderKey = await RSA.decryptOAEP(
-    encryptedSenderKey,
-    'sha256',
-    privateKeyPem
-  );
+  const base64SenderKey = await RSA.decrypt(encryptedSenderKey, privateKeyPem);
   return Uint8Array.from(atob(base64SenderKey), c => c.charCodeAt(0));
 }
 
@@ -359,7 +366,8 @@ export interface SendGroupMessageOutput {
   senderKeyMap: {
     [userId: string]: string;     // Encrypted sender key per recipient (base64)
   };
-  iv: string;                     // IV for AES-GCM (base64)
+  iv: string;                     // IV for AES-CBC (base64)
+  missingKeyUserIds: string[];    // Participants with no registered public key (can't decrypt)
 }
 
 /**
@@ -393,6 +401,7 @@ export async function encryptGroupMessage(
 
   // Step 3: Build sender_key_map (encrypt sender key for each recipient)
   const senderKeyMap: { [userId: string]: string } = {};
+  const missingKeyUserIds: string[] = [];
 
   for (const userId of input.groupParticipantIds) {
     try {
@@ -402,30 +411,33 @@ export async function encryptGroupMessage(
         publicKeyPem
       );
       senderKeyMap[userId] = encryptedSenderKey;
-      console.log(`[E2EE Group] Encrypted sender key for user ${userId}`);
-    } catch (error) {
-      console.error(
-        `[E2EE Group] Failed to encrypt sender key for ${userId}:`,
-        error
-      );
-      // Continue with other users; message send may partially fail
+    } catch {
+      // Recipient has no public key registered — they haven't logged in since
+      // E2EE was enabled. Track them so the caller can warn the sender.
+      missingKeyUserIds.push(userId);
     }
   }
 
+  // Must encrypt at least for the sender themselves so they can read their own messages.
   if (Object.keys(senderKeyMap).length === 0) {
     throw new Error(
-      '[E2EE Group] Failed to encrypt sender key for any recipient'
+      '[E2EE] None of the participants have registered encryption keys. ' +
+      'All users must sign out and sign back in to enable encrypted messaging.'
     );
   }
 
-  console.log(
-    `[E2EE Group] Successfully encrypted sender key for ${Object.keys(senderKeyMap).length} recipients`
-  );
+  if (missingKeyUserIds.length > 0) {
+    console.warn(
+      `[E2EE Group] ${missingKeyUserIds.length} participant(s) have no registered key and will not be able to decrypt this message:`,
+      missingKeyUserIds
+    );
+  }
 
   return {
     encryptedMessage,
     senderKeyMap,
-    iv
+    iv,
+    missingKeyUserIds,
   };
 }
 

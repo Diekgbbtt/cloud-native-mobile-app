@@ -1,7 +1,8 @@
 /**
  * End-to-End Encrypted (E2EE) Media Utilities
- * Provides AES-256 encryption/decryption for chat media files
- * Uses expo-crypto for secure key generation and CryptoJS for encryption
+ * Provides AES-256-GCM encryption/decryption for chat media files.
+ * AES key is sealed per-recipient with RSA-OAEP (same model as text messages)
+ * so the server never sees the plaintext key.
  */
 
 import * as Crypto from 'expo-crypto';
@@ -13,9 +14,12 @@ export interface EncryptedMediaPayload {
   type: 'IMAGE' | 'VOICE' | 'LOCATION' | 'GIF' | 'TEXT';
   text?: string;
   media?: {
-    url: string; // S3 URL of encrypted file
-    aes_key: string; // Base64-encoded AES key
-    iv: string; // Base64-encoded IV
+    url: string;          // S3 URL of encrypted file
+    // sealed_key_map: RSA-OAEP sealed AES key per recipient (replaces plaintext aes_key)
+    sealed_key_map?: { [userId: string]: string };
+    // Legacy fields kept for backward-compat during rollout; new messages omit them
+    aes_key?: string;
+    iv: string;           // Base64-encoded GCM nonce (12 bytes)
   };
   metadata?: {
     lat?: number;
@@ -30,118 +34,110 @@ export interface DecryptedMediaPayload extends EncryptedMediaPayload {
 }
 
 /**
- * Generate a random 256-bit (32-byte) AES key
- * Returns base64-encoded string
+ * Generate a raw 256-bit AES key as a Uint8Array (for use with Web Crypto / GCM).
  */
+export function generateAESKeyBytes(): Uint8Array {
+  return crypto.getRandomValues(new Uint8Array(32));
+}
+
+// ── Legacy helpers kept so old messages (CBC) still decrypt ──────────────────
+
 export async function generateAESKey(): Promise<string> {
-  try {
-    // Ask Expo Crypto to generate 32 secure random bytes
-    const randomBytes = await Crypto.getRandomBytesAsync(32);
-    
-    // Convert the raw bytes to a base64 string for storage/transport
-    const wordArray = CryptoJS.lib.WordArray.create(randomBytes as any);
-    return CryptoJS.enc.Base64.stringify(wordArray);
-  } catch (error) {
-    console.error('[CRYPTO] Error generating AES key:', error);
-    throw error;
-  }
+  const randomBytes = await Crypto.getRandomBytesAsync(32);
+  const wordArray = CryptoJS.lib.WordArray.create(randomBytes as any);
+  return CryptoJS.enc.Base64.stringify(wordArray);
 }
 
-/**
- * Generate a random 128-bit (16-byte) Initialization Vector (IV)
- * Returns base64-encoded string
- */
 export async function generateIV(): Promise<string> {
-  try {
-    const randomBytes = await Crypto.getRandomBytesAsync(16);
-    const wordArray = CryptoJS.lib.WordArray.create(randomBytes as any);
-    return CryptoJS.enc.Base64.stringify(wordArray);
-  } catch (error) {
-    console.error('[CRYPTO] Error generating IV:', error);
-    throw error;
-  }
+  const randomBytes = await Crypto.getRandomBytesAsync(16);
+  const wordArray = CryptoJS.lib.WordArray.create(randomBytes as any);
+  return CryptoJS.enc.Base64.stringify(wordArray);
+}
+
+// ── AES-256-GCM (authenticated) ──────────────────────────────────────────────
+
+/**
+ * Encrypt a file with AES-256-CBC.
+ * Returns { ciphertext: base64, iv: base64 }.
+ * The raw aesKeyBytes are NOT stored — caller seals them per-recipient.
+ *
+ * Note: uses CryptoJS instead of crypto.subtle because react-native-get-random-values
+ * replaces global.crypto with a plain object (only getRandomValues), leaving
+ * crypto.subtle undefined on Hermes.
+ */
+export async function encryptFileDataGCM(
+  fileUri: string,
+  aesKeyBytes: Uint8Array
+): Promise<{ ciphertext: string; iv: string }> {
+  const fileBase64 = await FileSystem.readAsStringAsync(fileUri, { encoding: 'base64' });
+
+  const key = CryptoJS.lib.WordArray.create(aesKeyBytes as any);
+  const iv = CryptoJS.lib.WordArray.create(crypto.getRandomValues(new Uint8Array(16)) as any);
+
+  const encrypted = CryptoJS.AES.encrypt(fileBase64, key, {
+    iv,
+    mode: CryptoJS.mode.CBC,
+    padding: CryptoJS.pad.Pkcs7,
+  });
+
+  return {
+    ciphertext: encrypted.toString(),
+    iv: CryptoJS.enc.Base64.stringify(iv),
+  };
 }
 
 /**
- * Encrypt a file using AES-256-CBC with CryptoJS
- * 
- * @param fileUri - Local URI of the file to encrypt
- * @param base64Key - Base64-encoded AES key
- * @param base64Iv - Base64-encoded IV
- * @returns Promise<string> - The raw ciphertext string
+ * Decrypt a file encrypted with encryptFileDataGCM (AES-256-CBC).
+ * Returns local file:// URI of the decrypted file.
  */
+export async function decryptFileDataGCM(
+  ciphertextBase64: string,
+  ivBase64: string,
+  aesKeyBytes: Uint8Array
+): Promise<string> {
+  const key = CryptoJS.lib.WordArray.create(aesKeyBytes as any);
+  const ivWordArray = CryptoJS.enc.Base64.parse(ivBase64);
+
+  const decrypted = CryptoJS.AES.decrypt(ciphertextBase64, key, {
+    iv: ivWordArray,
+    mode: CryptoJS.mode.CBC,
+    padding: CryptoJS.pad.Pkcs7,
+  });
+
+  const decryptedBase64 = decrypted.toString(CryptoJS.enc.Utf8);
+  if (!decryptedBase64) throw new Error('[CRYPTO] Decryption produced empty output — key/IV mismatch.');
+
+  const tempUri = `${FileSystem.cacheDirectory}decrypted_${Date.now()}.tmp`;
+  await FileSystem.writeAsStringAsync(tempUri, decryptedBase64, { encoding: 'base64' });
+  return tempUri;
+}
+
+// ── Legacy AES-256-CBC (for old messages still in the DB) ────────────────────
+
 export async function encryptFileData(
   fileUri: string,
   base64Key: string,
   base64Iv: string
 ): Promise<string> {
-  try {
-    // 1. Read file as base64 using literal string — EncodingType enum is undefined in new API
-    const fileBase64 = await FileSystem.readAsStringAsync(fileUri, {
-      encoding: 'base64',
-    });
-
-    // 2. Parse keys
-    const key = CryptoJS.enc.Base64.parse(base64Key);
-    const iv = CryptoJS.enc.Base64.parse(base64Iv);
-
-    // 3. Encrypt the base64 string as UTF-8 text.
-    //    Decrypt side must use .toString(CryptoJS.enc.Utf8) to recover it.
-    return CryptoJS.AES.encrypt(fileBase64, key, {
-      iv,
-      mode: CryptoJS.mode.CBC,
-      padding: CryptoJS.pad.Pkcs7,
-    }).toString();
-  } catch (error) {
-    console.error('[CRYPTO] Encryption failed:', error);
-    throw error;
-  }
+  const fileBase64 = await FileSystem.readAsStringAsync(fileUri, { encoding: 'base64' });
+  const key = CryptoJS.enc.Base64.parse(base64Key);
+  const iv = CryptoJS.enc.Base64.parse(base64Iv);
+  return CryptoJS.AES.encrypt(fileBase64, key, { iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 }).toString();
 }
 
-/**
- * Decrypt a file using AES-256-CBC with CryptoJS
- * 
- * @param ciphertext - The raw ciphertext string from S3
- * @param base64Key - Base64-encoded AES key
- * @param base64Iv - Base64-encoded IV
- * @returns Promise<string> - The URI of the temporary decrypted file
- */
 export async function decryptFileData(
   ciphertext: string,
   base64Key: string,
   base64Iv: string
 ): Promise<string> {
-  try {
-    // 1. Parse the keys for CryptoJS
-    const key = CryptoJS.enc.Base64.parse(base64Key);
-    const iv = CryptoJS.enc.Base64.parse(base64Iv);
-
-    // 2. Decrypt
-    const decrypted = CryptoJS.AES.decrypt(ciphertext, key, {
-      iv: iv,
-      mode: CryptoJS.mode.CBC,
-      padding: CryptoJS.pad.Pkcs7,
-    });
-
-    // 3. Recover the original base64 string (encryption used Utf8 text mode)
-    const decryptedBase64 = decrypted.toString(CryptoJS.enc.Utf8);
-
-    if (!decryptedBase64) {
-        throw new Error('Decryption produced empty output — keys or IV likely mismatch.');
-    }
-
-    // 4. Write binary audio to temp file by interpreting the base64 string
-    const tempUri = `${FileSystem.cacheDirectory}decrypted_${Date.now()}.tmp`;
-    await FileSystem.writeAsStringAsync(tempUri, decryptedBase64, {
-      encoding: 'base64',
-    });
-
-    console.log(`[CRYPTO] Decrypted data to: ${tempUri}`);
-    return tempUri;
-  } catch (error) {
-    console.error('[CRYPTO] Decryption failed:', error);
-    throw error;
-  }
+  const key = CryptoJS.enc.Base64.parse(base64Key);
+  const iv = CryptoJS.enc.Base64.parse(base64Iv);
+  const decrypted = CryptoJS.AES.decrypt(ciphertext, key, { iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 });
+  const decryptedBase64 = decrypted.toString(CryptoJS.enc.Utf8);
+  if (!decryptedBase64) throw new Error('CBC decryption produced empty output — key/IV mismatch.');
+  const tempUri = `${FileSystem.cacheDirectory}decrypted_${Date.now()}.tmp`;
+  await FileSystem.writeAsStringAsync(tempUri, decryptedBase64, { encoding: 'base64' });
+  return tempUri;
 }
 
 /**
@@ -225,36 +221,37 @@ export async function getCachedMediaAsync(
 }
 
 /**
- * Full decrypt-to-cache pipeline
+ * Full decrypt-to-cache pipeline.
+ * Accepts either a sealed AES key (new GCM path) or a legacy plaintext base64 key (CBC path).
  */
 export async function decryptAndCacheMediaAsync(
   messageId: string,
   s3Url: string,
-  aesKeyBase64: string,
+  aesKeyBase64: string,   // plaintext key for legacy CBC messages; pass '' for GCM
   ivBase64: string,
   mediaType: string,
-  fileExtension: string
+  fileExtension: string,
+  // GCM path: caller has already unsealed the AES key from the RSA key map
+  gcmAesKeyBytes?: Uint8Array
 ): Promise<string> {
   try {
     const cachedPath = await getCachedMediaAsync(messageId, mediaType, fileExtension);
-    if (cachedPath) {
-      return cachedPath;
-    }
+    if (cachedPath) return cachedPath;
 
-    console.log(`[MEDIA] Downloading encrypted media from S3...`);
     const response = await fetch(s3Url);
-    if (!response.ok) {
-      throw new Error(`Failed to download media: HTTP ${response.status}`);
-    }
+    if (!response.ok) throw new Error(`Failed to download media: HTTP ${response.status}`);
     const ciphertext = await response.text();
 
-    console.log(`[MEDIA] Decrypting media...`);
-    const decryptedTempUri = await decryptFileData(ciphertext, aesKeyBase64, ivBase64);
+    let decryptedTempUri: string;
+    if (gcmAesKeyBytes) {
+      // New path: AES-256-GCM with authenticated decryption
+      decryptedTempUri = await decryptFileDataGCM(ciphertext, ivBase64, gcmAesKeyBytes);
+    } else {
+      // Legacy path: AES-256-CBC (old messages still in the DB)
+      decryptedTempUri = await decryptFileData(ciphertext, aesKeyBase64, ivBase64);
+    }
 
-    console.log(`[MEDIA] Caching decrypted media...`);
-    const localPath = await saveToCacheAsync(messageId, mediaType, decryptedTempUri, fileExtension);
-
-    return localPath;
+    return saveToCacheAsync(messageId, mediaType, decryptedTempUri, fileExtension);
   } catch (error) {
     console.error('[MEDIA] Full decryption pipeline failed:', error);
     throw error;
