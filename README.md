@@ -45,7 +45,7 @@ npm install
 npm start --clear
 
 # You can login into the app with following details:
-username : test.user@example.com
+email    : test.user@example.com
 password : TestPass123A
 
 ```
@@ -68,7 +68,9 @@ Cognito tokens expire after 1 hour (`id_token_validity = 1`). The app handles ex
 
 `signIn` in `app/context/AuthContext.tsx` calls Cognito `USER_PASSWORD_AUTH` flow. On success it stores the `IdToken` as `user.token` and persists the `RefreshToken` to AsyncStorage.
 
-### Google Sign-In
+If Cognito returns `UserNotConfirmedException` (account created but email not yet verified), `signIn` returns `{ success: false, needsVerification: true }` and automatically triggers a new verification code via `POST /user/send-verification-code`. The app routes to the email verification screen where the user enters the code. `confirmAndSignIn` calls `POST /user/verify-code` to confirm the code, then proceeds with a normal sign-in on success.
+
+New email/password users (first sign-in where no profile exists) receive `{ success: true, is_new_user: true }` and are routed to `app/complete-profile.tsx` — the same two-phase registration flow described below for Google users.
 
 ### Google Sign-In
 
@@ -138,9 +140,9 @@ Each event has a visibility level chosen at creation:
 
 Both the **INNER** and **FEED** views include an **ALL / POSTS / EVENTS** sub-tab row. The EVENTS tab includes a cycling filter button (ALL → SPONTANEOUS → LONG-TERM → ALL) aligned to the far right.
 
-### Group chat (coming soon)
+### Group chat
 
-Each event detail screen includes a **CHAT** button. Once chat is implemented, attending an event will automatically add the user to the event's group chat; leaving will remove them. Events viewed from the Discovery tab do not auto-add the viewer to the group chat.
+Each event has a group chat provisioned automatically at creation time. Attending an event via RSVP adds the user to the group chat; a toast notification with a deep link to the chat appears after successful RSVP. The event detail screen includes a **CHAT** button that navigates to the group chat. Events viewed from the Discovery tab do not auto-add the viewer to the group chat.
 
 ---
 
@@ -148,23 +150,26 @@ Each event detail screen includes a **CHAT** button. Once chat is implemented, a
 
 `terraform apply` seeds the following via `terraform/environments/dev/seed/`:
 
-**Users**: `100` (alice), `200` (bob), `300` (charlie), `999` (test user)
+**Users** (34 total across 5 groups):
+- `001–015` — regular users (NORMAL) spread across Swiss cities (Zurich, Bern, Basel, Geneva, Lugano, St. Gallen, Lausanne)
+- `021–025` — business accounts (BUSINESS): nexus_agency, zrh_coffee_co, tech_hub_basel, wellness_spa_bern, art_gallery_sg
+- `031–035` — private regular users
+- `041–045` — mixed private users (mix of NORMAL, INFLUENCER, BUSINESS)
+- `100` (alice), `200` (bob), `300` (charlie), `999` (test.user@example.com / testuser999)
 
-**Friendships**: All seeded users are friends with each other, including the test user (`999 ↔ 100, 200, 300`).
+**Friendships**: A rich social graph is seeded between all groups, including close-friend edges. The test user (`999`) is friends with alice, bob, and charlie.
 
-**Static events** (`events.json` — visible from their scheduled future date):
-- `seed-long-001` — Rooftop drinks, by alice, visible from 2026-04-25
-- `seed-long-002` — Morning run in the park, by bob, visible from 2026-04-26
-- `seed-long-003` — Dinner at Lucia, by alice, visible from 2026-04-27
-
-**Live events** (`seed.sh` — seeded with today's timestamps, immediately visible after `terraform apply`):
-- Coffee at Blue Bottle — SPONTANEOUS, by alice
-- Lunchtime run — SPONTANEOUS, by bob
-- Evening drinks — LONG_PLAN (until 22:00 UTC), by alice
+**Events** (`events.json` — 43 events total):
+- 15 regular SPONTANEOUS/LONG_PLAN events by users 001–015
+- 3 influencer events (retreat, fitness challenge, travel tips)
+- 10 GLOBAL_BUBBLE events in Zurich (by alice/user 100), visible in the Discovery tab AROUND view
+- 10 GLOBAL_BUBBLE events outside Zurich, visible in the Discovery tab BEYOND view
+- 3 friend-circle long plan events by alice/bob (seed-long-001/002/003) — dates shifted to near-future relative to `terraform apply` time
+- 2 live SPONTANEOUS events and 1 LONG_PLAN seeded with today's timestamps (immediately visible after `terraform apply`)
 
 ## Notification system
 
-The app includes a minimal in-memory notification system with three components:
+The app includes a full notification system backed by DynamoDB, SQS, and AWS Lambda, with three frontend components:
 
 - **`app/context/NotificationContext.tsx`** — on mount (when the user is authenticated), calls `GET EXPO_PUBLIC_BFF_LOAD_URL` to retrieve `ws_url`, `session_token`, and an initial `notifications` array. Exposes `notifications`, `latestWsMessage`, and the latest push notification payload so the tabs layout and newsletter screen can react to `NEWSLETTER` notifications. Provider is mounted inside `AuthProvider` in `app/_layout.tsx`.
 - **`app/hooks/useWebSocket.ts`** — connects to the WebSocket at `ws_url`, immediately sends `{action: "connect", token: session_token}` on open to promote the session from PENDING to ACTIVE. Exposes `latestMessage` (latest inbound JSON message).
