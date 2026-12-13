@@ -1,13 +1,10 @@
 ### 📚 Project Documentation & Wiki
-Per the project constraints, we were provided a single repository. Therefore, this project is structured as a **Monorepo**. 
 
-We have built a comprehensive documentation Wiki located directly within this repository. **[👉 Click here to access the Bubble Wiki](./docs/Home.md)** to view our:
+This **[repo Wiki](./docs/Home.md)** offers a more comprehensive and extensive illustration of the project. Remarkably:
 * API Reference
 * Architecture & Data Flow Diagrams
 * E2E Encryption Security Model
 * Frontend & Infrastructure Guides
-
-*Note: To satisfy the single microservice documentation requirement, each microservice also contains a localized `README.md` inside its respective folder.*
 
 ---
 
